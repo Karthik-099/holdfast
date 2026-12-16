@@ -1,6 +1,6 @@
 # One image, two entrypoints: holdfast-server (default) and holdfast-runner.
 # Build stages run on the builder's own platform and cross-compile, so multi-arch images build fast.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS ui
+FROM --platform=$BUILDPLATFORM node:25-alpine AS ui
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
