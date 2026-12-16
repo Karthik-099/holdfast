@@ -20,6 +20,11 @@ export default function Nav() {
     return () => window.removeEventListener('scroll', on)
   }, [])
   useEffect(() => setOpen(false), [path])
+  useEffect(() => {
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [])
   return (
     <header className={`nav${scrolled || open ? ' scrolled' : ''}${open ? ' open' : ''}`}>
       <div className="wrap">

@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { IntCard } from '@/components/IntegrationGrid'
-import { OverviewScreen, Transcript } from '@/components/Mocks'
+import { Transcript } from '@/components/Mocks'
+import HeroVisual from '@/components/HeroVisual'
 import Story from '@/components/Story'
 import { CodeTabs } from '@/components/Tabs'
 import Tour from '@/components/Tour'
@@ -64,22 +65,20 @@ export default function Home() {
       <section className="hero">
         <div className="mesh hero-mesh" aria-hidden="true" />
         <div className="hex-bg" aria-hidden="true" />
-        <div className="wrap hero-copy">
-          <Link href="/attacks/" className="pill reveal"><b>New</b> Live agent testing, sandboxes and tripwires <span aria-hidden="true">→</span></Link>
-          <h1 className="reveal d1">Prove your AI agents<br /><span className="grad-text">can&apos;t be turned against you.</span></h1>
-          <p className="sub reveal d2">Holdfast attacks your own agents with techniques from real incidents, plants canary secrets in their reach and signs evidence of whether your guardrails held. Built for the platform and security teams who run agents in production.</p>
-          <div className="actions reveal d3">
-            <a className="btn btn-primary btn-lg" href={asset('/demo/')}>Open live demo <span className="arrow">→</span></a>
-            <Link className="btn btn-lg" href="/docs/">Start in 2 minutes</Link>
+        <div className="wrap hero-layout">
+          <div className="hero-copy">
+            <div className="hero-kicker reveal"><span className="hero-kicker-rule" />OPEN SOURCE · AI AGENT ASSURANCE</div>
+            <h1 className="reveal d1">Secure your AI agents.<br /><span className="grad-text">Prove they stay secure.</span></h1>
+            <p className="sub reveal d2">Holdfast safely attacks your AI agents, catches exposed secrets with canaries and gives your team signed evidence of what happened.</p>
+            <div className="actions reveal d3">
+              <a className="btn btn-primary btn-lg" href={asset('/demo/')}>Explore the console <span className="arrow">→</span></a>
+              <Link className="btn btn-lg" href="/docs/">Get started</Link>
+            </div>
+            <div className="trust reveal d3">
+              <span><Check /> Self-hosted</span><span><Check /> Deterministic verdicts</span><span><Check /> Signed evidence</span>
+            </div>
           </div>
-          <div className="trust reveal d3">
-            <span><Check /> Open source, Apache-2.0</span><span><Check /> Self-hosted</span><span><Check /> No LLM-as-judge</span><span><Check /> Signed in-toto evidence</span>
-          </div>
-        </div>
-        <div className="wrap stage reveal">
-          <div className="stage-glow" aria-hidden="true" />
-          <OverviewScreen />
-          <p className="stage-cap">Illustrative data. <a href={asset('/demo/')}>Explore the full console in the live demo →</a></p>
+          <div className="hero-art reveal d2"><HeroVisual /></div>
         </div>
       </section>
 

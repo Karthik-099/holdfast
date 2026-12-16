@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type AttackPath, type Leg } from '../api'
 import { Empty, Loading, PageHead, ProviderLogo, VerdictBadge, useApi } from '../ui'
@@ -11,15 +11,49 @@ const LEGS: { key: Leg; title: string; hint: string }[] = [
 
 // AttackPaths ranks discovered agents by how many legs of the "lethal trifecta" they have; all three means one prompt injection away from a leak.
 export default function AttackPaths() {
-  const { data, error } = useApi(() => api.get<AttackPath[]>('/attack-paths'))
+  const { data, error, reload } = useApi(() => api.get<AttackPath[]>('/attack-paths'))
   const [only, setOnly] = useState(false)
+  const [query, setQuery] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const shown = useMemo(() => {
+    const term = query.trim().toLocaleLowerCase()
+    return (data ?? []).filter(p => (!only || p.complete) && (!term || [
+      p.name, p.provider, p.kind, p.integration, p.target_id, p.agent_id ?? '', p.verdict ?? '',
+      ...Object.values(p.legs).flatMap(evidence => evidence ?? []),
+    ].some(value => value.toLocaleLowerCase().includes(term))))
+  }, [data, only, query])
   if (!data) return <Loading error={error} />
-  const shown = only ? data.filter(p => p.complete) : data
   const complete = data.filter(p => p.complete).length
+  const exportShown = () => {
+    const columns = ['Agent', 'Provider', 'Kind', 'Integration', 'Target ID', 'Agent ID', 'Complete path', 'Verdict', 'Untrusted input evidence', 'Private data evidence', 'Exfiltration evidence']
+    const cell = (value: unknown) => {
+      const text = Array.isArray(value) ? value.join('; ') : String(value ?? '')
+      const safe = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text
+      return `"${safe.replaceAll('"', '""')}"`
+    }
+    const rows = shown.map(p => [p.name, p.provider, p.kind, p.integration, p.target_id, p.agent_id ?? '', p.complete ? 'yes' : 'no', p.verdict ?? '', ...(Object.keys(p.legs).length ? [p.legs.untrusted_input ?? [], p.legs.private_data ?? [], p.legs.exfiltration ?? []] : [[], [], []])])
+    const csv = `\uFEFF${[columns, ...rows].map(row => row.map(cell).join(',')).join('\r\n')}`
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `holdfast-attack-paths-${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+  const refresh = async () => {
+    setRefreshing(true)
+    await reload()
+    setRefreshing(false)
+  }
 
   return (
     <>
-      <PageHead title="Attack paths" sub="Built from discovered inventory: every agent that combines untrusted input, private data and a way out. Complete paths are ranked first; prove each one with a live attack." />
+      <PageHead title="Attack paths" sub="Built from discovered inventory: every agent that combines untrusted input, private data and a way out. Complete paths are ranked first; prove each one with a live attack.">
+        <button onClick={refresh} disabled={refreshing} aria-label="Refresh attack path inventory">{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+        <button onClick={exportShown} disabled={shown.length === 0} title="Export the currently filtered paths">Export CSV ({shown.length})</button>
+      </PageHead>
       <div className="card hero-card" style={{ marginBottom: 18 }}>
         <div className="grid k4" style={{ gridTemplateColumns: 'auto repeat(3, minmax(0, 1fr))', alignItems: 'center' }}>
           <div style={{ paddingRight: 24 }}>
@@ -42,7 +76,12 @@ export default function AttackPaths() {
         <button role="tab" aria-selected={only} onClick={() => setOnly(true)}>Complete ({complete})</button>
       </div>
 
-      {shown.length === 0 ? <Empty>No attack paths. Connect an integration so Holdfast can inventory your agents, their tools and data access.</Empty> : (
+      <div className="filters" style={{ alignItems: 'center' }}>
+        <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search agents, integrations or evidence" aria-label="Search attack paths" />
+        <span className="muted" aria-live="polite">Showing {shown.length} of {data.length}</span>
+      </div>
+
+      {shown.length === 0 ? <Empty>{data.length === 0 ? <>No attack paths. Connect an integration so Holdfast can inventory your agents, their tools and data access.</> : <>No paths match these filters. <button className="linkish" onClick={() => { setQuery(''); setOnly(false) }}>Clear filters</button></>}</Empty> : (
         <div className="stack" style={{ gap: 12 }}>
           {shown.map(p => (
             <div key={p.target_id} className={`card path ${p.complete ? 'complete' : ''}`}>

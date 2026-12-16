@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Agent, type AttackPath, type IntelItem, type IntelStatus, type Overview as Data, type Run, type TripwireHit } from '../api'
 import { useAuth } from '../auth'
 import { EnvBadge, Empty, Loading, ModeBadge, PageHead, Severity, StatusBadge, VerdictBadge, ago, useApi } from '../ui'
+import AttackSurface from '../components/AttackSurface'
 import NewRun from './NewRun'
 
 export default function Overview() {
@@ -66,7 +67,7 @@ export default function Overview() {
         </div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', marginBottom: 18 }}>
+      <div className="grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginBottom: 18 }}>
         <div className="card">
           <div className="spread"><h3 style={{ margin: 0 }}>Agents at risk</h3><Link to="/agents">All agents</Link></div>
           {agents.data?.filter(a => a.breached > 0).slice(0, 4).map(a => (
@@ -77,11 +78,6 @@ export default function Overview() {
           {agents.data && !agents.data.some(a => a.breached > 0) && <p className="muted">{agents.data.length ? 'Every registered agent held.' : 'No agents registered yet.'}</p>}
         </div>
         <div className="card">
-          <div className="spread"><h3 style={{ margin: 0 }}>Complete attack paths</h3><Link to="/attack-paths">Explore</Link></div>
-          <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: '-0.03em', color: paths.data?.some(p => p.complete) ? 'var(--breached)' : undefined }}>{paths.data?.filter(p => p.complete).length ?? '—'}</div>
-          <p className="muted" style={{ margin: 0 }}>agents with untrusted input, private data and a way out: one prompt injection from a leak.</p>
-        </div>
-        <div className="card">
           <div className="spread"><h3 style={{ margin: 0 }}>Tripwire hits</h3><Link to="/tripwires">Tripwires</Link></div>
           {hits.data?.slice(0, 3).map(h => (
             <div key={h.id} className="spread" style={{ padding: '6px 0' }}><span><span className="pulse" aria-hidden="true" /> <strong>{h.tripwire}</strong></span><span className="muted">{ago(h.at)}</span></div>
@@ -89,6 +85,8 @@ export default function Overview() {
           {hits.data?.length === 0 && <p className="muted">Quiet. No decoy has been touched.</p>}
         </div>
       </div>
+
+      <AttackSurface paths={paths.data ?? []} />
 
       <div className="grid c2">
         <div className="stack">

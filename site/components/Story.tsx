@@ -22,19 +22,32 @@ export default function Story() {
     const ok = !matchMedia('(prefers-reduced-motion: reduce)').matches && !!document.createElement('canvas').getContext('webgl2')
     setWebgl(ok)
     let raf = 0
+    let currentAct = -1
     const read = () => {
+      raf = 0
       const el = section.current
       if (el) {
         const r = el.getBoundingClientRect()
         const p = Math.min(1, Math.max(0, -r.top / (r.height - window.innerHeight)))
         progress.current = p
-        setAct(Math.min(acts.length - 1, Math.floor(p * acts.length)))
+        const next = Math.min(acts.length - 1, Math.floor(p * acts.length))
+        if (next !== currentAct) { currentAct = next; setAct(next) }
       }
-      raf = requestAnimationFrame(read)
     }
-    raf = requestAnimationFrame(read)
-    return () => cancelAnimationFrame(raf)
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(read) }
+    schedule()
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule, { passive: true })
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('scroll', schedule); window.removeEventListener('resize', schedule) }
   }, [])
+
+  const goToAct = (index: number) => {
+    const el = section.current
+    if (!el) return
+    const start = window.scrollY + el.getBoundingClientRect().top
+    const distance = Math.max(0, el.offsetHeight - window.innerHeight)
+    window.scrollTo({ top: start + distance * ((index + 0.35) / acts.length), behavior: 'smooth' })
+  }
 
   if (webgl === false) {
     return (
@@ -57,7 +70,11 @@ export default function Story() {
               <p>{a.d}</p>
             </div>
           ))}
-          <ol className="story-dots" aria-hidden="true">{acts.map((a, i) => <li key={a.k} className={i <= act ? 'on' : ''} />)}</ol>
+          <div className="story-controls" role="group" aria-label="How Holdfast works steps">
+            <span className="story-count">0{act + 1}<i>/</i>0{acts.length}</span>
+            <div className="story-dots">{acts.map((a, i) => <button key={a.k} type="button" className={i === act ? 'on' : ''} onClick={() => goToAct(i)} aria-label={`Go to step ${i + 1}: ${a.t}`} aria-current={i === act ? 'step' : undefined} />)}</div>
+            <button className="story-next" type="button" onClick={() => goToAct((act + 1) % acts.length)}>{act === acts.length - 1 ? 'Replay' : 'Next'} <span aria-hidden="true">↗</span></button>
+          </div>
         </div>
       </div>
     </section>

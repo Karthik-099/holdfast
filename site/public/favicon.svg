@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="hfL" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="#c26bf7"/><stop offset="1" stop-color="#6d28d9"/></linearGradient>
-    <linearGradient id="hfR" x1=".6" y1="0" x2=".2" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset=".5" stop-color="#3b82f6"/><stop offset="1" stop-color="#2563eb"/></linearGradient>
-    <linearGradient id="hfB" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#b04cf0"/><stop offset=".45" stop-color="#5b5ff2"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+    <linearGradient id="hfL" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="#27886b"/><stop offset="1" stop-color="#075e50"/></linearGradient>
+    <linearGradient id="hfR" x1=".6" y1="0" x2=".2" y2="1"><stop offset="0" stop-color="#c7e477"/><stop offset=".5" stop-color="#a9cf58"/><stop offset="1" stop-color="#80ad48"/></linearGradient>
+    <linearGradient id="hfB" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#147d68"/><stop offset=".5" stop-color="#36a879"/><stop offset="1" stop-color="#b8df70"/></linearGradient>
   </defs>
   <path d="M24.5 4.5V60L8.2 50.3C6.2 49.1 5 47.6 5 45.2V19.3c0-2.4 1.2-3.9 3.2-5.1z" fill="url(#hfL)"/>
   <path d="M39.5 4.5l16.3 9.7c2 1.2 3.2 2.7 3.2 5.1v25.9c0 2.4-1.2 3.9-3.2 5.1L39.5 60z" fill="url(#hfR)"/>

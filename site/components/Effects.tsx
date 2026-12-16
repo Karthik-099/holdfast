@@ -16,6 +16,20 @@ export default function Effects() {
   }, [])
 
   useEffect(() => {
+    let raf = 0
+    const update = () => {
+      raf = 0
+      const max = document.documentElement.scrollHeight - window.innerHeight
+      document.documentElement.style.setProperty('--scroll-progress', `${max > 0 ? (window.scrollY / max) * 100 : 0}%`)
+    }
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(update) }
+    schedule()
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule, { passive: true })
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('scroll', schedule); window.removeEventListener('resize', schedule) }
+  }, [path])
+
+  useEffect(() => {
     document.documentElement.classList.add('js')
     const io = new IntersectionObserver(es => es.forEach(e => {
       if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) }
@@ -31,19 +45,30 @@ export default function Effects() {
     cards.forEach(c => c.addEventListener('pointermove', move))
 
     const win = document.querySelector<HTMLElement>('.stage .m-win')
-    const tilt = () => {
+    const tilt = (e?: PointerEvent) => {
       if (!win) return
       const p = Math.min(1, Math.max(0, window.scrollY / (window.innerHeight * 0.7)))
-      win.style.setProperty('--tilt', `${8 * (1 - p)}deg`)
-      win.style.setProperty('--scale', `${0.96 + 0.04 * p}`)
+      const r = win.getBoundingClientRect()
+      const x = e ? Math.max(-2, Math.min(2, (r.left + r.width / 2 - e.clientX) / 180)) : 0
+      const y = e ? Math.max(-1.5, Math.min(1.5, (e.clientY - r.top - r.height / 2) / 180)) : 0
+      win.style.setProperty('--tilt', `${7 * (1 - p) + y}deg`)
+      win.style.setProperty('--rotate-y', `${x}deg`)
+      win.style.setProperty('--scale', `${0.97 + 0.03 * p}`)
     }
-    tilt()
-    window.addEventListener('scroll', tilt, { passive: true })
+    const scrollTilt = () => tilt()
+    const pointerTilt = (e: PointerEvent) => tilt(e)
+    const resetTilt = () => tilt()
+    scrollTilt()
+    window.addEventListener('scroll', scrollTilt, { passive: true })
+    win?.addEventListener('pointermove', pointerTilt)
+    win?.addEventListener('pointerleave', resetTilt)
     return () => {
       io.disconnect()
       cards.forEach(c => c.removeEventListener('pointermove', move))
-      window.removeEventListener('scroll', tilt)
+      window.removeEventListener('scroll', scrollTilt)
+      win?.removeEventListener('pointermove', pointerTilt)
+      win?.removeEventListener('pointerleave', resetTilt)
     }
   }, [path])
-  return null
+  return <div className="scroll-progress" aria-hidden="true" />
 }
