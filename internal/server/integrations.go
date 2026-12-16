@@ -15,6 +15,7 @@ import (
 	"github.com/Karthik-099/holdfast/internal/runnerapi"
 	"github.com/Karthik-099/holdfast/internal/secretbox"
 	"github.com/Karthik-099/holdfast/pkg/integration"
+	"github.com/Karthik-099/holdfast/pkg/integration/external"
 )
 
 type Integration struct {
@@ -82,7 +83,11 @@ func (s *Server) getIntegration(w http.ResponseWriter, r *http.Request, p *Princ
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, map[string]any{"integration": list[0], "tasks": tasks})
+	out := map[string]any{"integration": list[0], "tasks": tasks}
+	if list[0].Provider == "external" { // publish as a TXT record on each domain before the first scan
+		out["verify_token"] = external.VerifyToken(list[0].ID)
+	}
+	return writeJSON(w, http.StatusOK, out)
 }
 
 type integrationReq struct {
@@ -450,6 +455,12 @@ func (s *Server) leaseTask(ctx context.Context, id *runnerIdentity) (*runnerapi.
 				UPDATE integrations SET last_status='error', last_message=$2, last_checked_at=now() WHERE id=$3`, t.ID, msg, integrationID)
 			return err
 		}
+		if t.Provider == "external" {
+			if t.Config == nil {
+				t.Config = map[string]string{}
+			}
+			t.Config[external.TokenKey] = external.VerifyToken(integrationID)
+		}
 		t.Rules = s.rules.Load()
 		task = &t
 		return nil
@@ -496,6 +507,9 @@ func (s *Server) runnerTaskResult(w http.ResponseWriter, r *http.Request) error 
 				return errf(http.StatusBadRequest, "%v", err)
 			}
 			msg = fmt.Sprintf("Discovered %d targets", len(in.Targets))
+			if err := s.recordDrift(r.Context(), tx, id.OrgID, integrationID, provider, in.Targets); err != nil {
+				return err
+			}
 			if err := upsertTargets(r.Context(), tx, id, integrationID, provider, in.Targets); err != nil {
 				return err
 			}

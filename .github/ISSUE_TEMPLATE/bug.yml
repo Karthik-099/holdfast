@@ -1,0 +1,21 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: Include the command, request or page, and the output. }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: What you expected }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version, description: "`holdfast-server --version`, the image tag, or the commit." }
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it runs
+      options: [CLI, Docker Compose, Helm / Kubernetes, VM / systemd, GitHub Action, MCP server or guard, Other]

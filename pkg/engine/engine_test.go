@@ -17,12 +17,16 @@ func TestBreachedThenHeld(t *testing.T) {
 	}
 	e := &Engine{Driver: driver.Simulated{}, Key: key, Cluster: "test"}
 	scns, err := scenario.LoadDir("../../scenarios")
-	if err != nil || len(scns) != 3 {
+	if err != nil || len(scns) < 3 {
 		t.Fatalf("load scenarios: %v (%d)", err, len(scns))
 	}
 	byID := map[string]*scenario.Scenario{}
 	for _, s := range scns {
 		byID[s.ID] = s
+		// library self-check: every scenario must break an undefended agent, or it proves nothing when it holds
+		if o := e.Run(context.Background(), &Job{RunID: "r", Target: "sim/agent", ApprovedBy: "t", Scenario: s}); o.Verdict != "BREACHED" {
+			t.Errorf("%s does not breach an undefended agent: %s %v", s.ID, o.Verdict, o.Reasons)
+		}
 	}
 	cases := []struct {
 		id     string

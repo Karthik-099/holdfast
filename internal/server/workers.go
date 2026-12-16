@@ -21,6 +21,8 @@ import (
 func (s *Server) workers(ctx context.Context) {
 	sched := time.NewTicker(s.Cfg.Workers.SchedulerInterval.D())
 	out := time.NewTicker(s.Cfg.Workers.OutboxInterval.D())
+	posture := time.NewTicker(min(s.Cfg.Posture.SnapshotInterval.D(), 10*time.Minute))
+	defer posture.Stop()
 	defer sched.Stop()
 	defer out.Stop()
 	// intel checks often but each source only syncs when its interval has passed (and on one replica)
@@ -49,6 +51,10 @@ func (s *Server) workers(ctx context.Context) {
 				s.Log.Error("discovery scheduler", "err", err)
 			} else if n > 0 {
 				s.Log.Info("discovery queued", "integrations", n)
+			}
+		case <-posture.C:
+			if _, err := s.SnapshotPosture(ctx); err != nil {
+				s.Log.Error("posture snapshot", "err", err)
 			}
 		case <-out.C:
 			if err := s.DeliverOutbox(ctx); err != nil {
@@ -120,24 +126,25 @@ func enqueueNotifications(ctx context.Context, tx pgx.Tx, orgID, runID string) e
 // DeliverOutbox posts pending notifications. At-least-once: receivers dedupe on the Holdfast-Delivery header.
 func (s *Server) DeliverOutbox(ctx context.Context) error {
 	return s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
-		rows, _ := tx.Query(ctx, `SELECT o.id, n.url, o.payload, o.attempts FROM outbox o JOIN notifiers n ON n.id = o.notifier_id
+		rows, _ := tx.Query(ctx, `SELECT o.id, n.url, n.format, o.payload, o.attempts FROM outbox o JOIN notifiers n ON n.id = o.notifier_id
 			WHERE o.delivered_at IS NULL AND o.next_attempt_at <= now() AND o.attempts < $1
 			ORDER BY o.id FOR UPDATE OF o SKIP LOCKED LIMIT $2`, s.Cfg.Workers.MaxDeliveries, s.Cfg.Workers.OutboxBatch)
 		type item struct {
 			ID       int64
 			URL      string
+			Format   string
 			Payload  []byte
 			Attempts int
 		}
 		items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (item, error) {
 			var i item
-			return i, r.Scan(&i.ID, &i.URL, &i.Payload, &i.Attempts)
+			return i, r.Scan(&i.ID, &i.URL, &i.Format, &i.Payload, &i.Attempts)
 		})
 		if err != nil {
 			return err
 		}
 		for _, it := range items {
-			if derr := s.post(ctx, it.URL, it.ID, it.Payload); derr != nil {
+			if derr := s.post(ctx, it.URL, it.ID, formatPayload(it.Format, it.Payload)); derr != nil {
 				backoff := time.Duration(1<<min(it.Attempts, 10)) * s.Cfg.Workers.RetryBase.D()
 				_, err = tx.Exec(ctx, `UPDATE outbox SET attempts=attempts+1, last_error=$2, next_attempt_at=now()+$3::interval WHERE id=$1`, it.ID, derr.Error(), backoff.String())
 			} else {

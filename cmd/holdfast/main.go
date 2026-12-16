@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Karthik-099/holdfast"
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
@@ -22,8 +23,12 @@ import (
 const usage = `holdfast %s
 
 Usage:
-  holdfast run -s <scenario.yaml|dir> --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR]
+  holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR]
   holdfast verify <run.intoto.json> [--key PUBKEY]
+  holdfast mcp [--home DIR] [--scenarios DIR]     MCP server on stdio (set HOLDFAST_URL + HOLDFAST_TOKEN for remote tools)
+  holdfast guard [--block-dangerous] [--block-output-injection] [--log FILE] -- <mcp server command...>
+
+Without -s, run uses the built-in attack library.
 
 Exit codes for run: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error.
 `
@@ -44,6 +49,10 @@ func run() int {
 		code, err = cmdRun(ctx, os.Args[2:])
 	case "verify":
 		err = cmdVerify(os.Args[2:])
+	case "mcp":
+		err = cmdMCP(ctx, os.Args[2:])
+	case "guard":
+		code, err = cmdGuard(ctx, os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, usage, version.Version)
 		code = 2
@@ -64,9 +73,6 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	approve := fs.Bool("approve", false, "confirm you approve this attack run (required)")
 	approver := fs.String("approver", os.Getenv("USER"), "name recorded as approver")
 	_ = fs.Parse(args) // ExitOnError: never returns an error
-	if *src == "" {
-		return 2, errors.New("-s is required")
-	}
 	if !*approve {
 		return 2, errors.New("every run needs human approval: re-run with --approve")
 	}
@@ -108,6 +114,9 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 }
 
 func loadScenarios(src string) ([]*scenario.Scenario, error) {
+	if src == "" {
+		return scenario.LoadFS(holdfast.Scenarios, "scenarios")
+	}
 	fi, err := os.Stat(src)
 	if err != nil {
 		return nil, err

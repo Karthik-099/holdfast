@@ -84,6 +84,21 @@ install:
     helm_chart: oci://ghcr.io/karthik-099/charts/holdfast-runner
     runner_download: https://github.com/Karthik-099/holdfast/releases/latest
     docs_url: ""
+# Ask Holdfast (Claude). Set the key with HOLDFAST_ASSISTANT_API_KEY, never here.
+assistant:
+    enabled: false
+    api_key: ""
+    base_url: ""
+    model: claude-opus-5-5
+    effort: medium
+    max_tokens: 16000
+    timeout: 2m0s
+    rate_limit: 60
+    fallbacks: true
+posture:
+    snapshot_interval: 1h0m0s
+    retention: 4320h0m0s
+    alert_severity: high
 bootstrap:
     org_name: Default
     admin_email: ""

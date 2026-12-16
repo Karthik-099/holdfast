@@ -1,0 +1,11 @@
+name: Feature request
+description: Suggest a capability or integration.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: The problem, description: What are you trying to do, and what stops you today? }
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes: { label: Proposed solution }

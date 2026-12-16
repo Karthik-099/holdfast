@@ -1,4 +1,4 @@
-import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
+import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api, type Overview as OverviewData } from './api'
 import { useAuth } from './auth'
 import { Shield, useApi } from './ui'
@@ -17,9 +17,14 @@ import Audit from './pages/Audit'
 import Intel, { IntelDetail } from './pages/Intel'
 import Integrations from './pages/Integrations'
 import Inventory from './pages/Inventory'
+import Posture from './pages/Posture'
+import Assistant from './pages/Assistant'
+import Trust from './pages/Trust'
 
 export default function App() {
   const { me, loading } = useAuth()
+  const { pathname } = useLocation()
+  if (pathname.startsWith('/trust/')) return <Routes><Route path="/trust/:slug" element={<Trust />} /></Routes> // public
   if (loading) return null
   if (!me) return <Login />
   return (
@@ -40,6 +45,8 @@ export default function App() {
           <Route path="/clusters" element={<Clusters />} />
           <Route path="/integrations" element={<Integrations />} />
           <Route path="/inventory" element={<Inventory />} />
+          <Route path="/posture" element={<Posture />} />
+          <Route path="/ask" element={<Assistant />} />
           <Route path="/audit" element={<Audit />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -59,6 +66,8 @@ function Nav() {
       <div className="brand"><Shield /> Holdfast</div>
       <NavLink to="/" end>Overview</NavLink>
       <NavLink to="/runs">Runs</NavLink>
+      <NavLink to="/posture">Posture</NavLink>
+      <NavLink to="/ask">Ask Holdfast</NavLink>
       <NavLink to="/approvals">Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink>
       <div className="section">Library</div>
       <NavLink to="/scenarios">Scenarios</NavLink>

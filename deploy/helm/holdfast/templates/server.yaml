@@ -1,5 +1,6 @@
-{{- if not .Values.existingSecret }}{{ fail "create a Secret with HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY and set existingSecret" }}{{ end }}
-{{- $name := .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- if and (not .Values.existingSecret) (not .Values.postgresql.enabled) }}{{ fail "set existingSecret (a Secret with HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY) or postgresql.enabled=true" }}{{ end }}
+{{- $name := include "holdfast.name" . }}
+{{- $gen := printf "%s-generated" $name }}
 {{- $labels := dict "app.kubernetes.io/name" "holdfast" "app.kubernetes.io/instance" .Release.Name }}
 apiVersion: v1
 kind: ConfigMap
@@ -39,8 +40,18 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             - { name: HOLDFAST_CONFIG, value: /etc/holdfast/holdfast.yaml }
+            {{- if .Values.postgresql.enabled }}
+            - name: HOLDFAST_DATABASE_URL  # the bundled database wins over any URL in existingSecret
+              valueFrom: { secretKeyRef: { name: {{ $gen }}, key: HOLDFAST_DATABASE_URL } }
+            {{- end }}
+            {{- if not .Values.existingSecret }}
+            - name: HOLDFAST_ENCRYPTION_KEY
+              valueFrom: { secretKeyRef: { name: {{ $gen }}, key: HOLDFAST_ENCRYPTION_KEY } }
+            {{- end }}
+          {{- with .Values.existingSecret }}
           envFrom:
-            - secretRef: { name: {{ .Values.existingSecret }} }
+            - secretRef: { name: {{ . }} }
+          {{- end }}
           ports:
             - { name: http, containerPort: 8080 }
           readinessProbe:

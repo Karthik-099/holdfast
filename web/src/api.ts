@@ -44,8 +44,9 @@ export interface Schedule {
 
 export interface Token { id: string; name: string; expires_at: string; last_used_at: string | null; created_at: string }
 export interface User { id: string; email: string; name: string; role: Role; disabled: boolean; created_at: string }
-export interface Notifier { id: string; kind: string; name: string; url: string; only_breaches: boolean; enabled: boolean; created_at: string }
-export interface Org { id: string; name: string; four_eyes: boolean }
+export type NotifierFormat = 'generic' | 'slack' | 'teams'
+export interface Notifier { id: string; kind: string; name: string; url: string; only_breaches: boolean; format: NotifierFormat; posture_alerts: boolean; enabled: boolean; created_at: string }
+export interface Org { id: string; name: string; four_eyes: boolean; trust_enabled: boolean; trust_slug: string }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; object: string; detail: unknown }
 
 export interface Posture { scenario_id: string; scenario_name: string; severity: string; target: string; verdict: Verdict; run_id: string; finished_at: string }
@@ -110,7 +111,7 @@ export const can = (role: Role, min: Role) => rank[role] >= rank[min]
 export interface Meta {
   version: string; commit: string; password_login: boolean; session_ttl_secs: number
   oidc: { enabled: boolean; display_name: string }
-  public_url: string
+  public_url: string; assistant_enabled: boolean
   install: { image: string; helm_chart: string; runner_download: string; docs_url: string }
 }
 let metaP: Promise<Meta> | null = null
@@ -148,3 +149,18 @@ export interface Target {
   id: string; integration_id: string; integration_name: string; cluster_name: string; provider: string; kind: string; name: string; ref: string
   attributes: Record<string, unknown>; signals: string[]; findings: Finding[]; first_seen: string; last_seen: string
 }
+
+// --- posture, exposure, assistant, trust centre ---
+export interface PostureEvent {
+  id: number; at: string; provider: string; target_ref: string; target_name: string; rule: string
+  severity: Sev; title: string; kind: 'opened' | 'resolved'
+}
+export interface PostureData {
+  score: number; counts: Record<string, number>; weights: Record<string, number>
+  trend: { at: string; score: number }[]; events: PostureEvent[]
+}
+export interface Exposure {
+  target_id: string; target_name: string; provider: string; kind: string
+  intel_id: string; title: string; severity: Sev; kev: boolean; matched: string[]
+}
+export interface AssistantAnswer { answer: string; model: string; stop_reason: string; note: string }

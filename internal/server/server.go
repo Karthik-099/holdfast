@@ -33,6 +33,7 @@ type Server struct {
 	box   *secretbox.Box // nil when no encryption key is configured: secret fields are then refused
 	rules atomic.Pointer[integration.Rules]
 	oidc  ssoClient
+	ai    *assistant      // nil when assistant.enabled is false
 	ctx   context.Context // server lifetime; background work started by requests outlives the request
 }
 
@@ -50,7 +51,7 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) error {
 		"version": version.Version, "commit": version.Commit,
 		"password_login": s.Cfg.Auth.PasswordLogin, "session_ttl_secs": int(s.Cfg.Auth.SessionTTL.D().Seconds()),
 		"oidc":       map[string]any{"enabled": o.Enabled, "display_name": o.DisplayName},
-		"public_url": s.Cfg.HTTP.PublicURL, "install": s.Cfg.Install,
+		"public_url": s.Cfg.HTTP.PublicURL, "install": s.Cfg.Install, "assistant_enabled": s.ai != nil,
 	})
 }
 
@@ -65,6 +66,7 @@ func New(d *db.DB, log *slog.Logger, cfg *config.Server) (*Server, error) {
 		limit: newLimiter(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow.D()),
 	}
 	s.rules.Store(&integration.Rules{})
+	s.ai = newAssistant(s)
 	return s, nil
 }
 
@@ -207,6 +209,11 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/intel/status", s.wrap(Viewer, s.intelStatus))
 	m.HandleFunc("POST /api/v1/intel/sync", s.wrap(Admin, s.triggerIntelSync))
 	m.HandleFunc("GET /api/v1/intel/{id}", s.wrap(Viewer, s.getIntel))
+
+	m.HandleFunc("GET /api/v1/posture", s.wrap(Viewer, s.getPosture))
+	m.HandleFunc("GET /api/v1/exposure", s.wrap(Viewer, s.getExposure))
+	m.HandleFunc("POST /api/v1/assistant", s.wrap(Viewer, s.askAssistant))
+	m.HandleFunc("GET /api/v1/public/trust/{slug}", s.public(s.publicTrust))
 
 	m.HandleFunc("POST /runner/v1/enroll", s.public(s.runnerEnroll))
 	m.HandleFunc("POST /runner/v1/lease", s.public(s.runnerLease))

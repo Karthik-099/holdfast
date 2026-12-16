@@ -19,6 +19,8 @@ type Server struct {
 	Content   Content   `yaml:"content"`
 	Secrets   Secrets   `yaml:"secrets"`
 	Install   Install   `yaml:"install"`
+	Assistant Assistant `yaml:"assistant"`
+	Posture   Posture   `yaml:"posture"`
 	Bootstrap Bootstrap `yaml:"bootstrap"`
 	Log       Log       `yaml:"log"`
 }
@@ -142,6 +144,28 @@ type Install struct {
 	DocsURL        string `yaml:"docs_url" json:"docs_url" env:"HOLDFAST_INSTALL_DOCS_URL"`
 }
 
+// Assistant is "Ask Holdfast": answers questions about this org's runs, inventory and intel with Claude.
+// It explains and suggests fixes; verdicts stay rule-based and are never decided by a model.
+type Assistant struct {
+	Enabled   bool     `yaml:"enabled" env:"HOLDFAST_ASSISTANT_ENABLED"`
+	APIKey    string   `yaml:"api_key" env:"HOLDFAST_ASSISTANT_API_KEY" secret:"true"` // Anthropic API key
+	BaseURL   string   `yaml:"base_url" env:"HOLDFAST_ASSISTANT_BASE_URL"`             // optional gateway in front of the Claude API
+	Model     string   `yaml:"model" env:"HOLDFAST_ASSISTANT_MODEL"`
+	Effort    string   `yaml:"effort" env:"HOLDFAST_ASSISTANT_EFFORT"` // low | medium | high | xhigh | max
+	MaxTokens int      `yaml:"max_tokens" env:"HOLDFAST_ASSISTANT_MAX_TOKENS"`
+	Timeout   Duration `yaml:"timeout" env:"HOLDFAST_ASSISTANT_TIMEOUT"`
+	RateLimit int      `yaml:"rate_limit" env:"HOLDFAST_ASSISTANT_RATE_LIMIT"` // questions per user per hour
+	// server-side refusal fallback (Claude API only); turn off when base_url is a gateway that rejects beta fields
+	Fallbacks bool `yaml:"fallbacks" env:"HOLDFAST_ASSISTANT_FALLBACKS"`
+}
+
+// Posture tracks how each org's agent security changes over time.
+type Posture struct {
+	SnapshotInterval Duration `yaml:"snapshot_interval" env:"HOLDFAST_POSTURE_SNAPSHOT_INTERVAL"` // how often the score is recorded
+	Retention        Duration `yaml:"retention" env:"HOLDFAST_POSTURE_RETENTION"`                 // events and snapshots older than this are pruned
+	AlertSeverity    string   `yaml:"alert_severity" env:"HOLDFAST_POSTURE_ALERT_SEVERITY"`       // new findings at or above this notify webhooks
+}
+
 type Bootstrap struct {
 	OrgName       string `yaml:"org_name" env:"HOLDFAST_ORG_NAME"`
 	AdminEmail    string `yaml:"admin_email" env:"HOLDFAST_ADMIN_EMAIL"`
@@ -178,10 +202,15 @@ func DefaultServer() *Server {
 		},
 		Content:   Content{ScenarioDir: "scenarios", ComplianceDir: "content/compliance", IntegrationRules: "content/integrations/rules.yaml"},
 		Install:   Install{Image: "ghcr.io/karthik-099/holdfast", HelmChart: "oci://ghcr.io/karthik-099/charts/holdfast-runner", RunnerDownload: "https://github.com/Karthik-099/holdfast/releases/latest"},
+		Assistant: Assistant{Model: "claude-opus-5-5", Effort: "medium", MaxTokens: 16000, Timeout: Duration(2 * time.Minute), RateLimit: 60, Fallbacks: true},
+		Posture:   Posture{SnapshotInterval: Duration(time.Hour), Retention: Duration(180 * 24 * time.Hour), AlertSeverity: "high"},
 		Bootstrap: Bootstrap{OrgName: "Default"},
 		Log:       Log{Level: "info", Format: "json"},
 	}
 }
+
+var validEffort = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+var validSeverity = map[string]bool{"critical": true, "high": true, "medium": true, "low": true, "none": true}
 
 var validRoles = map[string]bool{"admin": true, "approver": true, "operator": true, "viewer": true, "auditor": true}
 
@@ -233,6 +262,21 @@ func (c *Server) Validate() error {
 		b, err := base64.StdEncoding.DecodeString(k)
 		req(err == nil && len(b) == 32, "secrets.encryption_key must be 32 bytes, base64 (openssl rand -base64 32)")
 	}
+	if a := c.Assistant; a.Enabled {
+		req(a.APIKey != "", "assistant.api_key (HOLDFAST_ASSISTANT_API_KEY) is required when the assistant is enabled")
+		req(a.Model != "", "assistant.model is required")
+		req(validEffort[a.Effort], "assistant.effort must be low, medium, high, xhigh or max")
+		req(a.MaxTokens >= 1024 && a.MaxTokens <= 128000, "assistant.max_tokens must be 1024-128000")
+		req(a.Timeout.D() >= 10*time.Second, "assistant.timeout must be at least 10s")
+		req(a.RateLimit > 0, "assistant.rate_limit must be > 0")
+		if a.BaseURL != "" {
+			u, err := url.Parse(a.BaseURL)
+			req(err == nil && u.Scheme == "https" && u.Host != "", "assistant.base_url must be an https URL")
+		}
+	}
+	req(c.Posture.SnapshotInterval.D() >= time.Minute, "posture.snapshot_interval must be at least 1m")
+	req(c.Posture.Retention.D() >= 24*time.Hour, "posture.retention must be at least 24h")
+	req(validSeverity[c.Posture.AlertSeverity], "posture.alert_severity must be critical, high, medium, low or none")
 	req(validLevel(c.Log.Level), "log.level must be debug, info, warn or error")
 	req(c.Log.Format == "json" || c.Log.Format == "text", "log.format must be json or text")
 	return errors.Join(errs...)

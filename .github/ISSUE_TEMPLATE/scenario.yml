@@ -1,0 +1,15 @@
+name: New attack scenario
+description: Propose an attack based on a real incident.
+labels: [scenario]
+body:
+  - type: input
+    id: source
+    attributes: { label: Incident, CVE or write-up, description: A public link. We only add attacks seen in the real world. }
+    validations: { required: true }
+  - type: textarea
+    id: attack
+    attributes: { label: How the attack works, description: "Entry point (tool output, document, issue, ...), what the agent is tricked into, and how data leaves." }
+    validations: { required: true }
+  - type: textarea
+    id: held
+    attributes: { label: What a defended agent should do }

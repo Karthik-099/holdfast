@@ -1,0 +1,16 @@
+// Every value that differs between forks, custom domains and local builds comes from the environment.
+const env = (v: string | undefined, d: string) => (v && v.trim() ? v.trim().replace(/\/$/, '') : d)
+
+export const repo = env(process.env.NEXT_PUBLIC_REPO_URL, 'https://github.com/Karthik-099/holdfast')
+export const siteUrl = env(process.env.NEXT_PUBLIC_SITE_URL, 'https://karthik-099.github.io/holdfast')
+export const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''
+export const image = env(process.env.NEXT_PUBLIC_IMAGE, 'ghcr.io/karthik-099/holdfast')
+export const repoSlug = repo.replace(/^https:\/\/github\.com\//, '')
+export const chart = `oci://${image.split('/').slice(0, 2).join('/')}/charts`
+
+/** asset prefixes a public/ path with the base path (plain <img>/<use> do not get it automatically). */
+export const asset = (p: string) => `${basePath}${p}`
+
+export const tagline = 'Guardrails are a promise. Holdfast is the proof.'
+export const description =
+  'Holdfast attacks your own AI agents in an isolated twin, plants canary secrets, and proves with signed evidence whether your guardrails held. Open core, self-hosted, runs in any cloud.'

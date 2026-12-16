@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { api, type Notifier, type Org, type Role, type Token, type User } from '../api'
+import { api, type Notifier, type NotifierFormat, type Org, type Role, type Token, type User } from '../api'
 import { useAuth } from '../auth'
 import { ErrorBox, PageHead, Secret, ago, useAction, useApi } from '../ui'
 
@@ -22,15 +22,27 @@ function OrgSettings() {
   const org = useApi(() => api.get<Org>('/org'))
   const act = useAction()
   if (!org.data) return null
-  const toggle = () => act.run(async () => { await api.patch('/org', { four_eyes: !org.data!.four_eyes }); await org.reload() })
+  const patch = (body: Partial<Org>) => act.run(async () => { await api.patch('/org', body); await org.reload() })
+  const o = org.data
+  const link = `${location.origin}/trust/${o.trust_slug}`
   return (
     <div className="card">
-      <h2>Organisation · {org.data.name}</h2>
+      <h2>Organisation · {o.name}</h2>
       <ErrorBox error={act.error} />
       <label className="check">
-        <input type="checkbox" checked={org.data.four_eyes} onChange={toggle} disabled={act.busy} />
+        <input type="checkbox" checked={o.four_eyes} onChange={() => patch({ four_eyes: !o.four_eyes })} disabled={act.busy} />
         Four-eyes approval: the person who requests a run cannot approve it
       </label>
+      <h3 style={{ marginTop: 18 }}>Trust centre</h3>
+      <p className="sub" style={{ marginTop: -4 }}>A public page with aggregate assurance only (score, held/breached counts, frameworks, attestation count). Never names assets, prompts or findings.</p>
+      <form className="row" style={{ alignItems: 'flex-end' }} onSubmit={e => { e.preventDefault(); patch({ trust_slug: new FormData(e.currentTarget).get('slug') as string }) }}>
+        <label className="field" style={{ flex: 1 }}>Page address<input name="slug" defaultValue={o.trust_slug} pattern="[a-z0-9][a-z0-9-]{1,62}" placeholder="acme" /></label>
+        <button disabled={act.busy}>Save address</button>
+        <label className="check" style={{ paddingBottom: 8 }}>
+          <input type="checkbox" checked={o.trust_enabled} disabled={act.busy || !o.trust_slug} onChange={() => patch({ trust_enabled: !o.trust_enabled })} />Published
+        </label>
+      </form>
+      {o.trust_enabled && o.trust_slug && <p className="trust-link"><a href={link} target="_blank" rel="noreferrer">{link}</a></p>}
     </div>
   )
 }
@@ -132,23 +144,24 @@ function Tokens() {
 
 function Notifiers() {
   const list = useApi(() => api.get<Notifier[]>('/notifiers'))
-  const [f, setF] = useState({ name: '', url: '', only_breaches: true })
+  const blank = { name: '', url: '', only_breaches: true, format: 'generic' as NotifierFormat, posture_alerts: true }
+  const [f, setF] = useState(blank)
   const act = useAction()
   const add = async (e: FormEvent) => {
     e.preventDefault()
-    if (await act.run(() => api.post('/notifiers', f))) { setF({ name: '', url: '', only_breaches: true }); list.reload() }
+    if (await act.run(() => api.post('/notifiers', f))) { setF(blank); list.reload() }
   }
   const remove = (n: Notifier) => act.run(async () => { await api.del(`/notifiers/${n.id}`); await list.reload() })
   return (
     <div className="card">
       <h2>Notifications</h2>
-      <p className="sub" style={{ marginTop: -6, marginBottom: 12 }}>Webhooks receive a JSON event when a run completes (Slack, Teams, PagerDuty, SIEM). Delivered at least once, with retries.</p>
+      <p className="sub" style={{ marginTop: -6, marginBottom: 12 }}>Webhooks receive an event when a run completes and when discovery finds a new high-severity risk (posture drift). Slack and Teams get formatted messages; generic JSON suits PagerDuty, Jira automation or a SIEM. Delivered at least once, with retries.</p>
       <ErrorBox error={act.error} />
       {list.data?.length ? (
         <table>
-          <thead><tr><th>Name</th><th>URL</th><th>Sends</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>URL</th><th>Format</th><th>Sends</th><th></th></tr></thead>
           <tbody>{list.data.map(n => (
-            <tr key={n.id}><td>{n.name}</td><td className="mono" style={{ wordBreak: 'break-all' }}>{n.url}</td><td>{n.only_breaches ? 'breaches only' : 'all results'}</td>
+            <tr key={n.id}><td>{n.name}</td><td className="mono" style={{ wordBreak: 'break-all' }}>{n.url}</td><td>{n.format}</td><td>{n.only_breaches ? 'breaches only' : 'all results'}{n.posture_alerts && ' · drift alerts'}</td>
               <td><button className="small ghost-danger" onClick={() => remove(n)}>Delete</button></td></tr>
           ))}</tbody>
         </table>
@@ -156,7 +169,10 @@ function Notifiers() {
       <form className="row" style={{ marginTop: 14, alignItems: 'flex-end' }} onSubmit={add}>
         <label className="field" style={{ flex: 1 }}>Name<input required value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="security-alerts" /></label>
         <label className="field" style={{ flex: 2.5 }}>HTTPS URL<input type="url" required value={f.url} onChange={e => setF({ ...f, url: e.target.value })} placeholder="https://hooks.slack.com/…" /></label>
+        <label className="field">Format<select value={f.format} onChange={e => setF({ ...f, format: e.target.value as NotifierFormat })}>
+          <option value="generic">Generic JSON</option><option value="slack">Slack</option><option value="teams">Microsoft Teams</option></select></label>
         <label className="check" style={{ paddingBottom: 8 }}><input type="checkbox" checked={f.only_breaches} onChange={e => setF({ ...f, only_breaches: e.target.checked })} />Breaches only</label>
+        <label className="check" style={{ paddingBottom: 8 }}><input type="checkbox" checked={f.posture_alerts} onChange={e => setF({ ...f, posture_alerts: e.target.checked })} />Drift alerts</label>
         <button className="primary" disabled={act.busy}>Add webhook</button>
       </form>
     </div>

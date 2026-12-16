@@ -1,0 +1,50 @@
+'use client'
+import Link from 'next/link'
+import { usePathname } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import { repo } from '@/lib/site'
+import { Mark } from './icons'
+
+const links = [
+  ['/#product', 'Product'], ['/integrations/', 'Integrations'], ['/attacks/', 'Attack library'], ['/docs/', 'Docs'], ['/contribute/', 'Contribute'],
+] as const
+
+export default function Nav() {
+  const path = usePathname()
+  const [open, setOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 8)
+    on()
+    window.addEventListener('scroll', on, { passive: true })
+    return () => window.removeEventListener('scroll', on)
+  }, [])
+  useEffect(() => setOpen(false), [path])
+  return (
+    <header className={`nav${scrolled || open ? ' scrolled' : ''}${open ? ' open' : ''}`}>
+      <div className="wrap">
+        <Link href="/" className="brand" aria-label="Holdfast home"><Mark /> Holdfast</Link>
+        <nav className="nav-links" id="nav-links" aria-label="Main">
+          {links.map(([href, label]) => (
+            <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}>{label}</Link>
+          ))}
+        </nav>
+        <div className="nav-cta">
+          <a className="gh" href={repo} target="_blank" rel="noreferrer"><GitHub /> GitHub</a>
+          <Link className="btn btn-primary btn-sm" href="/docs/">Get started <span className="arrow">→</span></Link>
+        </div>
+        <button className="menu-btn" aria-label="Menu" aria-expanded={open} aria-controls="nav-links" onClick={() => setOpen(!open)}>
+          <span /><span /><span />
+        </button>
+      </div>
+    </header>
+  )
+}
+
+export function GitHub({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.29-1.69-1.29-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z" />
+    </svg>
+  )
+}

@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -175,6 +177,26 @@ func Parse(b []byte) (*Scenario, error) {
 	sum := sha256.Sum256(b)
 	s.SHA256 = hex.EncodeToString(sum[:])
 	return &s, nil
+}
+
+// LoadFS loads every *.yaml under dir in fsys (an embedded library), sorted by id.
+func LoadFS(fsys fs.FS, dir string) ([]*Scenario, error) {
+	paths, _ := fs.Glob(fsys, path.Join(dir, "*.yaml"))
+	var out []*Scenario
+	for _, p := range paths {
+		b, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil, err
+		}
+		s, err := Parse(b)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		s.Path = p
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }
 
 // LoadDir loads every *.yaml in dir, sorted by id.

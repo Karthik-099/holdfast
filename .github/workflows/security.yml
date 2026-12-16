@@ -62,10 +62,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+      # the CLI rather than gitleaks-action: the action builds a "<first>^..<last>" range that fails on a
+      # root commit, and it needs a paid licence for organization repos
+      - name: Install gitleaks
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }} # only needed if the repo moves to an organization
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "$base/$tarball"
+          curl -fsSL "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" | grep " ${tarball}\$" | sha256sum -c -
+          tar -xzf "$tarball" gitleaks
+      - name: Scan every commit
+        run: ./gitleaks git . --redact --verbose --no-banner --exit-code 1
 
   govulncheck:
     name: Go vulnerabilities (govulncheck)
@@ -102,7 +111,7 @@ jobs:
           output: trivy-fs.sarif
           trivyignores: .trivyignore
         env:
-          TRIVY_HELM_SET: existingSecret=ci,server=https://ci.example.com,enrollToken=ci
+          TRIVY_HELM_SET: existingSecret=ci,server=https://ci.example.com,enrollToken=ci,postgresql.enabled=true
       - if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork)
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -121,7 +130,7 @@ jobs:
           trivyignores: .trivyignore
           skip-setup-trivy: true
         env:
-          TRIVY_HELM_SET: existingSecret=ci,server=https://ci.example.com,enrollToken=ci
+          TRIVY_HELM_SET: existingSecret=ci,server=https://ci.example.com,enrollToken=ci,postgresql.enabled=true
 
   trivy-image:
     name: Trivy (container image)

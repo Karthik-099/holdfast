@@ -8,7 +8,7 @@ build: ui
 	go build -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
 ui:
 	cd web && npm ci && npm run build
-site:            ## marketing site -> site/dist
+site:            ## marketing site (Next.js static export) -> site/out
 	cd site && npm ci && npm run build
 test-unit:
 	go test ./pkg/...
@@ -24,7 +24,7 @@ lint:            ## same checks as the CI lint job (golangci-lint v2: vet, stati
 scan:            ## local copies of the CI security scans; needs gitleaks and trivy on PATH
 	gitleaks dir . --redact --no-banner
 	trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-		--helm-set existingSecret=ci,server=https://ci.example.com,enrollToken=ci .
+		--helm-set existingSecret=ci,server=https://ci.example.com,enrollToken=ci,postgresql.enabled=true .
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 up:
 	docker compose -f deploy/compose/docker-compose.yml up --build

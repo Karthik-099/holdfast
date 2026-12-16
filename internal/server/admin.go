@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -354,12 +356,14 @@ type Notifier struct {
 	Name         string    `db:"name" json:"name"`
 	URL          string    `db:"url" json:"url"`
 	OnlyBreaches bool      `db:"only_breaches" json:"only_breaches"`
+	Format       string    `db:"format" json:"format"`
+	Posture      bool      `db:"posture_alerts" json:"posture_alerts"`
 	Enabled      bool      `db:"enabled" json:"enabled"`
 	CreatedAt    time.Time `db:"created_at" json:"created_at"`
 }
 
 func (s *Server) listNotifiers(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	out, err := collect[Notifier](s, r, p, `SELECT id, kind, name, url, only_breaches, enabled, created_at FROM notifiers ORDER BY name`)
+	out, err := collect[Notifier](s, r, p, `SELECT id, kind, name, url, only_breaches, format, posture_alerts, enabled, created_at FROM notifiers ORDER BY name`)
 	if err != nil {
 		return err
 	}
@@ -371,10 +375,19 @@ func (s *Server) createNotifier(w http.ResponseWriter, r *http.Request, p *Princ
 		Name         string `json:"name"`
 		URL          string `json:"url"`
 		OnlyBreaches bool   `json:"only_breaches"`
+		Format       string `json:"format"`
+		Posture      *bool  `json:"posture_alerts"`
 	}
 	if err := s.readJSON(r, &in); err != nil {
 		return err
 	}
+	if in.Format == "" {
+		in.Format = "generic"
+	}
+	if !slices.Contains([]string{"generic", "slack", "teams"}, in.Format) {
+		return errf(http.StatusBadRequest, "format must be generic, slack or teams")
+	}
+	posture := in.Posture == nil || *in.Posture
 	u, err := url.Parse(in.URL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && (!s.Cfg.Workers.AllowPrivateWebhooks || u.Scheme != "http")) {
 		return errf(http.StatusBadRequest, "url must be an absolute https URL")
@@ -384,8 +397,8 @@ func (s *Server) createNotifier(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	var id string
 	err = s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(r.Context(), `INSERT INTO notifiers (org_id, kind, name, url, only_breaches) VALUES ($1,'webhook',$2,$3,$4) RETURNING id`,
-			p.OrgID, in.Name, in.URL, in.OnlyBreaches).Scan(&id); err != nil {
+		if err := tx.QueryRow(r.Context(), `INSERT INTO notifiers (org_id, kind, name, url, only_breaches, format, posture_alerts) VALUES ($1,'webhook',$2,$3,$4,$5,$6) RETURNING id`,
+			p.OrgID, in.Name, in.URL, in.OnlyBreaches, in.Format, posture).Scan(&id); err != nil {
 			return err
 		}
 		return audit(r.Context(), tx, p.OrgID, p.Email, "notifier.create", "notifier/"+id, map[string]string{"name": in.Name, "host": u.Host})
@@ -406,14 +419,19 @@ func (s *Server) deleteNotifier(w http.ResponseWriter, r *http.Request, p *Princ
 
 // --- org + audit ---
 
+var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
+
 func (s *Server) getOrg(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var out struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		FourEyes bool   `json:"four_eyes"`
+		Trust    bool   `json:"trust_enabled"`
+		Slug     string `json:"trust_slug"`
 	}
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), `SELECT id, name, four_eyes FROM orgs WHERE id=$1`, p.OrgID).Scan(&out.ID, &out.Name, &out.FourEyes)
+		return tx.QueryRow(r.Context(), `SELECT id, name, four_eyes, trust_enabled, coalesce(trust_slug,'') FROM orgs WHERE id=$1`, p.OrgID).
+			Scan(&out.ID, &out.Name, &out.FourEyes, &out.Trust, &out.Slug)
 	})
 	if err != nil {
 		return err
@@ -423,12 +441,23 @@ func (s *Server) getOrg(w http.ResponseWriter, r *http.Request, p *Principal) er
 
 func (s *Server) updateOrg(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var in struct {
-		FourEyes bool `json:"four_eyes"`
+		FourEyes *bool   `json:"four_eyes"`
+		Trust    *bool   `json:"trust_enabled"`
+		Slug     *string `json:"trust_slug"`
 	}
 	if err := s.readJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.exec(r, p, "org.update", "org", `UPDATE orgs SET four_eyes=$2 WHERE id=$1`, p.OrgID, in.FourEyes); err != nil {
+	if in.Slug != nil && *in.Slug != "" && !slugRe.MatchString(*in.Slug) {
+		return errf(http.StatusBadRequest, "trust_slug: 2-63 lowercase letters, digits or dashes")
+	}
+	// nil fields keep their value; an empty slug clears it
+	err := s.exec(r, p, "org.update", "org", `UPDATE orgs SET four_eyes=coalesce($2, four_eyes), trust_enabled=coalesce($3, trust_enabled),
+		trust_slug=CASE WHEN $4::text IS NULL THEN trust_slug ELSE nullif($4,'') END WHERE id=$1`, p.OrgID, in.FourEyes, in.Trust, in.Slug)
+	if err != nil && strings.Contains(err.Error(), "duplicate key") {
+		return errf(http.StatusConflict, "that trust page address is taken")
+	}
+	if err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

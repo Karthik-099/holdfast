@@ -193,3 +193,20 @@ tr.detail td { background: #fbfcfd; }
   .signin-side { display: none; }
   .signin-brand.mobile { display: flex; }
 }
+
+/* posture + assistant */
+.score.good { color: var(--held, #22c55e); }
+.score.warn { color: var(--inconclusive); }
+.score.bad { color: var(--breached, #ef4444); }
+.findings.drift li { align-items: center; }
+.chat { display: flex; flex-direction: column; gap: 16px; min-height: 280px; max-height: 62vh; overflow-y: auto; }
+.chat .starters { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat .turn { display: flex; flex-direction: column; gap: 8px; }
+.chat .q { align-self: flex-end; max-width: 80%; background: var(--accent-soft, rgba(56, 189, 248, .12)); border-radius: 12px; padding: 10px 14px; }
+.chat .a { max-width: 92%; }
+.chat .answer { white-space: pre-wrap; line-height: 1.55; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.trust-link { word-break: break-all; }
+.trust { max-width: 1040px; margin: 0 auto; padding: 40px 20px; }
+.trust header { display: flex; gap: 14px; align-items: center; margin-bottom: 24px; }
+.trust h1 { margin: 0; }

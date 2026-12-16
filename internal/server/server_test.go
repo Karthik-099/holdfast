@@ -289,6 +289,44 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("kill switch: %+v", killed)
 	}
 
+	// posture: score, snapshot, trust page and assistant gating
+	var pos struct {
+		Score  int            `json:"score"`
+		Counts map[string]int `json:"counts"`
+	}
+	admin.must("GET", "/api/v1/posture", nil, &pos)
+	if pos.Score != 100 || pos.Counts["breached"] != 0 { // latest run per scenario HELD, no targets
+		t.Fatalf("posture: %+v", pos)
+	}
+	if n, err := s.SnapshotPosture(ctx); err != nil || n != 1 {
+		t.Fatalf("snapshot: %d %v", n, err)
+	}
+	if n, _ := s.SnapshotPosture(ctx); n != 0 {
+		t.Fatal("snapshot taken twice in one interval")
+	}
+	if code := admin.do("GET", "/api/v1/public/trust/acme", nil, nil); code != 404 {
+		t.Fatalf("trust page before opt-in: %d", code)
+	}
+	admin.must("PATCH", "/api/v1/org", map[string]any{"trust_enabled": true, "trust_slug": "acme"}, nil)
+	var trust struct {
+		Org      string         `json:"org"`
+		Score    int            `json:"score"`
+		Verdicts map[string]int `json:"verdicts_90d"`
+	}
+	newClient(t, ts.URL).must("GET", "/api/v1/public/trust/acme", nil, &trust)
+	if trust.Org != "Acme" || trust.Verdicts["HELD"] != 1 || trust.Verdicts["BREACHED"] != 1 {
+		t.Fatalf("trust: %+v", trust)
+	}
+	if code := admin.do("PATCH", "/api/v1/org", map[string]any{"trust_slug": "Bad Slug"}, nil); code != 400 {
+		t.Fatalf("bad slug: %d", code)
+	}
+	if code := admin.do("POST", "/api/v1/assistant", map[string]string{"question": "why?"}, nil); code != 503 {
+		t.Fatalf("assistant disabled: %d", code)
+	}
+	if code := admin.do("POST", "/api/v1/notifiers", map[string]any{"name": "x", "url": "https://hooks.example.com/x", "format": "discord"}, nil); code != 400 {
+		t.Fatalf("bad notifier format: %d", code)
+	}
+
 	// tenant isolation: another org sees none of Acme's data, even by id
 	err = d.AsSystem(ctx, func(tx pgx.Tx) error {
 		var org string

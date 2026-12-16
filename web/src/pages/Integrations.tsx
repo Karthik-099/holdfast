@@ -158,10 +158,16 @@ const taskLabel: Record<IntegrationTask['status'], string> = { queued: 'queued',
 
 // History lists the last tests and discoveries, so an operator can see when and why a connection broke.
 function History({ integration, onClose }: { integration: Integration; onClose: () => void }) {
-  const { data, error } = useApi(() => api.get<{ tasks: IntegrationTask[] }>(`/integrations/${integration.id}`), [integration.id],
+  const { data, error } = useApi(() => api.get<{ tasks: IntegrationTask[]; verify_token?: string }>(`/integrations/${integration.id}`), [integration.id],
     d => d.tasks.some(t => t.status === 'queued' || t.status === 'running'))
   return (
     <Modal title={`${integration.name}: recent activity`} onClose={onClose}>
+      {data?.verify_token && (
+        <div className="alert warn" style={{ marginBottom: 12 }}>
+          Prove you own each domain before it is scanned: publish this TXT record on it, then run Test.
+          <div className="secret" style={{ marginTop: 8 }}>{data.verify_token}</div>
+        </div>
+      )}
       {!data ? <Loading error={error} /> : data.tasks.length === 0 ? <p className="muted">No tests or discoveries yet.</p> : (
         <div className="table-wrap">
           <table>

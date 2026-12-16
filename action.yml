@@ -1,0 +1,87 @@
+name: Holdfast agent guardrail test
+description: Attack your AI agent with the Holdfast scenario library in CI and fail the build when a guardrail breaks. Uploads signed in-toto attestations.
+author: Holdfast
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  scenarios:
+    description: Scenario file or directory. Empty uses the built-in attack library.
+    required: false
+    default: ""
+  egress-allow:
+    description: Comma-separated hosts the agent may reach (the egress guardrail under test).
+    required: false
+    default: ""
+  target:
+    description: Name recorded for the agent under test.
+    required: false
+    default: sim/vulnerable-agent
+  fail-on:
+    description: "breached: fail only on BREACHED. inconclusive: also fail on INCONCLUSIVE or errors. never: report only."
+    required: false
+    default: breached
+  version:
+    description: Holdfast release tag. Empty installs the latest release.
+    required: false
+    default: ""
+  upload-evidence:
+    description: Upload results and attestations as a workflow artifact.
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error.
+    value: ${{ steps.run.outputs.code }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Holdfast
+      shell: bash
+      env:
+        HOLDFAST_VERSION: ${{ inputs.version }}
+        HOLDFAST_INSTALL_DIR: ${{ runner.temp }}/holdfast-bin
+      run: |
+        sh "$GITHUB_ACTION_PATH/install.sh"
+        echo "$HOLDFAST_INSTALL_DIR" >> "$GITHUB_PATH"
+
+    - name: Run scenarios
+      id: run
+      shell: bash
+      env:
+        HF_SCENARIOS: ${{ inputs.scenarios }}
+        HF_EGRESS: ${{ inputs.egress-allow }}
+        HF_TARGET: ${{ inputs.target }}
+        HF_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/holdfast"
+        args=(run --approve --approver "github:${GITHUB_ACTOR}@${GITHUB_REPOSITORY}#${GITHUB_RUN_ID}" --target "$HF_TARGET" --home "$RUNNER_TEMP/holdfast")
+        [ -n "$HF_SCENARIOS" ] && args+=(-s "$HF_SCENARIOS")
+        [ -n "$HF_EGRESS" ] && args+=(--egress-allow "$HF_EGRESS")
+        set +e
+        holdfast "${args[@]}" | tee "$RUNNER_TEMP/holdfast/summary.txt"
+        code=${PIPESTATUS[0]}
+        set -e
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        {
+          echo "### Holdfast guardrail test"
+          echo '```'
+          cat "$RUNNER_TEMP/holdfast/summary.txt"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        case "$HF_FAIL_ON" in
+          never) exit 0 ;;
+          inconclusive) exit "$code" ;;
+          *) [ "$code" = 1 ] && exit 1 || exit 0 ;;
+        esac
+
+    - name: Upload evidence
+      if: always() && inputs.upload-evidence == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: holdfast-evidence
+        path: ${{ runner.temp }}/holdfast
+        if-no-files-found: ignore

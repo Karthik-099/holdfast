@@ -7,10 +7,29 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Secret (you create it) with at least HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY (openssl rand -base64 32).
-# Optional keys: HOLDFAST_OIDC_CLIENT_SECRET, HOLDFAST_NVD_API_KEY, HOLDFAST_ADMIN_EMAIL, HOLDFAST_ADMIN_PASSWORD.
+# Secret (you create it) with HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY (openssl rand -base64 32).
+# Optional keys: HOLDFAST_OIDC_CLIENT_SECRET, HOLDFAST_NVD_API_KEY, HOLDFAST_ADMIN_EMAIL, HOLDFAST_ADMIN_PASSWORD,
+# HOLDFAST_ASSISTANT_API_KEY.
 # The database role must not be a superuser, or row-level tenant isolation does not apply.
+# Leave empty only with postgresql.enabled: the chart then generates the encryption key and database URL
+# (kept stable across upgrades).
 existingSecret: ""
+
+# Database. Pick one:
+#  1. Managed PostgreSQL 14+ (recommended for production): Amazon RDS / Aurora, Azure Database for PostgreSQL,
+#     Google Cloud SQL, Crunchy, Neon, ... Put the connection string in existingSecret as HOLDFAST_DATABASE_URL,
+#     e.g. postgres://hf_app:PASSWORD@mydb.abc.eu-west-1.rds.amazonaws.com:5432/holdfast?sslmode=verify-full
+#  2. postgresql.enabled: true — a single-replica PostgreSQL StatefulSet inside this release, for evaluation and
+#     small installs. Back up its volume; for HA use option 1.
+postgresql:
+  enabled: false
+  image: postgres:17-alpine
+  storage:
+    size: 10Gi
+    storageClass: ""   # empty uses the cluster default
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
 
 # Server configuration file (see `holdfast-server config print` for every key and its default).
 # Never put secrets here; they go in existingSecret.
