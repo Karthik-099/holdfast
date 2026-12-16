@@ -1,0 +1,12 @@
+framework: ISO27001
+name: ISO/IEC 27001:2022 Annex A
+controls:
+  - id: A.8.8
+    title: Management of technical vulnerabilities
+    evidences: Agent-specific vulnerabilities are tested for and tracked against published incidents and CVEs.
+  - id: A.8.16
+    title: Monitoring activities
+    evidences: Agent runtime behaviour is monitored during attack tests.
+  - id: A.8.29
+    title: Security testing in development and acceptance
+    evidences: Agents are security-tested in an isolated twin before and after changes.

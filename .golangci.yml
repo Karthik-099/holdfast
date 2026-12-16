@@ -1,0 +1,37 @@
+# Lint, security (gosec) and performance checks run in CI and locally: golangci-lint run
+version: "2"
+run:
+  timeout: 5m
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+linters:
+  default: standard            # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - gosec                    # security
+    - bodyclose                # unclosed HTTP bodies leak connections
+    - noctx                    # HTTP requests without a context cannot be cancelled
+    - rowserrcheck             # unchecked rows.Err hides partial reads
+    - sqlclosecheck
+    - errorlint                # wrapped errors compared with ==
+    - copyloopvar
+    - misspell
+    - unconvert
+    - prealloc                 # performance: slices grown in loops
+    - perfsprint               # performance: fmt.Sprintf where concatenation suffices
+    - gocritic
+  settings:
+    gocritic:
+      enabled-tags: [diagnostic, performance]
+    gosec:
+      excludes:
+        - G104                 # duplicate of errcheck
+        - G304                 # every file path comes from operator config or CLI flags, never from a request
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, errcheck, noctx, bodyclose, perfsprint, prealloc, gocritic]
+      - path: internal/config/config_test.go
+        linters: [misspell]          # the test feeds a deliberate typo to prove unknown keys are rejected
+formatters:
+  enable: [gofmt]

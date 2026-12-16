@@ -1,0 +1,6 @@
+framework: NISTAIRMF
+name: NIST AI Risk Management Framework 1.0
+controls:
+  - id: MEASURE-2.7
+    title: Security and resilience are evaluated
+    evidences: AI system security and resilience are evaluated with adversarial testing and documented.

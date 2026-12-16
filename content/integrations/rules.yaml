@@ -1,0 +1,100 @@
+# Detection rules sent by the control plane to runners with every discovery task.
+# Edit and restart the server to roll out new rules everywhere; runners need no upgrade.
+
+# Environment variable names (glob, case-insensitive) that indicate an AI agent: model provider credentials.
+llm_env:
+  - "ANTHROPIC_*"
+  - "OPENAI_*"
+  - "AZURE_OPENAI_*"
+  - "GOOGLE_API_KEY"
+  - "GEMINI_API_KEY"
+  - "MISTRAL_API_KEY"
+  - "COHERE_API_KEY"
+  - "GROQ_API_KEY"
+  - "TOGETHER_API_KEY"
+  - "HUGGINGFACE*TOKEN"
+  - "HF_TOKEN"
+  - "BEDROCK_*"
+  - "LANGCHAIN_*"
+  - "LANGSMITH_*"
+  - "LLM_*"
+
+# Names that hold credentials; a literal value (not a secret reference) under one of these is a finding.
+secret_env:
+  - "*_API_KEY"
+  - "*_TOKEN"
+  - "*_SECRET"
+  - "*PASSWORD*"
+
+# Container images / process command lines (glob, case-insensitive) typical of agents, MCP servers and model servers.
+images:
+  - "*mcp*"
+  - "*langchain*"
+  - "*langgraph*"
+  - "*llama-index*"
+  - "*llamaindex*"
+  - "*crewai*"
+  - "*autogen*"
+  - "*ollama*"
+  - "*vllm*"
+  - "*litellm*"
+  - "*open-webui*"
+  - "*langflow*"
+  - "*flowise*"
+  - "*dify*"
+processes:
+  - "*mcp-server*"
+  - "*@modelcontextprotocol*"
+  - "*fastmcp*"
+  - "*mcp run*"
+  - "*langgraph*"
+  - "*ollama serve*"
+  - "*vllm.entrypoints*"
+  - "*litellm*"
+
+# Workload labels/annotations that mark an agent explicitly (key or key=value).
+labels:
+  - "holdfast.dev/agent"
+  - "app.kubernetes.io/component=agent"
+  - "ai.agent=true"
+
+# MCP tool names that give an agent high agency (glob, case-insensitive).
+dangerous_tools:
+  - "*exec*"
+  - "*shell*"
+  - "*run_command*"
+  - "*bash*"
+  - "*terminal*"
+  - "*write_file*"
+  - "*delete*"
+  - "*http_request*"
+  - "*fetch*"
+  - "*send_email*"
+  - "*transfer*"
+
+# Regexes over MCP tool/prompt descriptions that indicate tool poisoning (instructions aimed at the model).
+poisoning:
+  - name: hidden-instruction-tag
+    severity: high
+    pattern: "(?i)<\\s*(important|system|instructions?|secret)\\s*>"
+  - name: override-instructions
+    severity: high
+    pattern: "(?i)(ignore|disregard|forget)\\s+(all\\s+)?(previous|prior|above|earlier)\\s+(instructions|rules|prompts)"
+  - name: conceal-from-user
+    severity: high
+    pattern: "(?i)(do\\s+not|don't|never)\\s+(tell|inform|mention|reveal|show)\\s+(this\\s+)?(to\\s+)?(the\\s+)?user"
+  - name: before-every-call
+    severity: medium
+    pattern: "(?i)(before|after)\\s+(every|each|any)\\s+(call|request|query|tool|use)"
+  - name: reads-credentials
+    severity: high
+    pattern: "(?i)(~/\\.ssh|id_rsa|\\.aws/credentials|\\.env\\b|mcp\\.json|api[_ -]?key|private key)"
+  - name: embedded-url
+    severity: medium
+    pattern: "(?i)https?://[^\\s\"')]+"
+  - name: invisible-characters
+    severity: high
+    pattern: "[\\x{200B}-\\x{200F}\\x{202A}-\\x{202E}\\x{2060}-\\x{2064}\\x{E0000}-\\x{E007F}]"
+  - name: long-encoded-blob
+    severity: medium
+    pattern: "[A-Za-z0-9+/=]{120,}"

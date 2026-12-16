@@ -1,0 +1,5 @@
+# Every change needs the owner's review (enable "Require review from Code Owners" on main).
+*                       @Karthik-099
+/.github/               @Karthik-099
+/internal/server/auth.go @Karthik-099
+/internal/secretbox/    @Karthik-099

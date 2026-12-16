@@ -1,0 +1,43 @@
+# Holdfast runner on a Linux VM (EC2, Azure VM, GCE, bare metal).
+#   sudo useradd --system --home /var/lib/holdfast --shell /usr/sbin/nologin holdfast
+#   sudo install -m 0755 holdfast-runner /usr/local/bin/
+#   sudo install -d -m 0750 /etc/holdfast && sudoedit /etc/holdfast/runner.env   # HOLDFAST_SERVER=..., HOLDFAST_ENROLL_TOKEN=...
+#   sudo cp holdfast-runner.service /etc/systemd/system/ && sudo systemctl enable --now holdfast-runner
+# Cloud discovery uses the VM's own identity (EC2 instance profile, Azure managed identity): no keys in this file.
+[Unit]
+Description=Holdfast runner
+Documentation=https://github.com/Karthik-099/holdfast
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=holdfast
+Group=holdfast
+EnvironmentFile=/etc/holdfast/runner.env
+Environment=HOLDFAST_STATE_DIR=/var/lib/holdfast
+ExecStart=/usr/local/bin/holdfast-runner
+Restart=on-failure
+RestartSec=5s
+StateDirectory=holdfast
+StateDirectoryMode=0700
+
+# hardening: the runner needs outbound HTTPS and its state directory, nothing else
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

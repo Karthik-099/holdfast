@@ -1,0 +1,7 @@
+.holdfast/
+/bin/
+docs/
+node_modules/
+dist/
+coverage.out
+*.sarif

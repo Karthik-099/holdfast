@@ -1,0 +1,6 @@
+apiVersion: v2
+name: holdfast-runner
+description: Holdfast runner. Dials out to the Holdfast control plane, runs approved attack scenarios in an isolated twin and discovers AI agents in this cluster.
+type: application
+version: 0.1.0
+appVersion: "dev"

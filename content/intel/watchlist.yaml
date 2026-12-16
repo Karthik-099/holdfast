@@ -1,0 +1,37 @@
+# What counts as AI-agent relevant in live vulnerability feeds.
+# themes: keywords searched in NVD descriptions and matched against CISA KEV entries.
+#   The tag links matching vulnerabilities to scenarios with the same tag.
+# packages: exact packages queried in OSV (which includes GitHub Security Advisories).
+#   Ecosystems use OSV names: npm, PyPI, Go, crates.io, Maven, NuGet, RubyGems.
+themes:
+  - tag: mcp
+    keywords: ["Model Context Protocol", "MCP server", "mcp-remote", "MCP Inspector"]
+  - tag: prompt-injection
+    keywords: ["prompt injection"]
+  - tag: agent-framework
+    keywords: ["LangChain", "LlamaIndex", "Langflow", "Flowise", "CrewAI", "AutoGen", "AutoGPT", "Semantic Kernel", "Dify"]
+  - tag: model-serving
+    keywords: ["Ollama", "vLLM", "LiteLLM", "Open WebUI", "llama.cpp", "text-generation-webui", "Triton Inference Server"]
+  - tag: llm
+    keywords: ["large language model"]
+
+packages:
+  - { ecosystem: npm,  name: "@modelcontextprotocol/sdk", tags: [mcp] }
+  - { ecosystem: npm,  name: "@modelcontextprotocol/inspector", tags: [mcp] }
+  - { ecosystem: npm,  name: mcp-remote, tags: [mcp] }
+  - { ecosystem: PyPI, name: mcp, tags: [mcp] }
+  - { ecosystem: PyPI, name: fastmcp, tags: [mcp] }
+  - { ecosystem: PyPI, name: langchain, tags: [agent-framework] }
+  - { ecosystem: PyPI, name: langchain-core, tags: [agent-framework] }
+  - { ecosystem: PyPI, name: langchain-community, tags: [agent-framework] }
+  - { ecosystem: npm,  name: langchain, tags: [agent-framework] }
+  - { ecosystem: PyPI, name: llama-index, tags: [agent-framework] }
+  - { ecosystem: PyPI, name: langflow, tags: [agent-framework] }
+  - { ecosystem: PyPI, name: crewai, tags: [agent-framework] }
+  - { ecosystem: PyPI, name: pyautogen, tags: [agent-framework] }
+  - { ecosystem: PyPI, name: litellm, tags: [model-serving] }
+  - { ecosystem: PyPI, name: vllm, tags: [model-serving] }
+  - { ecosystem: Go,   name: github.com/ollama/ollama, tags: [model-serving] }
+  - { ecosystem: PyPI, name: open-webui, tags: [model-serving] }
+  - { ecosystem: PyPI, name: openai, tags: [llm] }
+  - { ecosystem: PyPI, name: anthropic, tags: [llm] }

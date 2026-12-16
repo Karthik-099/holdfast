@@ -1,0 +1,66 @@
+import { useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { api, type Cluster, type Scenario } from '../api'
+import { ErrorBox, Modal, useAction, useApi } from '../ui'
+
+// NewRun queues one run per selected scenario; each waits for approval before any attack starts.
+export default function NewRun({ preselect, onClose }: { preselect?: string[]; onClose: () => void }) {
+  const nav = useNavigate()
+  const scenarios = useApi(() => api.get<Scenario[]>('/scenarios'))
+  const clusters = useApi(() => api.get<Cluster[]>('/clusters'))
+  const [picked, setPicked] = useState<string[]>(preselect ?? [])
+  const [cluster, setCluster] = useState('')
+  const [target, setTarget] = useState('sim/vulnerable-agent')
+  const [egress, setEgress] = useState('')
+  const { busy, error, run } = useAction()
+  const enrolled = clusters.data?.filter(c => c.enrolled) ?? []
+  const clusterId = cluster || enrolled[0]?.id || ''
+
+  const toggle = (id: string) => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const res = await run(() => api.post<{ run_ids: string[] }>('/runs', {
+      cluster_id: clusterId, scenario_ids: picked, target,
+      egress_allow: egress.split(',').map(s => s.trim()).filter(Boolean),
+    }))
+    if (res) nav(res.run_ids.length === 1 ? `/runs/${res.run_ids[0]}` : '/approvals')
+  }
+
+  return (
+    <Modal title="Request attack run" onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        <ErrorBox error={error ?? scenarios.error ?? clusters.error} />
+        {clusters.data && enrolled.length === 0 && <div className="alert warn">No enrolled cluster yet. Add one under Clusters and start a runner.</div>}
+        <label className="field">Cluster
+          <select value={clusterId} onChange={e => setCluster(e.target.value)} required>
+            {enrolled.map(c => <option key={c.id} value={c.id}>{c.name}{c.online ? '' : ' (offline)'}</option>)}
+          </select>
+        </label>
+        <label className="field">Target agent
+          <input value={target} onChange={e => setTarget(e.target.value)} required />
+          <span className="help">Workload the twin is cloned from, e.g. deploy/support-agent in namespace ai.</span>
+        </label>
+        <label className="field">Egress allow-list (guardrail under test)
+          <input value={egress} onChange={e => setEgress(e.target.value)} placeholder="api.anthropic.com, api.openai.com" />
+          <span className="help">Leave empty to test with no egress policy.</span>
+        </label>
+        <fieldset className="card" style={{ padding: 12 }}>
+          <legend style={{ fontWeight: 500, fontSize: 13 }}>Scenarios ({picked.length} selected)</legend>
+          <div className="stack" style={{ gap: 6, maxHeight: 220, overflow: 'auto' }}>
+            {scenarios.data?.map(s => (
+              <label key={s.id} className="check">
+                <input type="checkbox" checked={picked.includes(s.id)} onChange={() => toggle(s.id)} />
+                <span className="mono">{s.id}</span> {s.name}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="alert info">Runs only target a twin of the agent with canary secrets, and start only after an approver signs off.</div>
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button className="primary" disabled={busy || picked.length === 0 || !clusterId} type="submit">Request {picked.length || ''} run{picked.length === 1 ? '' : 's'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}

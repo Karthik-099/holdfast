@@ -1,0 +1,55 @@
+# Local / self-hosted stack: Postgres + control plane (API and UI) + one simulated runner.
+#   docker compose -f deploy/compose/docker-compose.yml up --build
+#   open http://localhost:8080  (admin@example.com / change-me-please)
+name: holdfast
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: holdfast
+      POSTGRES_PASSWORD: holdfast
+      POSTGRES_DB: holdfast
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U holdfast"]
+      interval: 2s
+      retries: 30
+
+  # The app connects as a non-superuser role so row-level security (tenant isolation) applies.
+  db-init:
+    image: postgres:17-alpine
+    depends_on: { postgres: { condition: service_healthy } }
+    environment: { PGPASSWORD: holdfast }
+    entrypoint: ["sh", "-c", "psql -h postgres -U holdfast -d holdfast -v ON_ERROR_STOP=1 -c \"DO \\$\\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='hf_app') THEN CREATE ROLE hf_app LOGIN PASSWORD 'hf_app'; END IF; END \\$\\$; ALTER DATABASE holdfast OWNER TO hf_app; ALTER SCHEMA public OWNER TO hf_app;\""]
+    restart: "no"
+
+  server:
+    build: { context: ../.., dockerfile: Dockerfile }
+    depends_on: { db-init: { condition: service_completed_successfully } }
+    environment:
+      HOLDFAST_DATABASE_URL: postgres://hf_app:hf_app@postgres:5432/holdfast
+      HOLDFAST_ADMIN_EMAIL: admin@example.com
+      HOLDFAST_ADMIN_PASSWORD: change-me-please
+      HOLDFAST_BOOTSTRAP_CLUSTER: local
+      HOLDFAST_BOOTSTRAP_ENROLL_TOKEN: hfe_compose_local_only
+      HOLDFAST_ALLOW_PRIVATE_WEBHOOKS: "true"
+      # LOCAL ONLY. Encrypts integration credentials; generate your own with: openssl rand -base64 32
+      HOLDFAST_ENCRYPTION_KEY: bG9jYWwtY29tcG9zZS1vbmx5LWRvLW5vdC1yZXVzZSE=  # gitleaks:allow (local-only demo key; decodes to "local-compose-only-do-not-reuse!")
+      HOLDFAST_PUBLIC_URL: http://localhost:8080
+    ports: ["8080:8080"]
+    restart: unless-stopped
+
+  runner:
+    build: { context: ../.., dockerfile: Dockerfile }
+    entrypoint: ["/usr/local/bin/holdfast-runner"]
+    depends_on: [server]
+    environment:
+      HOLDFAST_SERVER: http://server:8080
+      HOLDFAST_ENROLL_TOKEN: hfe_compose_local_only
+      HOLDFAST_STATE_DIR: /home/nonroot/.holdfast  # volume at the nonroot home inherits its ownership
+    volumes: [runner:/home/nonroot]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  runner:

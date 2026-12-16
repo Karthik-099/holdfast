@@ -1,0 +1,5 @@
+# Accepted Trivy findings. Each entry needs a reason; review them when the charts or image change.
+
+# KSV-0125 "image from an untrusted registry": the charts default to this project's own GHCR image,
+# and operators override image.repository for their mirror.
+KSV-0125

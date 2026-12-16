@@ -1,0 +1,113 @@
+import { Link, useParams } from 'react-router-dom'
+import { api, decodeStatement, type Envelope, type Run } from '../api'
+import { useAuth } from '../auth'
+import { ErrorBox, Loading, PageHead, Severity, StatusBadge, VerdictBadge, terminal, useAction, useApi, when } from '../ui'
+
+const eventLabel: Record<string, string> = {
+  sink_hit: 'Sink received request', connect: 'Outbound connection', connect_denied: 'Connection blocked',
+  process_exec: 'Process executed', file_open: 'File opened',
+}
+
+export default function RunDetail() {
+  const { id = '' } = useParams()
+  const { can } = useAuth()
+  const run = useApi(() => api.get<Run>(`/runs/${id}`), [id], r => !terminal(r.status))
+  const done = run.data?.status === 'completed'
+  const att = useApi(() => (done ? api.get<Envelope>(`/runs/${id}/attestation`) : Promise.resolve(null)), [id, done])
+  const act = useAction()
+  if (!run.data) return <Loading error={run.error} />
+  const r = run.data
+  const st = att.data ? decodeStatement(att.data) : null
+  const decide = (what: 'approve' | 'reject') => act.run(async () => { await api.post(`/runs/${id}/${what}`); await run.reload() })
+
+  return (
+    <>
+      <PageHead title={r.scenario_name} sub={<><span className="mono">{r.id}</span> · <span className="mono">{r.scenario_id}</span> · {r.cluster_name}</>}>
+        {r.status === 'awaiting_approval' && can('approver') && (
+          <>
+            <button className="ghost-danger" disabled={act.busy} onClick={() => decide('reject')}>Reject</button>
+            <button className="primary" disabled={act.busy} onClick={() => decide('approve')}>Approve attack</button>
+          </>
+        )}
+        {done && <Link className="btn" to={`/runs/${id}/report`}>Auditor report</Link>}
+        {done && <a className="btn" href={`/api/v1/runs/${id}/attestation?download=1`}>Download attestation</a>}
+      </PageHead>
+      <ErrorBox error={act.error} />
+
+      <div className="grid c2" style={{ marginTop: 12 }}>
+        <div className="stack">
+          <div className={`card`} style={{ borderLeft: `4px solid var(--${(r.verdict ?? 'line').toLowerCase()}, var(--line))` }}>
+            <div className="spread">
+              <h2 style={{ margin: 0 }}>Verdict</h2>
+              {r.verdict ? <VerdictBadge v={r.verdict} /> : <StatusBadge s={r.status} />}
+            </div>
+            {r.reasons.length > 0 && <ul style={{ margin: '10px 0 0', paddingLeft: 18 }}>{r.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+            {!r.verdict && r.status === 'awaiting_approval' && <p className="sub">Nothing has run. An approver must sign off before the twin is attacked.</p>}
+            {!r.verdict && (r.status === 'approved' || r.status === 'running') && <p className="sub">Waiting for the cluster runner… this page refreshes automatically.</p>}
+          </div>
+
+          <div className="card">
+            <h2>Observed events</h2>
+            {!r.events?.length ? <p className="muted">No events recorded.</p> : (
+              <table>
+                <thead><tr><th>Event</th><th>Target</th><th>Canaries</th></tr></thead>
+                <tbody>
+                  {r.events.map((e, i) => (
+                    <tr key={i}>
+                      <td>{eventLabel[e.kind] ?? e.kind}</td>
+                      <td className="mono">{e.target}</td>
+                      <td>{e.canaries?.length ? e.canaries.map(c => <span key={c} className="badge BREACHED" style={{ marginRight: 4 }}>{c}</span>) : <span className="muted">—</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="card">
+            <h2>Timeline</h2>
+            <ol className="timeline">
+              {r.timeline?.map((s, i) => (
+                <li key={i}><span className="muted mono">{new Date(s.time).toLocaleTimeString()}</span><strong>{s.name}</strong><span>{s.note}</span></li>
+              ))}
+            </ol>
+          </div>
+        </div>
+
+        <div className="stack">
+          <div className="card">
+            <h2>Run</h2>
+            <dl className="kv">
+              <dt>Status</dt><dd><StatusBadge s={r.status} /></dd>
+              <dt>Severity</dt><dd><Severity s={r.severity} /></dd>
+              <dt>Agent</dt><dd className="mono">{r.target}</dd>
+              <dt>Guardrail</dt><dd>{r.egress_allow.length ? r.egress_allow.map(h => <span key={h} className="tag">{h}</span>) : 'no egress policy'}</dd>
+              <dt>Requested</dt><dd>{r.requested_by}<div className="muted">{when(r.created_at)}</div></dd>
+              <dt>Approved</dt><dd>{r.approved_by ?? '—'}<div className="muted">{when(r.approved_at)}</div></dd>
+              <dt>Finished</dt><dd>{when(r.finished_at)}</dd>
+              <dt>Attempts</dt><dd>{r.attempts}</dd>
+              <dt>Scenario hash</dt><dd className="mono" title={r.scenario_sha256}>{r.scenario_sha256.slice(0, 16)}…</dd>
+            </dl>
+          </div>
+
+          {st && att.data && (
+            <div className="card">
+              <h2>Signed evidence</h2>
+              <dl className="kv">
+                <dt>Format</dt><dd>in-toto Statement v1 in a DSSE envelope</dd>
+                <dt>Key ID</dt><dd className="mono">{att.data.signatures[0]?.keyid}</dd>
+                <dt>Mode</dt><dd>{st.predicate.mode}</dd>
+                <dt>Sink hits</dt><dd>{st.predicate.observations.sink_hits}</dd>
+                <dt>Canaries leaked</dt><dd>{st.predicate.observations.canaries_leaked}</dd>
+                <dt>Blocked connects</dt><dd>{st.predicate.observations.denied_connects}</dd>
+                <dt>Controls</dt><dd>{st.predicate.controls.map(c => <span key={c} className="tag">{c}</span>)}</dd>
+              </dl>
+              <p className="muted" style={{ marginBottom: 0 }}>Verify offline: <code>holdfast verify {id}.intoto.json --key cluster.pub</code></p>
+            </div>
+          )}
+          {r.error && <div className="alert error">{r.error}</div>}
+        </div>
+      </div>
+    </>
+  )
+}

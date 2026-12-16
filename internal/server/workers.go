@@ -1,0 +1,231 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/bcrypt"
+)
+
+// workers run on every replica. FOR UPDATE SKIP LOCKED makes them cooperate without leader election:
+// each due schedule or outbox row is claimed by exactly one replica.
+func (s *Server) workers(ctx context.Context) {
+	sched := time.NewTicker(s.Cfg.Workers.SchedulerInterval.D())
+	out := time.NewTicker(s.Cfg.Workers.OutboxInterval.D())
+	defer sched.Stop()
+	defer out.Stop()
+	// intel checks often but each source only syncs when its interval has passed (and on one replica)
+	intelTick := make(<-chan time.Time)
+	if s.Cfg.Intel.Enabled {
+		t := time.NewTicker(min(s.Cfg.Intel.Interval.D(), 5*time.Minute))
+		defer t.Stop()
+		intelTick = t.C
+		go func() { _, _ = s.SyncIntel(ctx, false) }() // per-source results are logged and recorded in intel_sync
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-intelTick:
+			if _, err := s.SyncIntel(ctx, false); err != nil {
+				s.Log.Debug("intel", "err", err)
+			}
+		case <-sched.C:
+			if n, err := s.RunSchedules(ctx); err != nil {
+				s.Log.Error("scheduler", "err", err)
+			} else if n > 0 {
+				s.Log.Info("scheduler queued runs", "count", n)
+			}
+			if n, err := s.EnqueueDiscoveries(ctx); err != nil {
+				s.Log.Error("discovery scheduler", "err", err)
+			} else if n > 0 {
+				s.Log.Info("discovery queued", "integrations", n)
+			}
+		case <-out.C:
+			if err := s.DeliverOutbox(ctx); err != nil {
+				s.Log.Error("outbox", "err", err)
+			}
+		}
+	}
+}
+
+// RunSchedules creates pre-approved runs for every due schedule and advances its next run time.
+func (s *Server) RunSchedules(ctx context.Context) (int, error) {
+	n := 0
+	err := s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
+		rows, _ := tx.Query(ctx, `SELECT s.id, s.org_id, s.cluster_id, s.name, s.scenario_ids, s.target, s.egress_allow, s.interval_secs, s.approved_by
+			FROM schedules s JOIN clusters c ON c.id = s.cluster_id
+			WHERE s.enabled AND s.next_run_at <= now() AND c.runner_token_hash IS NOT NULL
+			FOR UPDATE OF s SKIP LOCKED LIMIT $1`, s.Cfg.Workers.ScheduleBatch)
+		type due struct {
+			ID, OrgID, ClusterID, Name string
+			ScenarioIDs, EgressAllow   []string
+			Target                     string
+			Interval                   int
+			ApprovedBy                 string
+		}
+		list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (due, error) {
+			var d due
+			return d, r.Scan(&d.ID, &d.OrgID, &d.ClusterID, &d.Name, &d.ScenarioIDs, &d.Target, &d.EgressAllow, &d.Interval, &d.ApprovedBy)
+		})
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			d := &list[i]
+			by := fmt.Sprintf("schedule:%s (pre-approved by %s)", d.Name, d.ApprovedBy)
+			ids, err := insertRuns(ctx, tx, d.OrgID, &createRunsReq{ClusterID: d.ClusterID, ScenarioIDs: d.ScenarioIDs, Target: d.Target, EgressAllow: d.EgressAllow},
+				"schedule:"+d.Name, "approved", &by, &d.ID)
+			if err != nil {
+				return err
+			}
+			n += len(ids)
+			// skip missed slots instead of firing a burst after downtime
+			if _, err := tx.Exec(ctx, `UPDATE schedules SET next_run_at = greatest(next_run_at + make_interval(secs => interval_secs), now()) WHERE id=$1`, d.ID); err != nil {
+				return err
+			}
+			if err := audit(ctx, tx, d.OrgID, "scheduler", "schedule.fire", "schedule/"+d.ID, map[string]any{"runs": ids}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return n, err
+}
+
+func enqueueNotifications(ctx context.Context, tx pgx.Tx, orgID, runID string) error {
+	run, err := getRun(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"type": "holdfast.run.completed", "run_id": run.ID, "cluster": run.ClusterName, "scenario_id": run.ScenarioID,
+		"scenario_name": run.ScenarioName, "severity": run.Severity, "target": run.Target, "verdict": run.Verdict,
+		"reasons": run.Reasons, "finished_at": run.FinishedAt,
+	})
+	_, err = tx.Exec(ctx, `INSERT INTO outbox (org_id, notifier_id, payload)
+		SELECT org_id, id, $2 FROM notifiers WHERE org_id=$1 AND enabled AND (NOT only_breaches OR $3 = 'BREACHED')`, orgID, payload, *run.Verdict)
+	return err
+}
+
+// DeliverOutbox posts pending notifications. At-least-once: receivers dedupe on the Holdfast-Delivery header.
+func (s *Server) DeliverOutbox(ctx context.Context) error {
+	return s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
+		rows, _ := tx.Query(ctx, `SELECT o.id, n.url, o.payload, o.attempts FROM outbox o JOIN notifiers n ON n.id = o.notifier_id
+			WHERE o.delivered_at IS NULL AND o.next_attempt_at <= now() AND o.attempts < $1
+			ORDER BY o.id FOR UPDATE OF o SKIP LOCKED LIMIT $2`, s.Cfg.Workers.MaxDeliveries, s.Cfg.Workers.OutboxBatch)
+		type item struct {
+			ID       int64
+			URL      string
+			Payload  []byte
+			Attempts int
+		}
+		items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (item, error) {
+			var i item
+			return i, r.Scan(&i.ID, &i.URL, &i.Payload, &i.Attempts)
+		})
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			if derr := s.post(ctx, it.URL, it.ID, it.Payload); derr != nil {
+				backoff := time.Duration(1<<min(it.Attempts, 10)) * s.Cfg.Workers.RetryBase.D()
+				_, err = tx.Exec(ctx, `UPDATE outbox SET attempts=attempts+1, last_error=$2, next_attempt_at=now()+$3::interval WHERE id=$1`, it.ID, derr.Error(), backoff.String())
+			} else {
+				_, err = tx.Exec(ctx, `UPDATE outbox SET attempts=attempts+1, delivered_at=now(), last_error=NULL WHERE id=$1`, it.ID)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Server) post(ctx context.Context, url string, id int64, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "holdfast-webhook/1")
+	req.Header.Set("Holdfast-Delivery", strconv.FormatInt(id, 10))
+	resp, err := s.hooks.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("webhook returned %s", resp.Status)
+	}
+	return nil
+}
+
+var errPrivateAddr = errors.New("webhook destination resolves to a private or loopback address")
+
+// webhookClient refuses private, loopback and link-local destinations at connect time, after DNS resolution,
+// so a tenant cannot point a webhook at the control plane's internal network (SSRF), including via DNS rebinding.
+func webhookClient(allowPrivate bool, timeout time.Duration) *http.Client {
+	d := &net.Dialer{Timeout: timeout}
+	if !allowPrivate {
+		d.Control = func(network, address string, _ syscall.RawConn) error {
+			host, _, _ := net.SplitHostPort(address)
+			ip := net.ParseIP(host)
+			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+				return errPrivateAddr
+			}
+			return nil
+		}
+	}
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     &http.Transport{DialContext: d.DialContext, Proxy: nil, TLSHandshakeTimeout: timeout},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// RunBootstrap creates the first org and admin on an empty database. It never touches an existing install.
+// bootstrap.cluster_name + enroll_token optionally pre-register a cluster so a local runner can enroll unattended.
+func (s *Server) RunBootstrap(ctx context.Context) error {
+	b := s.Cfg.Bootstrap
+	return s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
+		var orgID string
+		err := tx.QueryRow(ctx, `SELECT id FROM orgs ORDER BY created_at LIMIT 1`).Scan(&orgID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if b.AdminEmail == "" || b.AdminPassword == "" {
+				return errors.New("empty database: set HOLDFAST_ADMIN_EMAIL and HOLDFAST_ADMIN_PASSWORD to create the first admin")
+			}
+			if len(b.AdminPassword) < s.Cfg.Auth.PasswordMinLength {
+				return fmt.Errorf("HOLDFAST_ADMIN_PASSWORD must be at least %d characters", s.Cfg.Auth.PasswordMinLength)
+			}
+			hash, _ := bcrypt.GenerateFromPassword([]byte(b.AdminPassword), bcrypt.DefaultCost)
+			if err := tx.QueryRow(ctx, `INSERT INTO orgs (name) VALUES ($1) RETURNING id`, b.OrgName).Scan(&orgID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO users (org_id, email, name, password_hash, role) VALUES ($1,$2,'Admin',$3,'admin')`, orgID, b.AdminEmail, string(hash)); err != nil {
+				return err
+			}
+			if err := audit(ctx, tx, orgID, "bootstrap", "org.create", "org/"+orgID, map[string]string{"admin": b.AdminEmail}); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+		if b.ClusterName != "" && b.EnrollToken != "" {
+			if _, err := tx.Exec(ctx, `INSERT INTO clusters (org_id, name, enroll_token_hash) VALUES ($1,$2,$3) ON CONFLICT (org_id, name) DO NOTHING`,
+				orgID, b.ClusterName, HashToken(b.EnrollToken)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

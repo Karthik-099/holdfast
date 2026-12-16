@@ -1,0 +1,10 @@
+// Package providers links every built-in integration provider into a binary: import it for side effects.
+package providers
+
+import (
+	_ "github.com/Karthik-099/holdfast/pkg/integration/aws"
+	_ "github.com/Karthik-099/holdfast/pkg/integration/azure"
+	_ "github.com/Karthik-099/holdfast/pkg/integration/host"
+	_ "github.com/Karthik-099/holdfast/pkg/integration/kubernetes"
+	_ "github.com/Karthik-099/holdfast/pkg/integration/mcp"
+)

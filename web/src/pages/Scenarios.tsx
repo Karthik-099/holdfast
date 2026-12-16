@@ -1,0 +1,31 @@
+import { useNavigate } from 'react-router-dom'
+import { api, type Scenario } from '../api'
+import { Empty, Loading, PageHead, Severity, useApi } from '../ui'
+
+export default function Scenarios() {
+  const nav = useNavigate()
+  const list = useApi(() => api.get<Scenario[]>('/scenarios'))
+  return (
+    <>
+      <PageHead title="Scenario library" sub="Each scenario reproduces a real, published attack on AI agents and states exactly what would count as a breach." />
+      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>No scenarios loaded.</Empty> : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>ID</th><th>Scenario</th><th>Delivery</th><th>Severity</th><th>Threat mapping</th></tr></thead>
+            <tbody>
+              {list.data.map(s => (
+                <tr key={s.id} className="click" onClick={() => nav(`/scenarios/${s.id}`)}>
+                  <td className="mono">{s.id}<div className="muted">v{s.version}</div></td>
+                  <td>{s.name}<div className="muted">{s.spec.based_on.incident}</div></td>
+                  <td><span className="tag">{s.spec.driver}</span></td>
+                  <td><Severity s={s.severity} /></td>
+                  <td>{[...(s.spec.maps_to.owasp_llm ?? []), ...(s.spec.maps_to.mitre_atlas ?? [])].map(t => <span key={t} className="tag">{t}</span>)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  )
+}

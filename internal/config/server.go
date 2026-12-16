@@ -1,0 +1,247 @@
+package config
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type Server struct {
+	HTTP      HTTP      `yaml:"http"`
+	Database  Database  `yaml:"database"`
+	Auth      Auth      `yaml:"auth"`
+	Runner    RunnerCP  `yaml:"runner"`
+	Workers   Workers   `yaml:"workers"`
+	Intel     Intel     `yaml:"intel"`
+	Content   Content   `yaml:"content"`
+	Secrets   Secrets   `yaml:"secrets"`
+	Install   Install   `yaml:"install"`
+	Bootstrap Bootstrap `yaml:"bootstrap"`
+	Log       Log       `yaml:"log"`
+}
+
+type HTTP struct {
+	Addr              string   `yaml:"addr" env:"HOLDFAST_ADDR"`
+	PublicURL         string   `yaml:"public_url" env:"HOLDFAST_PUBLIC_URL"` // external URL; used for SSO redirects and install commands
+	SecureCookies     bool     `yaml:"secure_cookies" env:"HOLDFAST_SECURE_COOKIES"`
+	UIDir             string   `yaml:"ui_dir" env:"HOLDFAST_UI_DIR"`
+	ReadHeaderTimeout Duration `yaml:"read_header_timeout" env:"HOLDFAST_HTTP_READ_HEADER_TIMEOUT"`
+	ShutdownTimeout   Duration `yaml:"shutdown_timeout" env:"HOLDFAST_HTTP_SHUTDOWN_TIMEOUT"`
+	MaxBodyBytes      int      `yaml:"max_body_bytes" env:"HOLDFAST_HTTP_MAX_BODY_BYTES"`
+}
+
+type Database struct {
+	URL      string `yaml:"url" env:"HOLDFAST_DATABASE_URL" secret:"true"`
+	MaxConns int    `yaml:"max_conns" env:"HOLDFAST_DATABASE_MAX_CONNS"`
+}
+
+type Auth struct {
+	SessionTTL        Duration `yaml:"session_ttl" env:"HOLDFAST_SESSION_TTL"`
+	PasswordMinLength int      `yaml:"password_min_length" env:"HOLDFAST_PASSWORD_MIN_LENGTH"`
+	LoginRateLimit    int      `yaml:"login_rate_limit" env:"HOLDFAST_LOGIN_RATE_LIMIT"` // attempts per window per client IP
+	LoginRateWindow   Duration `yaml:"login_rate_window" env:"HOLDFAST_LOGIN_RATE_WINDOW"`
+	PasswordLogin     bool     `yaml:"password_login" env:"HOLDFAST_PASSWORD_LOGIN"` // disable to force SSO
+	OIDC              OIDC     `yaml:"oidc"`
+}
+
+// OIDC single sign-on (Okta, Entra ID, Google Workspace, Keycloak, Auth0, ...).
+type OIDC struct {
+	Enabled        bool     `yaml:"enabled" env:"HOLDFAST_OIDC_ENABLED"`
+	DisplayName    string   `yaml:"display_name" env:"HOLDFAST_OIDC_DISPLAY_NAME"` // button label, e.g. "Okta"
+	Issuer         string   `yaml:"issuer" env:"HOLDFAST_OIDC_ISSUER"`
+	ClientID       string   `yaml:"client_id" env:"HOLDFAST_OIDC_CLIENT_ID"`
+	ClientSecret   string   `yaml:"client_secret" env:"HOLDFAST_OIDC_CLIENT_SECRET" secret:"true"`
+	Scopes         []string `yaml:"scopes" env:"HOLDFAST_OIDC_SCOPES"`
+	AllowedDomains []string `yaml:"allowed_domains" env:"HOLDFAST_OIDC_ALLOWED_DOMAINS"` // empty = any verified email
+	AutoProvision  bool     `yaml:"auto_provision" env:"HOLDFAST_OIDC_AUTO_PROVISION"`   // create unknown users on first login
+	DefaultRole    string   `yaml:"default_role" env:"HOLDFAST_OIDC_DEFAULT_ROLE"`
+	DefaultOrg     string   `yaml:"default_org" env:"HOLDFAST_OIDC_DEFAULT_ORG"` // org name new SSO users join
+	// Entra ID omits email_verified. Turn this off only for a single-tenant app (issuer pinned to your tenant),
+	// where the tenant controls the email claim; never for a multi-tenant or social-login provider.
+	RequireVerifiedEmail bool `yaml:"require_verified_email" env:"HOLDFAST_OIDC_REQUIRE_VERIFIED_EMAIL"`
+}
+
+// RunnerCP is the control plane's side of the runner channel.
+type RunnerCP struct {
+	LeaseTTL       Duration `yaml:"lease_ttl" env:"HOLDFAST_RUNNER_LEASE_TTL"`
+	MaxAttempts    int      `yaml:"max_attempts" env:"HOLDFAST_RUNNER_MAX_ATTEMPTS"`
+	LeaseWait      Duration `yaml:"lease_wait" env:"HOLDFAST_RUNNER_LEASE_WAIT"`
+	PollInterval   Duration `yaml:"poll_interval" env:"HOLDFAST_RUNNER_POLL_INTERVAL"`
+	OnlineWindow   Duration `yaml:"online_window" env:"HOLDFAST_RUNNER_ONLINE_WINDOW"`
+	MaxResultBytes int      `yaml:"max_result_bytes" env:"HOLDFAST_RUNNER_MAX_RESULT_BYTES"` // runs with many events, discoveries with many targets
+}
+
+type Workers struct {
+	SchedulerInterval    Duration `yaml:"scheduler_interval" env:"HOLDFAST_SCHEDULER_INTERVAL"`
+	ScheduleBatch        int      `yaml:"schedule_batch" env:"HOLDFAST_SCHEDULE_BATCH"`
+	MinScheduleInterval  Duration `yaml:"min_schedule_interval" env:"HOLDFAST_MIN_SCHEDULE_INTERVAL"`
+	OutboxInterval       Duration `yaml:"outbox_interval" env:"HOLDFAST_OUTBOX_INTERVAL"`
+	OutboxBatch          int      `yaml:"outbox_batch" env:"HOLDFAST_OUTBOX_BATCH"`
+	MaxDeliveries        int      `yaml:"max_deliveries" env:"HOLDFAST_WEBHOOK_MAX_DELIVERIES"`
+	RetryBase            Duration `yaml:"retry_base" env:"HOLDFAST_WEBHOOK_RETRY_BASE"`
+	WebhookTimeout       Duration `yaml:"webhook_timeout" env:"HOLDFAST_WEBHOOK_TIMEOUT"`
+	AllowPrivateWebhooks bool     `yaml:"allow_private_webhooks" env:"HOLDFAST_ALLOW_PRIVATE_WEBHOOKS"` // self-hosted only, never multi-tenant SaaS
+	DiscoveryBatch       int      `yaml:"discovery_batch" env:"HOLDFAST_DISCOVERY_BATCH"`               // integrations queued for discovery per tick
+	TaskRetention        Duration `yaml:"task_retention" env:"HOLDFAST_TASK_RETENTION"`                 // finished integration tasks are pruned after this
+}
+
+// Intel configures live vulnerability feeds. Keywords and packages decide what counts as AI-agent relevant.
+type Intel struct {
+	Enabled       bool     `yaml:"enabled" env:"HOLDFAST_INTEL_ENABLED"`
+	Interval      Duration `yaml:"interval" env:"HOLDFAST_INTEL_INTERVAL"`
+	InitialSince  Duration `yaml:"initial_since" env:"HOLDFAST_INTEL_INITIAL_SINCE"` // look-back on first sync
+	HTTPTimeout   Duration `yaml:"http_timeout" env:"HOLDFAST_INTEL_HTTP_TIMEOUT"`
+	UserAgent     string   `yaml:"user_agent" env:"HOLDFAST_INTEL_USER_AGENT"`
+	WatchlistFile string   `yaml:"watchlist_file" env:"HOLDFAST_INTEL_WATCHLIST"` // keywords + packages; see content/intel/watchlist.yaml
+	NVD           NVD      `yaml:"nvd"`
+	KEV           KEV      `yaml:"kev"`
+	OSV           OSV      `yaml:"osv"`
+}
+
+type NVD struct {
+	Enabled bool   `yaml:"enabled" env:"HOLDFAST_NVD_ENABLED"`
+	BaseURL string `yaml:"base_url" env:"HOLDFAST_NVD_URL"`
+	APIKey  string `yaml:"api_key" env:"HOLDFAST_NVD_API_KEY" secret:"true"` // raises NVD rate limit from 5 to 50 requests / 30s
+	// pause between NVD requests; NVD allows 5 req/30s without a key (6s) and 50 req/30s with one (0.6s)
+	RequestDelay Duration `yaml:"request_delay" env:"HOLDFAST_NVD_REQUEST_DELAY"`
+	MaxWindow    Duration `yaml:"max_window" env:"HOLDFAST_NVD_MAX_WINDOW"` // NVD rejects date ranges over 120 days
+}
+
+type KEV struct {
+	Enabled bool   `yaml:"enabled" env:"HOLDFAST_KEV_ENABLED"`
+	URL     string `yaml:"url" env:"HOLDFAST_KEV_URL"`
+}
+
+type OSV struct {
+	Enabled     bool   `yaml:"enabled" env:"HOLDFAST_OSV_ENABLED"`
+	BaseURL     string `yaml:"base_url" env:"HOLDFAST_OSV_URL"`
+	Concurrency int    `yaml:"concurrency" env:"HOLDFAST_OSV_CONCURRENCY"` // parallel advisory detail fetches
+}
+
+// Content is data shipped with the product: scenario packs and compliance frameworks.
+type Content struct {
+	ScenarioDir   string `yaml:"scenario_dir" env:"HOLDFAST_SCENARIOS"`
+	ComplianceDir string `yaml:"compliance_dir" env:"HOLDFAST_COMPLIANCE"`
+	// Discovery detection rules sent to runners with every integration task.
+	IntegrationRules string `yaml:"integration_rules" env:"HOLDFAST_INTEGRATION_RULES"`
+}
+
+type Secrets struct {
+	// 32-byte key, base64. Encrypts integration credentials at rest (AES-256-GCM). Required to store secrets.
+	EncryptionKey string `yaml:"encryption_key" env:"HOLDFAST_ENCRYPTION_KEY" secret:"true"`
+}
+
+// Install values shown to users in "add cluster" and install guides.
+type Install struct {
+	Image          string `yaml:"image" json:"image" env:"HOLDFAST_INSTALL_IMAGE"`
+	HelmChart      string `yaml:"helm_chart" json:"helm_chart" env:"HOLDFAST_INSTALL_HELM_CHART"`
+	RunnerDownload string `yaml:"runner_download" json:"runner_download" env:"HOLDFAST_INSTALL_RUNNER_DOWNLOAD"`
+	DocsURL        string `yaml:"docs_url" json:"docs_url" env:"HOLDFAST_INSTALL_DOCS_URL"`
+}
+
+type Bootstrap struct {
+	OrgName       string `yaml:"org_name" env:"HOLDFAST_ORG_NAME"`
+	AdminEmail    string `yaml:"admin_email" env:"HOLDFAST_ADMIN_EMAIL"`
+	AdminPassword string `yaml:"admin_password" env:"HOLDFAST_ADMIN_PASSWORD" secret:"true"`
+	ClusterName   string `yaml:"cluster_name" env:"HOLDFAST_BOOTSTRAP_CLUSTER"`
+	EnrollToken   string `yaml:"enroll_token" env:"HOLDFAST_BOOTSTRAP_ENROLL_TOKEN" secret:"true"`
+}
+
+type Log struct {
+	Level  string `yaml:"level" env:"HOLDFAST_LOG_LEVEL"`   // debug | info | warn | error
+	Format string `yaml:"format" env:"HOLDFAST_LOG_FORMAT"` // json | text
+}
+
+func DefaultServer() *Server {
+	return &Server{
+		HTTP:     HTTP{Addr: ":8080", ReadHeaderTimeout: Duration(10 * time.Second), ShutdownTimeout: Duration(30 * time.Second), MaxBodyBytes: 4 << 20},
+		Database: Database{MaxConns: 20},
+		Auth: Auth{
+			SessionTTL: Duration(12 * time.Hour), PasswordMinLength: 12, LoginRateLimit: 10, LoginRateWindow: Duration(time.Minute), PasswordLogin: true,
+			OIDC: OIDC{DisplayName: "SSO", Scopes: []string{"openid", "email", "profile"}, DefaultRole: "viewer", RequireVerifiedEmail: true},
+		},
+		Runner: RunnerCP{LeaseTTL: Duration(5 * time.Minute), MaxAttempts: 3, LeaseWait: Duration(20 * time.Second), PollInterval: Duration(time.Second), OnlineWindow: Duration(2 * time.Minute), MaxResultBytes: 32 << 20},
+		Workers: Workers{
+			SchedulerInterval: Duration(15 * time.Second), ScheduleBatch: 50, MinScheduleInterval: Duration(5 * time.Minute),
+			OutboxInterval: Duration(5 * time.Second), OutboxBatch: 20, MaxDeliveries: 10, RetryBase: Duration(30 * time.Second), WebhookTimeout: Duration(10 * time.Second),
+			DiscoveryBatch: 50, TaskRetention: Duration(30 * 24 * time.Hour),
+		},
+		Intel: Intel{
+			Enabled: true, Interval: Duration(6 * time.Hour), InitialSince: Duration(120 * 24 * time.Hour), HTTPTimeout: Duration(60 * time.Second),
+			UserAgent: "holdfast-intel", WatchlistFile: "content/intel/watchlist.yaml",
+			NVD: NVD{Enabled: true, BaseURL: "https://services.nvd.nist.gov/rest/json/cves/2.0", RequestDelay: Duration(6 * time.Second), MaxWindow: Duration(120 * 24 * time.Hour)},
+			KEV: KEV{Enabled: true, URL: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"},
+			OSV: OSV{Enabled: true, BaseURL: "https://api.osv.dev", Concurrency: 4},
+		},
+		Content:   Content{ScenarioDir: "scenarios", ComplianceDir: "content/compliance", IntegrationRules: "content/integrations/rules.yaml"},
+		Install:   Install{Image: "ghcr.io/karthik-099/holdfast", HelmChart: "oci://ghcr.io/karthik-099/charts/holdfast-runner", RunnerDownload: "https://github.com/Karthik-099/holdfast/releases/latest"},
+		Bootstrap: Bootstrap{OrgName: "Default"},
+		Log:       Log{Level: "info", Format: "json"},
+	}
+}
+
+var validRoles = map[string]bool{"admin": true, "approver": true, "operator": true, "viewer": true, "auditor": true}
+
+func (c *Server) Validate() error {
+	var errs []error
+	req := func(cond bool, format string, a ...any) {
+		if !cond {
+			errs = append(errs, fmt.Errorf(format, a...))
+		}
+	}
+	req(c.Database.URL != "", "database.url (HOLDFAST_DATABASE_URL) is required")
+	req(c.Database.MaxConns > 0, "database.max_conns must be > 0")
+	req(c.HTTP.Addr != "", "http.addr is required")
+	if c.HTTP.PublicURL != "" {
+		u, err := url.Parse(c.HTTP.PublicURL)
+		req(err == nil && u.Scheme != "" && u.Host != "", "http.public_url must be an absolute URL")
+	}
+	req(c.HTTP.MaxBodyBytes > 0, "http.max_body_bytes must be > 0")
+	req(c.Auth.SessionTTL.D() >= time.Minute, "auth.session_ttl must be at least 1m")
+	req(c.Auth.PasswordMinLength >= 8, "auth.password_min_length must be at least 8")
+	req(c.Auth.LoginRateLimit > 0 && c.Auth.LoginRateWindow.D() > 0, "auth login rate limit and window must be > 0")
+	req(c.Auth.PasswordLogin || c.Auth.OIDC.Enabled, "at least one of auth.password_login or auth.oidc.enabled must be on")
+	if o := c.Auth.OIDC; o.Enabled {
+		req(o.Issuer != "" && o.ClientID != "" && o.ClientSecret != "", "auth.oidc requires issuer, client_id and client_secret")
+		req(c.HTTP.PublicURL != "", "auth.oidc requires http.public_url for the redirect URL")
+		req(validRoles[o.DefaultRole], "auth.oidc.default_role %q is not a role", o.DefaultRole)
+		req(!o.AutoProvision || o.DefaultOrg != "", "auth.oidc.auto_provision requires auth.oidc.default_org")
+	}
+	r := c.Runner
+	req(r.LeaseTTL.D() >= 30*time.Second, "runner.lease_ttl must be at least 30s")
+	req(r.MaxAttempts >= 1, "runner.max_attempts must be >= 1")
+	req(r.MaxResultBytes >= c.HTTP.MaxBodyBytes, "runner.max_result_bytes must be at least http.max_body_bytes")
+	req(r.LeaseWait.D() > 0 && r.PollInterval.D() > 0 && r.PollInterval.D() <= r.LeaseWait.D(), "runner.poll_interval must be > 0 and <= lease_wait")
+	req(r.OnlineWindow.D() > r.LeaseWait.D(), "runner.online_window must exceed lease_wait, or idle runners show offline")
+	w := c.Workers
+	req(w.SchedulerInterval.D() > 0 && w.OutboxInterval.D() > 0, "worker intervals must be > 0")
+	req(w.ScheduleBatch > 0 && w.OutboxBatch > 0 && w.DiscoveryBatch > 0 && w.MaxDeliveries > 0, "worker batch sizes and max_deliveries must be > 0")
+	req(w.TaskRetention.D() >= time.Hour, "workers.task_retention must be at least 1h")
+	req(w.MinScheduleInterval.D() >= time.Minute, "workers.min_schedule_interval must be at least 1m")
+	if c.Intel.Enabled {
+		req(c.Intel.Interval.D() >= 15*time.Minute, "intel.interval must be at least 15m (respect upstream rate limits)")
+		req(c.Intel.WatchlistFile != "", "intel.watchlist_file is required when intel is enabled")
+		req(c.Intel.NVD.MaxWindow.D() > 0 && c.Intel.NVD.MaxWindow.D() <= 120*24*time.Hour, "intel.nvd.max_window must be between 0 and 120 days")
+		req(c.Intel.OSV.Concurrency >= 1 && c.Intel.OSV.Concurrency <= 32, "intel.osv.concurrency must be 1-32")
+		req(c.Intel.HTTPTimeout.D() > 0, "intel.http_timeout must be > 0")
+	}
+	req(c.Content.ScenarioDir != "", "content.scenario_dir is required")
+	if k := c.Secrets.EncryptionKey; k != "" {
+		b, err := base64.StdEncoding.DecodeString(k)
+		req(err == nil && len(b) == 32, "secrets.encryption_key must be 32 bytes, base64 (openssl rand -base64 32)")
+	}
+	req(validLevel(c.Log.Level), "log.level must be debug, info, warn or error")
+	req(c.Log.Format == "json" || c.Log.Format == "text", "log.format must be json or text")
+	return errors.Join(errs...)
+}
+
+func validLevel(l string) bool {
+	switch strings.ToLower(l) {
+	case "debug", "info", "warn", "error":
+		return true
+	}
+	return false
+}

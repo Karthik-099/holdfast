@@ -1,0 +1,64 @@
+import { Fragment, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { api, type Target } from '../api'
+import { Empty, Loading, PageHead, Severity, ago, useApi, useDebounced } from '../ui'
+
+export default function Inventory() {
+  const [params, setParams] = useSearchParams()
+  const [open, setOpen] = useState<string | null>(null)
+  const get = (k: string) => params.get(k) ?? ''
+  const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }) }
+  // the search box is local state; it reaches the URL (and the API) once typing pauses
+  const [search, setSearch] = useState(get('q'))
+  const debounced = useDebounced(search)
+  useEffect(() => { if (debounced !== get('q')) set('q', debounced) }, [debounced]) // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useApi(() => api.get<Target[]>('/targets?' + params), [params.toString()])
+  const providers = [...new Set(list.data?.map(t => t.provider) ?? [])]
+
+  return (
+    <>
+      <PageHead title="Inventory" sub="AI agents, MCP servers and model endpoints found by discovery, with the risks visible from configuration alone. Attack runs then prove whether guardrails hold." />
+      <div className="filters" role="search">
+        <input type="search" placeholder="Search name or reference" value={search} onChange={e => setSearch(e.target.value)} aria-label="Search" />
+        <select value={get('provider')} onChange={e => set('provider', e.target.value)} aria-label="Platform">
+          <option value="">All platforms</option>{providers.map(p => <option key={p}>{p}</option>)}
+        </select>
+        <label className="check"><input type="checkbox" checked={get('findings') === 'true'} onChange={e => set('findings', e.target.checked ? 'true' : '')} /> With findings only</label>
+        {get('integration') && <button className="small" onClick={() => set('integration', '')}>Clear integration filter</button>}
+      </div>
+      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>Nothing discovered yet. Connect a platform under Integrations and run discovery.</Empty> : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Kind</th><th>Source</th><th>Why it looks like an agent</th><th>Findings</th><th>Last seen</th></tr></thead>
+            <tbody>
+              {list.data.map(t => (
+                <Fragment key={t.id}>
+                  <tr className="click" onClick={() => setOpen(open === t.id ? null : t.id)} aria-expanded={open === t.id}>
+                    <td><strong>{t.name}</strong><div className="muted mono" style={{ wordBreak: 'break-all' }}>{t.ref}</div></td>
+                    <td><span className="tag">{t.kind}</span></td>
+                    <td>{t.integration_name}<div className="muted">via {t.cluster_name}</div></td>
+                    <td>{t.signals.slice(0, 3).map(s => <span key={s} className="tag">{s}</span>)}{t.signals.length > 3 && <span className="muted">+{t.signals.length - 3}</span>}</td>
+                    <td>{t.findings.length === 0 ? <span className="muted">none</span> : <Severity s={worst(t)} />} {t.findings.length > 0 && <span className="muted">{t.findings.length}</span>}</td>
+                    <td>{ago(t.last_seen)}</td>
+                  </tr>
+                  {open === t.id && (
+                    <tr className="detail"><td colSpan={6}>
+                      <div className="grid h2">
+                        <div><h3>Findings</h3>{t.findings.length === 0 ? <p className="muted">No configuration risks spotted.</p> : (
+                          <ul className="findings">{t.findings.map((f, i) => <li key={i}><Severity s={f.severity} /><div><strong>{f.title}</strong><div className="muted mono">{f.rule}</div>{f.detail && <div>{f.detail}</div>}</div></li>)}</ul>)}</div>
+                        <div><h3>Attributes</h3><pre>{JSON.stringify(t.attributes, null, 2)}</pre><p className="muted">First seen {ago(t.first_seen)}</p></div>
+                      </div>
+                    </td></tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  )
+}
+
+const order = ['critical', 'high', 'medium', 'low']
+const worst = (t: Target) => t.findings.map(f => f.severity).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0]

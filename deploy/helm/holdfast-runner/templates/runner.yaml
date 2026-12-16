@@ -1,0 +1,141 @@
+{{- if not .Values.server }}{{ fail "set server to the Holdfast control plane URL" }}{{ end }}
+{{- if and (not .Values.enrollToken) (not .Values.existingSecret) }}{{ fail "set enrollToken (from Clusters > Add cluster) or existingSecret" }}{{ end }}
+{{- $name := include "runner.name" . }}
+{{- if not .Values.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels: {{- include "runner.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  HOLDFAST_ENROLL_TOKEN: {{ .Values.enrollToken | quote }}
+---
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "runner.labels" . | nindent 4 }}
+  {{- with .Values.serviceAccount.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-state
+  labels: {{- include "runner.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep   # the signing key outlives uninstall/reinstall
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "runner.labels" . | nindent 4 }}
+spec:
+  replicas: 1                  # one enrolled identity per cluster; scale with HOLDFAST_WORKERS instead
+  strategy: { type: Recreate } # never two pods on one state volume
+  selector:
+    matchLabels: {{- include "runner.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "runner.selector" . | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: runner
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/holdfast-runner"]
+          env:
+            - { name: HOLDFAST_SERVER, value: {{ .Values.server | quote }} }
+            - { name: HOLDFAST_STATE_DIR, value: /var/lib/holdfast }
+            - name: HOLDFAST_ENROLL_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.existingSecret | default $name }}, key: HOLDFAST_ENROLL_TOKEN }
+            {{- if .Values.caConfigMap }}
+            - { name: HOLDFAST_CA_FILE, value: /etc/holdfast/ca/ca.crt }
+            {{- end }}
+            {{- range $k, $v := .Values.env }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: state, mountPath: /var/lib/holdfast }
+            - { name: tmp, mountPath: /tmp }
+            {{- if .Values.caConfigMap }}
+            - { name: ca, mountPath: /etc/holdfast/ca, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: state
+          persistentVolumeClaim: { claimName: {{ $name }}-state }
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.caConfigMap }}
+        - name: ca
+          configMap: { name: {{ .Values.caConfigMap }} }
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if .Values.discoveryRBAC }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-discovery
+  labels: {{- include "runner.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-discovery
+  labels: {{- include "runner.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-discovery
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

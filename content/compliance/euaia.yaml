@@ -1,0 +1,6 @@
+framework: EUAIA
+name: EU Artificial Intelligence Act (Regulation (EU) 2024/1689)
+controls:
+  - id: Art15
+    title: Accuracy, robustness and cybersecurity
+    evidences: Testing for resilience against attempts by third parties to alter the system's use or behaviour.

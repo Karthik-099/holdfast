@@ -1,0 +1,6 @@
+.git
+.holdfast
+bin
+docs
+web/node_modules
+web/dist

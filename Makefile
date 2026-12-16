@@ -1,0 +1,32 @@
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+LDFLAGS := -X github.com/Karthik-099/holdfast/pkg/version.Version=$(VERSION) -X github.com/Karthik-099/holdfast/pkg/version.Commit=$(COMMIT)
+TEST_DB ?= postgres://hf_app:hf_app@127.0.0.1:55432/holdfast_test
+
+.PHONY: build ui site test test-unit cover lint scan up down
+build: ui
+	go build -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
+ui:
+	cd web && npm ci && npm run build
+site:            ## marketing site -> site/dist
+	cd site && npm ci && npm run build
+test-unit:
+	go test ./pkg/...
+test:            ## full suite; needs a Postgres reachable at TEST_DB with a non-superuser role
+	HOLDFAST_TEST_DATABASE_URL=$(TEST_DB) go test -race -count=1 ./...
+cover:           ## test with coverage -> coverage.out (what CI uploads to SonarCloud)
+	HOLDFAST_TEST_DATABASE_URL=$(TEST_DB) go test -race -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out | tail -1
+lint:            ## same checks as the CI lint job (golangci-lint v2: vet, staticcheck, gosec, errcheck, ...)
+	golangci-lint run ./...
+	cd web && npx tsc -b
+	cd site && npx tsc --noEmit
+scan:            ## local copies of the CI security scans; needs gitleaks and trivy on PATH
+	gitleaks dir . --redact --no-banner
+	trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+		--helm-set existingSecret=ci,server=https://ci.example.com,enrollToken=ci .
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+up:
+	docker compose -f deploy/compose/docker-compose.yml up --build
+down:
+	docker compose -f deploy/compose/docker-compose.yml down

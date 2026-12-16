@@ -1,0 +1,40 @@
+# Control plane URL the runner dials out to (no inbound access to this cluster is needed).
+server: ""
+# One-time enrollment token from Clusters > Add cluster. Ignored once the runner has enrolled (state is persisted).
+enrollToken: ""
+# Or reference an existing Secret holding HOLDFAST_ENROLL_TOKEN instead of putting the token in values.
+existingSecret: ""
+
+image:
+  repository: ghcr.io/karthik-099/holdfast
+  tag: ""            # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Extra runner settings as environment variables (see `holdfast-runner config env`), e.g. HOLDFAST_WORKERS: "4".
+env: {}
+# Private CA for a self-hosted control plane: name of a ConfigMap with key ca.crt.
+caConfigMap: ""
+
+# The runner's identity and signing key live here. Losing it means re-enrolling the cluster.
+persistence:
+  size: 100Mi
+  storageClass: ""
+
+serviceAccount:
+  # Annotations for cloud workload identity, so AWS/Azure discovery needs no stored keys:
+  #   eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/holdfast-discovery   (IRSA)
+  #   azure.workload.identity/client-id: 00000000-0000-0000-0000-000000000000        (Azure Workload Identity)
+  annotations: {}
+
+# Read-only, cluster-wide access for Kubernetes discovery (workloads and network policies). No access to Secrets.
+discoveryRBAC: true
+
+podLabels: {}
+podAnnotations: {}
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 256Mi }
+nodeSelector: {}
+tolerations: []
+affinity: {}

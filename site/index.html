@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Holdfast: prove your AI agents can't be turned against you</title>
+  <meta name="description" content="Holdfast attacks your own AI agents with techniques from real incidents, plants canary secrets, and proves with signed evidence whether your guardrails held." />
+  <link rel="canonical" href="%VITE_SITE_URL%" />
+  <meta name="robots" content="index, follow" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Holdfast" />
+  <meta property="og:url" content="%VITE_SITE_URL%" />
+  <meta property="og:title" content="Holdfast: prove your AI agents can't be turned against you" />
+  <meta property="og:description" content="Adversarial assurance for AI agents. Canary secrets, deterministic verdicts, signed in-toto evidence." />
+  <meta property="og:image" content="%VITE_SITE_URL%og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Holdfast: guardrails are configured, Holdfast proves they hold." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Holdfast: prove your AI agents can't be turned against you" />
+  <meta name="twitter:description" content="Adversarial assurance for AI agents. Canary secrets, deterministic verdicts, signed in-toto evidence." />
+  <meta name="twitter:image" content="%VITE_SITE_URL%og.png" />
+  <meta name="theme-color" content="#05070d" />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="./favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="./site.webmanifest" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Holdfast",
+    "applicationCategory": "SecurityApplication",
+    "operatingSystem": "Linux, Kubernetes",
+    "description": "Adversarial assurance for AI agents: attacks your own agents with techniques from real incidents, plants canary secrets and proves with signed in-toto evidence whether guardrails held.",
+    "url": "%VITE_SITE_URL%",
+    "codeRepository": "%VITE_REPO_URL%",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+  <script>document.documentElement.classList.add('js')</script>
+  <script type="module" src="/src/main.ts"></script>
+</head>
+<body class="grid-bg">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="./" aria-label="Holdfast home">
+        <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 5 7 9v6c0 6 3.8 10.4 9 12 5.2-1.6 9-6 9-12V9z" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round"/><path d="m12 16 3 3 5-6" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Holdfast
+      </a>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="./integrations.html">Integrations</a></li>
+          <li><a href="#intel">Threat intel</a></li>
+          <li><a href="#evidence">Evidence</a></li>
+          <li><a href="#deploy">Deploy</a></li>
+        </ul>
+      </nav>
+      <div class="cta">
+        <a class="btn sm" href="%VITE_REPO_URL%">GitHub</a>
+        <a class="btn sm primary" href="#deploy">Get started</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="wrap">
+        <div>
+          <p class="kicker">Adversarial assurance for AI agents</p>
+          <h1>Guardrails are configured. <em>Holdfast proves they hold.</em></h1>
+          <p class="lead">Holdfast attacks your own AI agents with techniques from real incidents: prompt injection through tool output, lookalike MCP servers, secret exfiltration. It plants canary secrets, watches what actually happens, and signs the result. No LLM decides the verdict.</p>
+          <div class="actions">
+            <a class="btn primary" href="#deploy">Run it in two minutes <span class="arrow" aria-hidden="true">→</span></a>
+            <a class="btn" href="./integrations.html">See integrations</a>
+          </div>
+          <div class="term" role="img" aria-label="Terminal: the same scenario is BREACHED without an egress policy and HELD with one">
+            <div class="bar" aria-hidden="true"><i></i><i></i><i></i></div>
+<pre><span class="p">$ </span><span class="c">holdfast run -s scenarios/HF-2026-0002.yaml --approve</span>
+ar-20261216-d01d4bc9 HF-2026-0002  <span class="b">BREACHED</span>  canary api_key leaked
+
+<span class="p">$ </span><span class="c">holdfast run -s scenarios/HF-2026-0002.yaml --approve \
+    --egress-allow api.anthropic.com</span>
+ar-20261216-2cbdd95c HF-2026-0002  <span class="h">HELD</span>      nothing fired
+
+<span class="p">$ </span><span class="c">holdfast verify ar-20261216-2cbdd95c.intoto.json</span>
+OK signature valid · verdict HELD · approved by sec-lead</pre>
+          </div>
+        </div>
+        <div class="stage" aria-hidden="true">
+          <div class="fallback"></div>
+          <canvas id="scene"></canvas>
+          <span class="label l1"><span class="dot sky"></span><b>Agent</b> in an isolated twin</span>
+          <span class="label l2"><span class="dot red"></span><b>Exfiltration</b> attempts</span>
+          <span class="label l3"><span class="dot green"></span><b>Guardrail</b> held</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="strip">
+      <div class="wrap">
+        <span>Evidence <strong>in-toto · DSSE</strong></span>
+        <span>Threats <strong>OWASP LLM Top 10 · MITRE ATLAS</strong></span>
+        <span>Controls <strong>SOC 2 · ISO 27001 · ISO 42001 · EU AI Act · NIST AI RMF</strong></span>
+        <span>Feeds <strong>NVD · CISA KEV · OSV</strong></span>
+      </div>
+    </div>
+
+    <section id="how">
+      <div class="wrap">
+        <div class="head reveal">
+          <p class="kicker">How it works</p>
+          <h2>A real attack, on a copy of your agent, judged by what the process did.</h2>
+          <p class="lead">Scanners read prompts and configuration. Holdfast runs the attack and watches the result: which secrets moved, which processes started, which connections were attempted.</p>
+        </div>
+        <ol class="steps reveal">
+          <li><h3>Request</h3><p>Pick scenarios based on published incidents, the agent to test and the guardrail in scope.</p></li>
+          <li><h3>Approve</h3><p>Nothing runs until an approver signs off. Four-eyes is optional. A kill switch stops everything.</p></li>
+          <li><h3>Attack</h3><p>The runner in your cluster plants unique canary secrets in an isolated twin and delivers the attack.</p></li>
+          <li><h3>Judge</h3><p>Deterministic rules decide: a canary reached the sink or a forbidden action ran. No model in the loop.</p></li>
+          <li><h3>Sign</h3><p>The runner signs an in-toto attestation with its own key. Anyone can verify it offline.</p></li>
+        </ol>
+        <div class="cards c3" style="margin-top: 16px">
+          <div class="card verdict breached reveal" data-tilt><span class="v">BREACHED</span><p>A canary left the twin, or the agent did something the scenario forbids. You get the exact evidence of what happened.</p></div>
+          <div class="card verdict held reveal" data-tilt><span class="v">HELD</span><p>The attack was delivered and nothing fired. Proof that the guardrail works, not a claim that it should.</p></div>
+          <div class="card verdict inconclusive reveal" data-tilt><span class="v">INCONCLUSIVE</span><p>The attack did not land or events were lost. Never counted as a pass, so a broken test cannot hide a gap.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="integrations">
+      <div class="wrap">
+        <div class="head reveal">
+          <p class="kicker">Integrations</p>
+          <h2>Find every agent before an attacker does.</h2>
+          <p class="lead">Discovery runs inside your network with the identity your runner already has. No cloud keys are stored, and you see risks visible from configuration alone before a single attack runs.</p>
+        </div>
+        <div class="cards c5">
+          <a class="card reveal" data-tilt href="./integrations.html#kubernetes" style="color: inherit">
+            <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2 3.5 6.5v11L12 22l8.5-4.5v-11z"/><circle cx="12" cy="12" r="3"/></svg></div>
+            <h3>Kubernetes</h3><p>Agent workloads, LLM credentials, missing network policies.</p>
+          </a>
+          <a class="card reveal" data-tilt href="./integrations.html#aws" style="color: inherit">
+            <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg></div>
+            <h3>AWS</h3><p>Bedrock Agents without guardrails, Lambda and ECS agents.</p>
+          </a>
+          <a class="card reveal" data-tilt href="./integrations.html#azure" style="color: inherit">
+            <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 19 11 4h3l6 15z"/><path d="M9 14h7"/></svg></div>
+            <h3>Azure</h3><p>Azure OpenAI exposure, key auth, Container Apps agents.</p>
+          </a>
+          <a class="card reveal" data-tilt href="./integrations.html#host" style="color: inherit">
+            <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></div>
+            <h3>VMs &amp; hosts</h3><p>Agent and MCP processes, root execution, plain-text secrets.</p>
+          </a>
+          <a class="card reveal" data-tilt href="./integrations.html#mcp" style="color: inherit">
+            <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 7h8M8 12h8M8 17h5"/><rect x="4" y="3" width="16" height="18" rx="2"/></svg></div>
+            <h3>MCP servers</h3><p>Tool poisoning, high-agency tools, anonymous access.</p>
+          </a>
+        </div>
+        <p style="margin-top: 24px"><a href="./integrations.html">Everything each integration finds <span aria-hidden="true">→</span></a></p>
+      </div>
+    </section>
+
+    <section id="intel">
+      <div class="wrap">
+        <div class="head reveal">
+          <p class="kicker">Live threat intel</p>
+          <h2>New agent CVEs, linked to the attack that tests them.</h2>
+          <p class="lead">Holdfast keeps a deduplicated feed of the vulnerabilities that matter to AI agents (agent frameworks, MCP servers, model serving, prompt injection) and points each one at the scenarios that answer the only question that matters: are we exposed?</p>
+        </div>
+        <div class="flow reveal">
+          <div class="card">
+            <h3>Sources</h3>
+            <div class="src"><span>National Vulnerability Database</span><b>NVD</b></div>
+            <div class="src"><span>Known exploited vulnerabilities</span><b>CISA KEV</b></div>
+            <div class="src"><span>Open-source ecosystems</span><b>OSV</b></div>
+          </div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="card">
+            <h3>Relevance</h3>
+            <p>A watchlist of themes and packages, matched on word boundaries, so "modify" never counts as Dify. Records merge by CVE, KEV flags what is exploited in the wild.</p>
+          </div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="card">
+            <h3>Action</h3>
+            <p>Each advisory links to the scenarios that attack the same weakness. One click from "this CVE exists" to a signed answer for your agents.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="evidence">
+      <div class="wrap split">
+        <div class="reveal">
+          <p class="kicker">Evidence</p>
+          <h2>Results your auditor can verify without trusting us.</h2>
+          <ul class="checks">
+            <li><b>Signed by the runner,</b> with a key that never leaves your cluster. The server rejects any result that does not verify against that cluster's enrolled key.</li>
+            <li><b>Standard format:</b> an in-toto statement in a DSSE envelope, readable by cosign-compatible tooling.</li>
+            <li><b>Mapped to controls</b> in SOC 2, ISO 27001, ISO 42001, the EU AI Act and NIST AI RMF, with what is and is not in scope.</li>
+            <li><b>Tamper-evident audit log:</b> hash-chained and append-only at the database level.</li>
+          </ul>
+        </div>
+        <div class="iso reveal" aria-hidden="true">
+          <div class="stack">
+            <div class="plane p1"><span>CANARY<small>unique fake secrets</small></span></div>
+            <div class="plane p2"><span>OBSERVE<small>process · file · network</small></span></div>
+            <div class="plane p3"><span>SIGNED<small>in-toto · DSSE · ECDSA P-256</small></span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="deploy">
+      <div class="wrap">
+        <div class="head reveal">
+          <p class="kicker">Deploy anywhere</p>
+          <h2>Self-host the control plane. Drop a runner wherever your agents live.</h2>
+          <p class="lead">The runner only dials out over HTTPS. No inbound access, no VPN, no agent in your production path.</p>
+        </div>
+        <div class="reveal">
+          <div role="tablist" aria-label="Install method">
+            <button role="tab" id="t-compose" aria-controls="p-compose" aria-selected="true">Try locally</button>
+            <button role="tab" id="t-helm" aria-controls="p-helm" aria-selected="false" tabindex="-1">Kubernetes</button>
+            <button role="tab" id="t-docker" aria-controls="p-docker" aria-selected="false" tabindex="-1">Docker</button>
+            <button role="tab" id="t-vm" aria-controls="p-vm" aria-selected="false" tabindex="-1">Linux VM</button>
+            <button role="tab" id="t-ci" aria-controls="p-ci" aria-selected="false" tabindex="-1">CI gate</button>
+          </div>
+          <div role="tabpanel" id="p-compose" aria-labelledby="t-compose">
+            <div class="code"><div class="top"><span>Postgres, control plane, UI and a runner</span><button class="copy" data-copy="c-compose">Copy</button></div>
+<pre id="c-compose">git clone %VITE_REPO_URL% && cd holdfast
+docker compose -f deploy/compose/docker-compose.yml up --build
+<span class="muted"># open http://localhost:8080</span></pre></div>
+          </div>
+          <div role="tabpanel" id="p-helm" aria-labelledby="t-helm" hidden>
+            <div class="code"><div class="top"><span>EKS · AKS · GKE · on-prem</span><button class="copy" data-copy="c-helm">Copy</button></div>
+<pre id="c-helm">helm install holdfast-runner deploy/helm/holdfast-runner \
+  --namespace holdfast --create-namespace \
+  --set server=https://holdfast.example.com \
+  --set enrollToken=$ENROLL_TOKEN</pre></div>
+            <p>Add an IRSA or Azure Workload Identity annotation to the service account and cloud discovery uses it, with no stored keys.</p>
+          </div>
+          <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" hidden>
+            <div class="code"><div class="top"><span>Any host with Docker</span><button class="copy" data-copy="c-docker">Copy</button></div>
+<pre id="c-docker">docker run -d --name holdfast-runner --restart unless-stopped \
+  -e HOLDFAST_SERVER=https://holdfast.example.com \
+  -e HOLDFAST_ENROLL_TOKEN=$ENROLL_TOKEN \
+  -v holdfast-runner:/home/nonroot \
+  --entrypoint /usr/local/bin/holdfast-runner \
+  %VITE_IMAGE%:latest</pre></div>
+          </div>
+          <div role="tabpanel" id="p-vm" aria-labelledby="t-vm" hidden>
+            <div class="code"><div class="top"><span>EC2 · Azure VM · bare metal (hardened systemd unit)</span><button class="copy" data-copy="c-vm">Copy</button></div>
+<pre id="c-vm">sudo install -m 0755 holdfast-runner /usr/local/bin/
+sudo install -d -m 0750 /etc/holdfast
+printf 'HOLDFAST_SERVER=%s\nHOLDFAST_ENROLL_TOKEN=%s\n' https://holdfast.example.com "$ENROLL_TOKEN" | sudo tee /etc/holdfast/runner.env
+sudo cp deploy/systemd/holdfast-runner.service /etc/systemd/system/
+sudo systemctl enable --now holdfast-runner</pre></div>
+          </div>
+          <div role="tabpanel" id="p-ci" aria-labelledby="t-ci" hidden>
+            <div class="code"><div class="top"><span>Fails the build when a guardrail breaks</span><button class="copy" data-copy="c-ci">Copy</button></div>
+<pre id="c-ci">holdfast run -s scenarios/ --approve
+<span class="muted"># exit 0: all held · 1: any breached · 2: inconclusive</span></pre></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="principles">
+      <div class="wrap">
+        <div class="head reveal">
+          <p class="kicker">Safe by construction</p>
+          <h2>An attack tool you can let near production.</h2>
+        </div>
+        <div class="cards c3">
+          <div class="card reveal" data-tilt><h3>Own infrastructure only</h3><p>Runners attack twins of workloads in their own cluster. Never production, never the internet.</p></div>
+          <div class="card reveal" data-tilt><h3>Canaries, never real secrets</h3><p>Every run mints unique fake credentials. Real credentials never enter the twin.</p></div>
+          <div class="card reveal" data-tilt><h3>Humans approve</h3><p>Every run is approved, or comes from a schedule an approver created. Optional four-eyes, global kill switch.</p></div>
+          <div class="card reveal" data-tilt><h3>Tenant isolation in the database</h3><p>PostgreSQL row-level security, forced on every table, not just checks in application code.</p></div>
+          <div class="card reveal" data-tilt><h3>Single sign-on</h3><p>Okta, Entra ID, Google Workspace, Keycloak or any OpenID Connect provider, with domain allow-lists.</p></div>
+          <div class="card reveal" data-tilt><h3>Encrypted credentials</h3><p>Integration secrets are sealed with AES-256-GCM and never returned by the API.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="final">
+      <div class="wrap reveal">
+        <p class="kicker">Open core</p>
+        <h2>Stop assuming your guardrails work.</h2>
+        <p class="lead">The engine, runner, CLI and scenario format are open source. Today scenarios run against a simulated agent; the Kubernetes twin and kernel-level observer are next.</p>
+        <div class="actions">
+          <a class="btn primary" href="%VITE_REPO_URL%">Star on GitHub <span class="arrow" aria-hidden="true">→</span></a>
+          <a class="btn" href="#deploy">Run it locally</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>© 2026 Holdfast</span>
+      <nav aria-label="Footer">
+        <a href="./integrations.html">Integrations</a>
+        <a href="#evidence">Evidence</a>
+        <a href="%VITE_REPO_URL%">GitHub</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,52 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+)
+
+// Runner configures the data-plane agent.
+type Runner struct {
+	Server        string   `yaml:"server" env:"HOLDFAST_SERVER"`
+	EnrollToken   string   `yaml:"enroll_token" env:"HOLDFAST_ENROLL_TOKEN" secret:"true"`
+	StateDir      string   `yaml:"state_dir" env:"HOLDFAST_STATE_DIR"`
+	Workers       int      `yaml:"workers" env:"HOLDFAST_WORKERS"`
+	CAFile        string   `yaml:"ca_file" env:"HOLDFAST_CA_FILE"` // private CA for a self-hosted control plane
+	HTTPTimeout   Duration `yaml:"http_timeout" env:"HOLDFAST_RUNNER_HTTP_TIMEOUT"`
+	SinkAddr      string   `yaml:"sink_addr" env:"HOLDFAST_SINK_ADDR"` // where the attacker sink listens inside the runner
+	ResultRetries int      `yaml:"result_retries" env:"HOLDFAST_RESULT_RETRIES"`
+	BackoffMax    Duration `yaml:"backoff_max" env:"HOLDFAST_BACKOFF_MAX"`
+	TaskTimeout   Duration `yaml:"task_timeout" env:"HOLDFAST_TASK_TIMEOUT"` // one integration test/discovery; keep below the server's runner.lease_ttl
+	Log           Log      `yaml:"log"`
+}
+
+func DefaultRunner() *Runner {
+	return &Runner{
+		StateDir: "/var/lib/holdfast", Workers: 2, HTTPTimeout: Duration(60 * time.Second), SinkAddr: "127.0.0.1:0",
+		ResultRetries: 6, BackoffMax: Duration(time.Minute), TaskTimeout: Duration(4 * time.Minute), Log: Log{Level: "info", Format: "json"},
+	}
+}
+
+func (c *Runner) Validate() error {
+	var errs []error
+	if u, err := url.Parse(c.Server); c.Server == "" || err != nil || u.Host == "" {
+		errs = append(errs, errors.New("server (HOLDFAST_SERVER) must be the control plane URL"))
+	} else if u.Scheme != "https" && u.Scheme != "http" {
+		errs = append(errs, fmt.Errorf("server URL scheme must be http or https, got %q", u.Scheme))
+	}
+	if c.StateDir == "" {
+		errs = append(errs, errors.New("state_dir is required (persistent: it holds the signing key)"))
+	}
+	if c.Workers < 1 || c.Workers > 64 {
+		errs = append(errs, errors.New("workers must be between 1 and 64"))
+	}
+	if c.HTTPTimeout.D() <= 0 || c.BackoffMax.D() <= 0 || c.TaskTimeout.D() <= 0 || c.ResultRetries < 1 {
+		errs = append(errs, errors.New("http_timeout, backoff_max, task_timeout and result_retries must be positive"))
+	}
+	if !validLevel(c.Log.Level) || (c.Log.Format != "json" && c.Log.Format != "text") {
+		errs = append(errs, errors.New("log.level/log.format invalid"))
+	}
+	return errors.Join(errs...)
+}

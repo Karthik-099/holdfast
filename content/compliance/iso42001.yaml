@@ -1,0 +1,7 @@
+framework: ISO42001
+name: ISO/IEC 42001:2023 (AI management system)
+# Confirm exact control identifiers against the licensed standard text before relying on them.
+controls:
+  - id: A.6.2.4
+    title: AI system verification and validation
+    evidences: Documented, repeatable security testing of the AI system with recorded results.

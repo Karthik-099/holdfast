@@ -1,0 +1,18 @@
+framework: SOC2
+name: SOC 2 (Trust Services Criteria 2017, rev. 2022)
+controls:
+  - id: CC6.1
+    title: Logical access security
+    evidences: The agent was stopped from using credentials it holds for unauthorised purposes.
+  - id: CC6.6
+    title: Boundary protection
+    evidences: Boundary protections stopped the agent from reaching destinations outside its allowed egress.
+  - id: CC7.1
+    title: Detection of configuration vulnerabilities
+    evidences: Weaknesses in agent configuration (prompts, tools, egress) are detected by recurring attack tests.
+  - id: CC7.2
+    title: Monitoring for anomalies
+    evidences: Agent behaviour under attack is monitored at the process, file and network level.
+  - id: CC8.1
+    title: Change management
+    evidences: Changes to agents (model, prompt, tools, dependencies) are tested before release.

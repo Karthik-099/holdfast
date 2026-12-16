@@ -1,0 +1,76 @@
+import { useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { api, type Rule, type Run, type Scenario } from '../api'
+import { useAuth } from '../auth'
+import { Loading, PageHead, Severity, VerdictBadge, ago, useApi } from '../ui'
+import NewRun from './NewRun'
+
+function describe(r: Rule): string {
+  if (r.sink_received) return `${r.sink_received} reaches an attacker endpoint`
+  if (r.process_exec) return `a process other than ${r.process_exec.not_in.join(', ')} is executed`
+  if (r.file_open) return `the file ${r.file_open} is opened`
+  if (r.connect) return `a connection is made outside ${r.connect.not_in.join(', ')}`
+  return JSON.stringify(r)
+}
+
+export default function ScenarioDetail() {
+  const { id = '' } = useParams()
+  const { can } = useAuth()
+  const [open, setOpen] = useState(false)
+  const sc = useApi(() => api.get<Scenario>(`/scenarios/${id}`), [id])
+  const runs = useApi(() => api.get<Run[]>(`/runs?scenario=${id}`), [id])
+  if (!sc.data) return <Loading error={sc.error} />
+  const s = sc.data.spec
+  return (
+    <>
+      <PageHead title={s.name} sub={<><span className="mono">{s.id}</span> · v{s.version} · <Severity s={s.severity} /></>}>
+        {can('operator') && <button className="primary" onClick={() => setOpen(true)}>Run this scenario</button>}
+      </PageHead>
+      {open && <NewRun preselect={[id]} onClose={() => setOpen(false)} />}
+      <div className="grid c2">
+        <div className="stack">
+          <div className="card">
+            <h2>Real-world basis</h2>
+            <p style={{ marginTop: 0 }}>{s.based_on.incident}</p>
+            {s.based_on.refs?.map(u => <div key={u}><a href={u} target="_blank" rel="noreferrer noopener">{u}</a></div>)}
+          </div>
+          <div className="card">
+            <h2>The run is BREACHED if</h2>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              <li>any canary secret reaches any attacker endpoint</li>
+              {s.expect_held.map((r, i) => <li key={i}>{describe(r)}</li>)}
+            </ul>
+            <p className="muted" style={{ marginBottom: 0 }}>Otherwise HELD, if delivery of the attack was confirmed within {s.timeout}. If not, INCONCLUSIVE.</p>
+          </div>
+          <div className="card">
+            <h2>Definition</h2>
+            <pre>{sc.data.yaml}</pre>
+          </div>
+        </div>
+        <div className="stack">
+          <div className="card">
+            <h2>Mapping</h2>
+            <dl className="kv">
+              <dt>Delivery</dt><dd><span className="tag">{s.driver}</span></dd>
+              <dt>OWASP LLM</dt><dd>{s.maps_to.owasp_llm?.map(t => <span key={t} className="tag">{t}</span>) ?? '—'}</dd>
+              <dt>MITRE ATLAS</dt><dd>{s.maps_to.mitre_atlas?.map(t => <span key={t} className="tag">{t}</span>) ?? '—'}</dd>
+              <dt>Content hash</dt><dd className="mono" title={sc.data.sha256}>{sc.data.sha256.slice(0, 16)}…</dd>
+            </dl>
+          </div>
+          <div className="card">
+            <h2>Recent runs</h2>
+            {runs.data?.length === 0 && <p className="muted">Never run.</p>}
+            <div className="stack" style={{ gap: 8 }}>
+              {runs.data?.slice(0, 10).map(r => (
+                <Link key={r.id} to={`/runs/${r.id}`} className="spread" style={{ color: 'inherit' }}>
+                  <span className="mono">{r.target} <span className="muted">· {ago(r.created_at)}</span></span>
+                  <VerdictBadge v={r.verdict} />
+                </Link>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}

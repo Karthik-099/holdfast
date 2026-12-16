@@ -1,0 +1,42 @@
+# Replicas are safe to scale: workers coordinate through Postgres row locks, migrations through an advisory lock.
+replicas: 2
+
+image:
+  repository: ghcr.io/karthik-099/holdfast
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Secret (you create it) with at least HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY (openssl rand -base64 32).
+# Optional keys: HOLDFAST_OIDC_CLIENT_SECRET, HOLDFAST_NVD_API_KEY, HOLDFAST_ADMIN_EMAIL, HOLDFAST_ADMIN_PASSWORD.
+# The database role must not be a superuser, or row-level tenant isolation does not apply.
+existingSecret: ""
+
+# Server configuration file (see `holdfast-server config print` for every key and its default).
+# Never put secrets here; they go in existingSecret.
+config:
+  http:
+    public_url: ""        # e.g. https://holdfast.example.com (required for SSO and install commands)
+    secure_cookies: true
+  auth:
+    oidc:
+      enabled: false
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  annotations: {}
+  tlsSecret: ""
+
+podAnnotations: {}
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 512Mi }
+nodeSelector: {}
+tolerations: []
+affinity: {}

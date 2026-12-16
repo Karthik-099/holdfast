@@ -1,0 +1,92 @@
+import { useState, type FormEvent } from 'react'
+import { api, getMeta, type Cluster, type Meta } from '../api'
+import { useAuth } from '../auth'
+import { Empty, ErrorBox, Loading, Modal, PageHead, Secret, ago, useAction, useApi } from '../ui'
+
+export default function Clusters() {
+  const { can } = useAuth()
+  const list = useApi(() => api.get<Cluster[]>('/clusters'), [], () => true)
+  const [open, setOpen] = useState(false)
+  const act = useAction()
+  const remove = (c: Cluster) =>
+    confirm(`Remove cluster "${c.name}"? Its runner stops being able to connect. Clusters with past runs are revoked, not deleted, to keep evidence.`) &&
+    act.run(async () => { await api.del(`/clusters/${c.id}`); await list.reload() })
+  return (
+    <>
+      <PageHead title="Clusters" sub="Each cluster runs a Holdfast runner that dials out to this control plane. No inbound access to your cluster is needed.">
+        {can('admin') && <button className="primary" onClick={() => setOpen(true)}>Add cluster</button>}
+      </PageHead>
+      {open && <AddCluster onClose={() => { setOpen(false); list.reload() }} />}
+      <ErrorBox error={act.error} />
+      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>No clusters yet. Add one and install the runner with Helm.</Empty> : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Status</th><th>Runner</th><th>Last seen</th><th>Enrolled</th><th></th></tr></thead>
+            <tbody>
+              {list.data.map(c => (
+                <tr key={c.id}>
+                  <td><strong>{c.name}</strong><div className="muted mono">{c.id}</div></td>
+                  <td>{!c.enrolled ? <span className="badge">waiting for runner</span> : c.online ? <span className="badge dot online">online</span> : <span className="badge dot">offline</span>}</td>
+                  <td className="mono">{c.runner_version ?? '—'}</td>
+                  <td>{ago(c.last_seen_at)}</td>
+                  <td>{ago(c.enrolled_at)}</td>
+                  <td>{can('admin') && <button className="small ghost-danger" onClick={() => remove(c)}>Remove</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  )
+}
+
+function AddCluster({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('')
+  const [token, setToken] = useState<string | null>(null)
+  const act = useAction()
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const res = await act.run(() => api.post<{ enroll_token: string }>('/clusters', { name }))
+    if (res) setToken(res.enroll_token)
+  }
+  const meta = useApi<Meta>(getMeta).data
+  const server = meta?.public_url || window.location.origin
+  return (
+    <Modal title="Add cluster" onClose={onClose}>
+      {!token ? (
+        <form className="stack" onSubmit={submit}>
+          <ErrorBox error={act.error} />
+          <label className="field">Cluster name<input required maxLength={63} value={name} onChange={e => setName(e.target.value)} placeholder="prod-eu-1" autoFocus /></label>
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" onClick={onClose}>Cancel</button>
+            <button className="primary" disabled={act.busy}>Create enrollment token</button>
+          </div>
+        </form>
+      ) : (
+        <div className="stack">
+          <Secret label="Enrollment token for this cluster. Single use." value={token} />
+          <h3>Install the runner</h3>
+          <h3>Kubernetes (Helm)</h3>
+          <pre>{`helm install holdfast-runner ${meta?.install.helm_chart ?? '<helm chart>'} \\
+  --namespace holdfast --create-namespace \\
+  --set server=${server} \\
+  --set enrollToken=${token}`}</pre>
+          <h3>Docker (any VM or cloud)</h3>
+          <pre>{`docker run -d --name holdfast-runner --restart unless-stopped \\
+  -e HOLDFAST_SERVER=${server} -e HOLDFAST_ENROLL_TOKEN=${token} \\
+  -v holdfast-runner:/home/nonroot --entrypoint /usr/local/bin/holdfast-runner \\
+  ${meta?.install.image ?? '<image>'}:${meta?.version && meta.version !== 'dev' ? meta.version : 'latest'}`}</pre>
+          <h3>Linux host (systemd)</h3>
+          <pre>{`# download holdfast-runner from ${meta?.install.runner_download ?? '<releases>'}
+sudo install -m 0755 holdfast-runner /usr/local/bin/
+sudo mkdir -p /etc/holdfast && echo "HOLDFAST_SERVER=${server}
+HOLDFAST_ENROLL_TOKEN=${token}" | sudo tee /etc/holdfast/runner.env
+sudo systemctl enable --now holdfast-runner`}</pre>
+          {meta?.install.docs_url && <p className="muted">Cloud-specific guides (EKS, ECS, AKS, Container Apps): <a href={meta.install.docs_url} target="_blank" rel="noreferrer">{meta.install.docs_url}</a></p>}
+          <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" onClick={onClose}>Done</button></div>
+        </div>
+      )}
+    </Modal>
+  )
+}
