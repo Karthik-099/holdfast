@@ -34,6 +34,8 @@ type Job struct {
 	EgressAllow    []string `json:"egress_allow"`
 	ApprovedBy     string   `json:"approved_by"`
 	Attempt        int      `json:"attempt"`
+	// Live is set when the run attacks a real agent; its config carries decrypted credentials.
+	Live *engine.Live `json:"live,omitempty"`
 }
 
 // Lease is what /lease returns: exactly one of Run or Task.

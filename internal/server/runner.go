@@ -117,6 +117,7 @@ func (s *Server) lease(ctx context.Context, id *runnerIdentity) (*runnerapi.Job,
 			return err
 		}
 		var j runnerapi.Job
+		var agentID string
 		err := tx.QueryRow(ctx, `
 			UPDATE runs r SET status='running', attempts=attempts+1, lease_until=now()+$2::interval, started_at=coalesce(started_at, now()),
 			       timeline = timeline || $3
@@ -124,14 +125,19 @@ func (s *Server) lease(ctx context.Context, id *runnerIdentity) (*runnerapi.Job,
 			WHERE r.id = (SELECT id FROM runs WHERE cluster_id=$1 AND (status='approved' OR (status='running' AND lease_until < now()))
 			              ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
 			  AND s.id = r.scenario_id AND s.sha256 = r.scenario_sha256
-			RETURNING r.id, s.yaml, r.scenario_sha256, r.target, r.egress_allow, coalesce(r.approved_by,''), r.attempts`,
+			RETURNING r.id, s.yaml, r.scenario_sha256, r.target, r.egress_allow, coalesce(r.approved_by,''), r.attempts, coalesce(r.agent_id::text,'')`,
 			id.ClusterID, s.Cfg.Runner.LeaseTTL.D().String(), timeline(engine.Step{Name: "leased", Time: time.Now().UTC(), Note: "runner " + id.ClusterName})).
-			Scan(&j.RunID, &j.ScenarioYAML, &j.ScenarioSHA256, &j.Target, &j.EgressAllow, &j.ApprovedBy, &j.Attempt)
+			Scan(&j.RunID, &j.ScenarioYAML, &j.ScenarioSHA256, &j.Target, &j.EgressAllow, &j.ApprovedBy, &j.Attempt, &agentID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if agentID != "" {
+			if j.Live, err = s.liveJob(ctx, tx, agentID); err != nil {
+				return err
+			}
 		}
 		job = &j
 		return nil
@@ -179,8 +185,16 @@ func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
 		reasons, _ := json.Marshal(p.Reasons)
 		events, _ := json.Marshal(o.Events)
 		steps, _ := json.Marshal(o.Timeline)
+		transcript, _ := json.Marshal(o.Transcript)
+		if o.Transcript == nil {
+			transcript = []byte("[]")
+		}
+		mode := "simulated"
+		if p.Mode == "live" {
+			mode = "live"
+		}
 		if _, err := tx.Exec(r.Context(), `UPDATE runs SET status='completed', verdict=$2, reasons=$3, events=$4, timeline = timeline || $5,
-			started_at=$6, finished_at=$7, lease_until=NULL WHERE id=$1`, runID, p.Verdict, reasons, events, steps, p.Started, p.Finished); err != nil {
+			started_at=$6, finished_at=$7, lease_until=NULL, transcript=$8, mode=$9 WHERE id=$1`, runID, p.Verdict, reasons, events, steps, p.Started, p.Finished, transcript, mode); err != nil {
 			return err
 		}
 		env, _ := json.Marshal(o.Envelope)

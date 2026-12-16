@@ -1,18 +1,14 @@
 import { asset } from '@/lib/site'
 
 export function Mark({ size = 30 }: { size?: number }) {
-  return (
-    <span className="brand-mark" style={{ width: size, height: size }} aria-hidden="true">
-      <svg width={size * 0.6} height={size * 0.6} viewBox="0 0 32 32">
-        <path d="M16 4 6 8.5v6.8C6 21.6 10.2 26.4 16 28c5.8-1.6 10-6.4 10-12.7V8.5z" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinejoin="round" />
-        <path d="m11.5 16 3.2 3.2 5.8-6.6" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </span>
-  )
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className="brand-mark" src={asset('/favicon.svg')} width={size} height={size} alt="" aria-hidden="true" />
 }
 
-export function Brand({ sym, label }: { sym: string; label?: string }) {
-  return <svg role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}><use href={`${asset('/logos.svg')}#${sym}`} /></svg>
+/** A real brand logo from public/logos (see NOTICE.md). Decorative unless `alt` is given. */
+export function Logo({ name, alt = '', size = 24 }: { name: string; alt?: string; size?: number }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className="logo-img" src={asset(`/logos/${name}.svg`)} width={size} height={size} alt={alt} loading="lazy" decoding="async" />
 }
 
 export function Check() {
@@ -35,6 +31,11 @@ const paths: Record<string, string> = {
   plug: 'M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5',
   code: 'm8 8-4 4 4 4M16 8l4 4-4 4M14 4l-4 16',
   shield: 'M12 3 5 6v6c0 4.5 3 8 7 9 4-1 7-4.5 7-9V6z',
+  agent: 'M12 3v3M7 9h10a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3ZM9 14h.01M15 14h.01',
+  box: 'M12 3 4 7.5v9L12 21l8-4.5v-9zM4 7.5 12 12l8-4.5M12 12v9',
+  path: 'M5 6a2 2 0 1 0 0 .01M19 18a2 2 0 1 0 0 .01M5 8v3a3 3 0 0 0 3 3h8a3 3 0 0 1 3 3v-1',
+  wire: 'M3 12h4l2-5 4 10 2-5h6M12 3v2M12 19v2',
+  cal: 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4',
   eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
 }
 

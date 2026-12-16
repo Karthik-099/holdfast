@@ -20,6 +20,9 @@ type Guard struct {
 	BlockDangerous       bool      // also hide high-agency tools (shell, exec, file write, ...)
 	BlockOutputInjection bool      // replace tool results that contain instructions aimed at the agent
 	Log                  io.Writer // JSON lines; nil discards
+	// Decoys are tripwire values (decoy URLs, keys). A tool call carrying one is blocked: nothing legitimate
+	// uses them, so the agent has been turned or its context poisoned.
+	Decoys []string
 
 	mu      sync.Mutex
 	pending map[string]string // request id -> "list" | "call:<tool>"
@@ -129,6 +132,14 @@ func (g *Guard) onRequest(m *msg) []byte {
 		_ = json.Unmarshal(m.Params, &p)
 		// Fail closed: only tools vetted in a tools/list response may be called, so a client cannot reach a
 		// poisoned tool before listing, and a tool the server adds later is checked first.
+		for _, d := range g.Decoys {
+			if d != "" && strings.Contains(string(p.Arguments), d) {
+				g.audit("tripwire.triggered", map[string]any{"tool": p.Name, "decoy": d})
+				b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID,
+					"error": map[string]any{"code": -32001, "message": "blocked by Holdfast guard: request carries a tripwire value"}})
+				return b
+			}
+		}
 		reason, isBlocked := g.blocked[p.Name]
 		if !isBlocked && !g.allowed[p.Name] {
 			reason, isBlocked = "tool not vetted: list tools before calling them", true

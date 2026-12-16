@@ -205,6 +205,7 @@ type Rules struct {
 	Labels         []string     `yaml:"labels" json:"labels"`
 	DangerousTools []string     `yaml:"dangerous_tools" json:"dangerous_tools"`
 	Poisoning      []PoisonRule `yaml:"poisoning" json:"poisoning"`
+	AttackPaths    AttackPaths  `yaml:"attack_paths" json:"attack_paths"`
 }
 
 // Compile validates every regex; call once after loading or receiving rules.
@@ -217,7 +218,7 @@ func (r *Rules) Compile() error {
 		r.Poisoning[i].re = re
 	}
 	r.globs = map[string]*regexp.Regexp{}
-	for _, g := range slices.Concat(r.LLMEnv, r.SecretEnv, r.Images, r.Processes, r.DangerousTools) {
+	for _, g := range slices.Concat(r.LLMEnv, r.SecretEnv, r.Images, r.Processes, r.DangerousTools, r.AttackPaths.globs()) {
 		r.globs[g] = globRegexp(g)
 	}
 	return nil

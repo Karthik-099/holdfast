@@ -37,8 +37,8 @@ timeout: 90s`
 export default function Contribute() {
   return (
     <>
-      <section className="page-hero" style={{ paddingBottom: 20 }}>
-        <div className="aurora" aria-hidden="true"><i /><i /><i /></div>
+      <section className="page-hero tight">
+        <div className="mesh" aria-hidden="true" />
         <div className="wrap">
           <span className="eyebrow">Contribute</span>
           <h1>Every attack you add <span className="grad-text">protects everyone.</span></h1>
@@ -65,7 +65,7 @@ export default function Contribute() {
           <li>Security issues go to the private channel in <a href={`${repo}/blob/main/SECURITY.md`}>SECURITY.md</a>, not public issues.</li>
           <li>We follow the <a href={`${repo}/blob/main/CODE_OF_CONDUCT.md`}>Contributor Covenant</a>.</li>
         </ul>
-        <p style={{ marginTop: 28 }}><Link href="/attacks/">Browse the current library →</Link></p>
+        <p className="after"><Link href="/attacks/">Browse the current library →</Link></p>
       </article>
     </>
   )

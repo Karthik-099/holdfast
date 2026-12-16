@@ -1,7 +1,7 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api, type Overview as OverviewData } from './api'
 import { useAuth } from './auth'
-import { Shield, useApi } from './ui'
+import { Logo, useApi } from './ui'
 import Login from './pages/Login'
 import Overview from './pages/Overview'
 import Runs from './pages/Runs'
@@ -20,6 +20,10 @@ import Inventory from './pages/Inventory'
 import Posture from './pages/Posture'
 import Assistant from './pages/Assistant'
 import Trust from './pages/Trust'
+import Agents from './pages/Agents'
+import AgentDetail from './pages/AgentDetail'
+import AttackPaths from './pages/AttackPaths'
+import Tripwires from './pages/Tripwires'
 
 export default function App() {
   const { me, loading } = useAuth()
@@ -33,6 +37,10 @@ export default function App() {
       <main>
         <Routes>
           <Route path="/" element={<Overview />} />
+          <Route path="/agents" element={<Agents />} />
+          <Route path="/agents/:id" element={<AgentDetail />} />
+          <Route path="/attack-paths" element={<AttackPaths />} />
+          <Route path="/tripwires" element={<Tripwires />} />
           <Route path="/runs" element={<Runs />} />
           <Route path="/runs/:id" element={<RunDetail />} />
           <Route path="/runs/:id/report" element={<Report />} />
@@ -63,15 +71,20 @@ function Nav() {
   const pending = data?.pending_approvals ?? 0
   return (
     <nav className="nav" aria-label="Main">
-      <div className="brand"><Shield /> Holdfast</div>
+      <div className="brand"><Logo /> Holdfast</div>
+      {import.meta.env.VITE_DEMO && <div className="demo-note"><strong>Live demo.</strong> Sample data for the fictional Acme Inc. Changes are kept in this tab only.</div>}
       <NavLink to="/" end>Overview</NavLink>
-      <NavLink to="/runs">Runs</NavLink>
-      <NavLink to="/posture">Posture</NavLink>
       <NavLink to="/ask">Ask Holdfast</NavLink>
+      <div className="section">Attack</div>
+      <NavLink to="/agents">Agents</NavLink>
+      <NavLink to="/runs">Runs</NavLink>
       <NavLink to="/approvals">Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink>
-      <div className="section">Library</div>
+      <NavLink to="/schedules">Monitoring</NavLink>
       <NavLink to="/scenarios">Scenarios</NavLink>
-      <NavLink to="/schedules">Schedules</NavLink>
+      <div className="section">Defend</div>
+      <NavLink to="/attack-paths">Attack paths</NavLink>
+      <NavLink to="/posture">Posture</NavLink>
+      <NavLink to="/tripwires">Tripwires</NavLink>
       <NavLink to="/intel">Threat intel</NavLink>
       <div className="section">Platform</div>
       <NavLink to="/inventory">Inventory</NavLink>
@@ -80,7 +93,7 @@ function Nav() {
       <NavLink to="/audit">Audit log</NavLink>
       {can('operator') && <NavLink to="/settings">Settings</NavLink>}
       <div className="foot">
-        <div style={{ color: '#fff' }}>{me!.name}</div>
+        <div style={{ color: 'var(--ink)', fontWeight: 600 }}>{me!.name}</div>
         <div className="muted">{me!.email} · {me!.role}</div>
         <button className="small" style={{ marginTop: 8 }} onClick={logout}>Sign out</button>
       </div>

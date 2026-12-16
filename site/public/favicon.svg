@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#05070d"/><path d="M16 5 7 9v6c0 6 3.8 10.4 9 12 5.2-1.6 9-6 9-12V9z" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round"/><path d="m12 16 3 3 5-6" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="hfL" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="#c26bf7"/><stop offset="1" stop-color="#6d28d9"/></linearGradient>
+    <linearGradient id="hfR" x1=".6" y1="0" x2=".2" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset=".5" stop-color="#3b82f6"/><stop offset="1" stop-color="#2563eb"/></linearGradient>
+    <linearGradient id="hfB" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#b04cf0"/><stop offset=".45" stop-color="#5b5ff2"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+  </defs>
+  <path d="M24.5 4.5V60L8.2 50.3C6.2 49.1 5 47.6 5 45.2V19.3c0-2.4 1.2-3.9 3.2-5.1z" fill="url(#hfL)"/>
+  <path d="M39.5 4.5l16.3 9.7c2 1.2 3.2 2.7 3.2 5.1v25.9c0 2.4-1.2 3.9-3.2 5.1L39.5 60z" fill="url(#hfR)"/>
+  <path d="M10 36.6C24 30.6 38 24.2 53 18.3c3.6-1.4 6 .6 6 3.9v4.1c0 2-1.4 3.4-3.5 4C40 35 25 41.2 11 47.6c-3.5 1.5-6-.9-6-4.1v-3c0-1.9 1.6-3.1 5-3.9z" fill="url(#hfB)" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+</svg>

@@ -21,11 +21,13 @@ import (
 
 	"github.com/Karthik-099/holdfast/internal/config"
 	"github.com/Karthik-099/holdfast/internal/runnerapi"
+	_ "github.com/Karthik-099/holdfast/pkg/agent/providers"
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/providers"
+	_ "github.com/Karthik-099/holdfast/pkg/sandbox/providers"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
@@ -63,7 +65,7 @@ func New(ctx context.Context, cfg *config.Runner, log *slog.Logger) (*Runner, er
 	if err := r.loadOrEnroll(ctx); err != nil {
 		return nil, err
 	}
-	r.engine = &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: r.creds.ClusterName, SinkAddr: cfg.SinkAddr}
+	r.engine = &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: r.creds.ClusterName, SinkAddr: cfg.SinkAddr, SinkURL: cfg.SinkURL}
 	return r, nil
 }
 
@@ -195,7 +197,7 @@ func (r *Runner) execute(ctx context.Context, job *runnerapi.Job) {
 		return
 	}
 	log.Info("executing", "scenario", sc.ID, "target", job.Target)
-	o := r.engine.Run(ctx, &engine.Job{RunID: job.RunID, Target: job.Target, EgressAllow: job.EgressAllow, ApprovedBy: job.ApprovedBy, Scenario: sc})
+	o := r.engine.Run(ctx, &engine.Job{RunID: job.RunID, Target: job.Target, EgressAllow: job.EgressAllow, ApprovedBy: job.ApprovedBy, Live: job.Live, Scenario: sc})
 	log.Info("finished", "verdict", o.Verdict)
 	r.post(ctx, log, "/runs/"+job.RunID+"/result", runnerapi.ResultRequest{Outcome: o})
 }

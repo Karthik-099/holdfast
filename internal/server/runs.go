@@ -41,14 +41,20 @@ type Run struct {
 	ApprovedAt   *time.Time      `db:"approved_at" json:"approved_at"`
 	StartedAt    *time.Time      `db:"started_at" json:"started_at"`
 	FinishedAt   *time.Time      `db:"finished_at" json:"finished_at"`
+	AgentID      *string         `db:"agent_id" json:"agent_id"`
+	AgentName    *string         `db:"agent_name" json:"agent_name"`
+	Mode         string          `db:"mode" json:"mode"`
+	Transcript   json.RawMessage `db:"transcript" json:"transcript,omitempty"`
 }
 
 const runSelect = `
 SELECT r.id, r.cluster_id, c.name AS cluster_name, r.scenario_id, s.name AS scenario_name, r.scenario_sha256, s.severity,
        r.target, r.egress_allow, r.status, r.verdict, r.reasons, r.events, r.timeline, r.requested_by, r.approved_by,
-       r.schedule_id, r.attempts, r.error, r.created_at, r.approved_at, r.started_at, r.finished_at
+       r.schedule_id, r.attempts, r.error, r.created_at, r.approved_at, r.started_at, r.finished_at,
+       r.agent_id::text AS agent_id, a.name AS agent_name, r.mode, r.transcript
 FROM runs r
 JOIN clusters c ON c.id = r.cluster_id
+LEFT JOIN agents a ON a.id = r.agent_id
 JOIN scenarios s ON s.id = r.scenario_id AND s.sha256 = r.scenario_sha256`
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -57,7 +63,8 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, p *Principal) 
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
 		rows, _ := tx.Query(r.Context(), runSelect+`
 			WHERE ($1 = '' OR r.status = $1) AND ($2 = '' OR r.verdict = $2) AND ($3 = '' OR r.scenario_id = $3) AND ($4 = '' OR r.cluster_id::text = $4)
-			ORDER BY r.created_at DESC LIMIT 500`, q.Get("status"), q.Get("verdict"), q.Get("scenario"), q.Get("cluster"))
+			  AND ($5 = '' OR r.agent_id::text = $5)
+			ORDER BY r.created_at DESC LIMIT 500`, q.Get("status"), q.Get("verdict"), q.Get("scenario"), q.Get("cluster"), q.Get("agent"))
 		var err error
 		runs, err = pgx.CollectRows(rows, pgx.RowToStructByName[Run])
 		return err
@@ -66,7 +73,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, p *Principal) 
 		return err
 	}
 	for i := range runs { // list view stays light; detail view carries events and timeline
-		runs[i].Events, runs[i].Timeline = nil, nil
+		runs[i].Events, runs[i].Timeline, runs[i].Transcript = nil, nil, nil
 	}
 	if runs == nil {
 		runs = []Run{}
@@ -97,6 +104,31 @@ type createRunsReq struct {
 	ScenarioIDs []string `json:"scenario_ids"`
 	Target      string   `json:"target"`
 	EgressAllow []string `json:"egress_allow"`
+	AgentID     string   `json:"agent_id,omitempty"` // attack this live agent; cluster, target and default egress come from it
+}
+
+// resolveAgent fills a run request from the agent it targets.
+func resolveAgent(ctx context.Context, tx pgx.Tx, in *createRunsReq) error {
+	if in.AgentID == "" {
+		return nil
+	}
+	var cluster, name string
+	var egress []string
+	err := tx.QueryRow(ctx, `SELECT cluster_id::text, name, egress_allow FROM agents WHERE id::text=$1`, in.AgentID).Scan(&cluster, &name, &egress)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errf(http.StatusBadRequest, "unknown agent")
+	}
+	if err != nil {
+		return err
+	}
+	in.ClusterID = cluster
+	if in.Target == "" {
+		in.Target = name
+	}
+	if in.EgressAllow == nil {
+		in.EgressAllow = egress
+	}
+	return nil
 }
 
 func (s *Server) createRuns(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -104,14 +136,17 @@ func (s *Server) createRuns(w http.ResponseWriter, r *http.Request, p *Principal
 	if err := s.readJSON(r, &in); err != nil {
 		return err
 	}
-	if in.ClusterID == "" || in.Target == "" || len(in.ScenarioIDs) == 0 || len(in.ScenarioIDs) > 100 {
-		return errf(http.StatusBadRequest, "cluster_id, target and 1-100 scenario_ids are required")
-	}
-	if in.EgressAllow == nil {
-		in.EgressAllow = []string{}
-	}
 	var ids []string
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		if err := resolveAgent(r.Context(), tx, &in); err != nil {
+			return err
+		}
+		if in.ClusterID == "" || in.Target == "" || len(in.ScenarioIDs) == 0 || len(in.ScenarioIDs) > 100 {
+			return errf(http.StatusBadRequest, "agent_id or cluster_id and target, and 1-100 scenario_ids, are required")
+		}
+		if in.EgressAllow == nil {
+			in.EgressAllow = []string{}
+		}
 		var err error
 		ids, err = insertRuns(r.Context(), tx, p.OrgID, &in, p.Email, "awaiting_approval", nil, nil)
 		if err != nil {
@@ -148,10 +183,15 @@ func insertRuns(ctx context.Context, tx pgx.Tx, orgID string, in *createRunsReq,
 			now := time.Now()
 			approvedAt = &now
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO runs (id, org_id, cluster_id, scenario_id, scenario_sha256, target, egress_allow, status, requested_by, approved_by, approved_at, schedule_id, timeline)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		var agentID *string
+		mode := "simulated"
+		if in.AgentID != "" {
+			agentID, mode = &in.AgentID, "live"
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO runs (id, org_id, cluster_id, scenario_id, scenario_sha256, target, egress_allow, status, requested_by, approved_by, approved_at, schedule_id, timeline, agent_id, mode)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 			id, orgID, in.ClusterID, sid, sha, in.Target, in.EgressAllow, status, by, approvedBy, approvedAt, scheduleID,
-			timeline(engine.Step{Name: "queued", Time: time.Now().UTC(), Note: "requested by " + by})); err != nil {
+			timeline(engine.Step{Name: "queued", Time: time.Now().UTC(), Note: "requested by " + by}), agentID, mode); err != nil {
 			return nil, err
 		}
 		ids = append(ids, id)

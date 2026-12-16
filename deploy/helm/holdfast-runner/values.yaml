@@ -27,6 +27,21 @@ serviceAccount:
   #   azure.workload.identity/client-id: 00000000-0000-0000-0000-000000000000        (Azure Workload Identity)
   annotations: {}
 
+# The attacker sink and attack surface of live runs. Sandboxed twins call back to it through this in-cluster
+# Service (never exposed outside the cluster).
+sink:
+  port: 9000
+
+# Twin builder: lets the runner clone an agent workload into a disposable hf-twin-* namespace with canaries in
+# place of its secrets, attack it, and delete it. Off by default because it needs write access.
+#   - create/delete namespaces, and create Deployments, Services, Secrets, ConfigMaps, NetworkPolicies cluster-wide
+#     (twin namespaces are created per run, so a namespaced Role cannot be granted in advance)
+#   - read Deployments, StatefulSets, ConfigMaps and Secret KEY NAMES in each source namespace listed here
+#     (the runner never copies secret values; it needs `get` on Secrets only to learn which keys exist)
+twinBuilder:
+  enabled: false
+  sourceNamespaces: []
+
 # Read-only, cluster-wide access for Kubernetes discovery (workloads and network policies). No access to Secrets.
 discoveryRBAC: true
 

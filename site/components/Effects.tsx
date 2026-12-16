@@ -30,11 +30,11 @@ export default function Effects() {
     }
     cards.forEach(c => c.addEventListener('pointermove', move))
 
-    const win = document.querySelector<HTMLElement>('.stage .window')
+    const win = document.querySelector<HTMLElement>('.stage .m-win')
     const tilt = () => {
       if (!win) return
       const p = Math.min(1, Math.max(0, window.scrollY / (window.innerHeight * 0.7)))
-      win.style.setProperty('--tilt', `${14 * (1 - p)}deg`)
+      win.style.setProperty('--tilt', `${8 * (1 - p)}deg`)
       win.style.setProperty('--scale', `${0.96 + 0.04 * p}`)
     }
     tilt()

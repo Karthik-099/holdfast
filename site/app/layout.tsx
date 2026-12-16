@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 }
 
-export const viewport: Viewport = { themeColor: '#06070d', colorScheme: 'dark' }
+export const viewport: Viewport = { themeColor: '#ffffff', colorScheme: 'light' }
 
 const ld = {
   '@context': 'https://schema.org',

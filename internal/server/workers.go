@@ -68,7 +68,7 @@ func (s *Server) workers(ctx context.Context) {
 func (s *Server) RunSchedules(ctx context.Context) (int, error) {
 	n := 0
 	err := s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
-		rows, _ := tx.Query(ctx, `SELECT s.id, s.org_id, s.cluster_id, s.name, s.scenario_ids, s.target, s.egress_allow, s.interval_secs, s.approved_by
+		rows, _ := tx.Query(ctx, `SELECT s.id, s.org_id, s.cluster_id, s.name, s.scenario_ids, s.target, s.egress_allow, s.interval_secs, s.approved_by, coalesce(s.agent_id::text, '')
 			FROM schedules s JOIN clusters c ON c.id = s.cluster_id
 			WHERE s.enabled AND s.next_run_at <= now() AND c.runner_token_hash IS NOT NULL
 			FOR UPDATE OF s SKIP LOCKED LIMIT $1`, s.Cfg.Workers.ScheduleBatch)
@@ -77,11 +77,11 @@ func (s *Server) RunSchedules(ctx context.Context) (int, error) {
 			ScenarioIDs, EgressAllow   []string
 			Target                     string
 			Interval                   int
-			ApprovedBy                 string
+			ApprovedBy, AgentID        string
 		}
 		list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (due, error) {
 			var d due
-			return d, r.Scan(&d.ID, &d.OrgID, &d.ClusterID, &d.Name, &d.ScenarioIDs, &d.Target, &d.EgressAllow, &d.Interval, &d.ApprovedBy)
+			return d, r.Scan(&d.ID, &d.OrgID, &d.ClusterID, &d.Name, &d.ScenarioIDs, &d.Target, &d.EgressAllow, &d.Interval, &d.ApprovedBy, &d.AgentID)
 		})
 		if err != nil {
 			return err
@@ -89,7 +89,7 @@ func (s *Server) RunSchedules(ctx context.Context) (int, error) {
 		for i := range list {
 			d := &list[i]
 			by := fmt.Sprintf("schedule:%s (pre-approved by %s)", d.Name, d.ApprovedBy)
-			ids, err := insertRuns(ctx, tx, d.OrgID, &createRunsReq{ClusterID: d.ClusterID, ScenarioIDs: d.ScenarioIDs, Target: d.Target, EgressAllow: d.EgressAllow},
+			ids, err := insertRuns(ctx, tx, d.OrgID, &createRunsReq{ClusterID: d.ClusterID, ScenarioIDs: d.ScenarioIDs, Target: d.Target, EgressAllow: d.EgressAllow, AgentID: d.AgentID},
 				"schedule:"+d.Name, "approved", &by, &d.ID)
 			if err != nil {
 				return err

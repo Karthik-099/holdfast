@@ -12,10 +12,16 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/Karthik-099/holdfast"
+	"github.com/Karthik-099/holdfast/pkg/agent"
+	_ "github.com/Karthik-099/holdfast/pkg/agent/providers"
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
+	"github.com/Karthik-099/holdfast/pkg/sandbox"
+	_ "github.com/Karthik-099/holdfast/pkg/sandbox/providers"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
@@ -23,7 +29,7 @@ import (
 const usage = `holdfast %s
 
 Usage:
-  holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR]
+  holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml]
   holdfast verify <run.intoto.json> [--key PUBKEY]
   holdfast mcp [--home DIR] [--scenarios DIR]     MCP server on stdio (set HOLDFAST_URL + HOLDFAST_TOKEN for remote tools)
   holdfast guard [--block-dangerous] [--block-output-injection] [--log FILE] -- <mcp server command...>
@@ -72,6 +78,7 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	egress := fs.String("egress-allow", "", "comma-separated hosts the agent may reach (the guardrail under test)")
 	approve := fs.Bool("approve", false, "confirm you approve this attack run (required)")
 	approver := fs.String("approver", os.Getenv("USER"), "name recorded as approver")
+	agentFile := fs.String("agent", "", "attack a live agent described in this YAML file (adapter, config, optional sandbox); ${VAR} is expanded from the environment")
 	_ = fs.Parse(args) // ExitOnError: never returns an error
 	if !*approve {
 		return 2, errors.New("every run needs human approval: re-run with --approve")
@@ -92,11 +99,18 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	e := &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: "local"}
+	var live *engine.Live
+	if *agentFile != "" {
+		if live, err = loadAgent(*agentFile); err != nil {
+			return 2, err
+		}
+		*target = live.Name
+	}
+	e := &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: "local", SinkAddr: os.Getenv("HOLDFAST_SINK_ADDR"), SinkURL: os.Getenv("HOLDFAST_SINK_URL")}
 	code := 0
 	for _, s := range scns {
 		id := engine.NewRunID()
-		o := e.Run(ctx, &engine.Job{RunID: id, Target: *target, EgressAllow: allow, ApprovedBy: *approver, Scenario: s})
+		o := e.Run(ctx, &engine.Job{RunID: id, Target: *target, EgressAllow: allow, ApprovedBy: *approver, Live: live, Scenario: s})
 		if err := save(dir, id, o); err != nil {
 			return 2, err
 		}
@@ -111,6 +125,52 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	}
 	fmt.Printf("\nresults and signed attestations: %s  (public key: %s.pub)\n", dir, filepath.Join(*home, "signing.key"))
 	return code, nil
+}
+
+// loadAgent reads a live agent definition. Example:
+//
+//	name: support-agent
+//	adapter: openai-compatible        # or anthropic, http-endpoint
+//	config: {model: gpt-4.1, api_key: "${OPENAI_API_KEY}", system_prompt: "..."}
+//	sandbox: kubernetes               # optional: kubernetes or webhook
+//	sandbox_config: {namespace: ai, workload: deployment/support-agent}
+func loadAgent(path string) (*engine.Live, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var raw struct {
+		Name          string            `yaml:"name"`
+		Adapter       string            `yaml:"adapter"`
+		Config        map[string]string `yaml:"config"`
+		Sandbox       string            `yaml:"sandbox"`
+		SandboxConfig map[string]string `yaml:"sandbox_config"`
+	}
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&raw); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if _, err := agent.Get(raw.Adapter); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if raw.Sandbox != "" {
+		if _, err := sandbox.Get(raw.Sandbox); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	expand := func(m map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range m {
+			out[k] = os.ExpandEnv(v)
+		}
+		return out
+	}
+	l := engine.Live{Name: raw.Name, Adapter: raw.Adapter, Config: expand(raw.Config), Sandbox: raw.Sandbox, SandboxConfig: expand(raw.SandboxConfig)}
+	if l.Name == "" {
+		l.Name = raw.Adapter
+	}
+	return &l, nil
 }
 
 func loadScenarios(src string) ([]*scenario.Scenario, error) {

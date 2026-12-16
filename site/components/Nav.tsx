@@ -2,11 +2,11 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { repo } from '@/lib/site'
+import { asset, repo } from '@/lib/site'
 import { Mark } from './icons'
 
 const links = [
-  ['/#product', 'Product'], ['/integrations/', 'Integrations'], ['/attacks/', 'Attack library'], ['/docs/', 'Docs'], ['/contribute/', 'Contribute'],
+  ['/#product', 'Product'], ['/#platform', 'Platform teams'], ['/integrations/', 'Integrations'], ['/attacks/', 'Attack library'], ['/docs/', 'Docs'],
 ] as const
 
 export default function Nav() {
@@ -28,10 +28,12 @@ export default function Nav() {
           {links.map(([href, label]) => (
             <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}>{label}</Link>
           ))}
+          <a className="nav-demo-m" href={asset('/demo/')}>Open live demo</a>
         </nav>
         <div className="nav-cta">
-          <a className="gh" href={repo} target="_blank" rel="noreferrer"><GitHub /> GitHub</a>
-          <Link className="btn btn-primary btn-sm" href="/docs/">Get started <span className="arrow">→</span></Link>
+          <a className="gh" href={repo} target="_blank" rel="noreferrer" aria-label="Holdfast on GitHub"><GitHub /> <span>GitHub</span></a>
+          <Link className="btn btn-ghost btn-sm" href="/docs/">Get started</Link>
+          <a className="btn btn-primary btn-sm" href={asset('/demo/')}>Open live demo <span className="arrow">→</span></a>
         </div>
         <button className="menu-btn" aria-label="Menu" aria-expanded={open} aria-controls="nav-links" onClick={() => setOpen(!open)}>
           <span /><span /><span />

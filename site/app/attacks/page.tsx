@@ -14,8 +14,7 @@ export default function Attacks() {
   return (
     <>
       <section className="page-hero">
-        <div className="aurora" aria-hidden="true"><i /><i /><i /></div>
-        <div className="grid-fade" aria-hidden="true" />
+        <div className="mesh" aria-hidden="true" />
         <div className="wrap">
           <span className="eyebrow">Attack library</span>
           <h1>Real incidents, <span className="grad-text">replayable.</span></h1>

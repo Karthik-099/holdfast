@@ -66,8 +66,8 @@ function World({ progress }: { progress: RefObject<number> }) {
       m.position.copy(ring[i]).multiplyScalar(1 - sealT * 0.7)
       m.scale.setScalar(0.001 + lit * (i === 2 ? 1.25 : 1) * (1 - sealT))
       const mat = (m as THREE.Mesh).material as THREE.MeshStandardMaterial
-      mat.emissive.set(i === 2 && attack > 0 ? '#ef4444' : '#6366f1')
-      mat.emissiveIntensity = 0.6 + Math.sin(t * 3 + i) * 0.2
+      mat.emissive.set(i === 2 && attack > 0 ? '#dc2626' : '#4f46e5')
+      mat.emissiveIntensity = 0.35 + Math.sin(t * 3 + i) * 0.15
     })
     ;(links.current.material as THREE.LineBasicMaterial).opacity = discover * 0.35 * (1 - sealT)
 
@@ -98,35 +98,35 @@ function World({ progress }: { progress: RefObject<number> }) {
 
   return (
     <>
-      <ambientLight intensity={0.4} />
-      <pointLight position={[4, 6, 6]} intensity={60} color="#a78bfa" />
+      <ambientLight intensity={1.3} />
+      <pointLight position={[4, 6, 6]} intensity={80} color="#c4b5fd" />
       <pointLight position={[-6, -2, -4]} intensity={40} color="#22d3ee" />
-      <points geometry={stars}><pointsMaterial size={0.035} color="#8b9cff" transparent opacity={0.6} sizeAttenuation /></points>
+      <points geometry={stars}><pointsMaterial size={0.05} color="#8b5cf6" transparent opacity={0.35} sizeAttenuation /></points>
 
       <group ref={root}>
       <group ref={core}>
-        <mesh><icosahedronGeometry args={[1.05, 1]} /><meshStandardMaterial color="#1e1b4b" emissive="#6d28d9" emissiveIntensity={0.9} roughness={0.3} metalness={0.4} flatShading /></mesh>
-        <mesh scale={1.32}><icosahedronGeometry args={[1, 1]} /><meshBasicMaterial color="#a5b4fc" wireframe transparent opacity={0.35} /></mesh>
+        <mesh><icosahedronGeometry args={[1.05, 1]} /><meshStandardMaterial color="#ede9fe" emissive="#7c3aed" emissiveIntensity={0.35} roughness={0.35} metalness={0.1} flatShading /></mesh>
+        <mesh scale={1.32}><icosahedronGeometry args={[1, 1]} /><meshBasicMaterial color="#6366f1" wireframe transparent opacity={0.35} /></mesh>
       </group>
 
-      <mesh ref={scan} rotation={[-Math.PI / 2, 0, 0]}><ringGeometry args={[0.96, 1, 96]} /><meshBasicMaterial color="#22d3ee" transparent opacity={0} side={THREE.DoubleSide} /></mesh>
-      <lineSegments ref={links} geometry={linkGeo}><lineBasicMaterial color="#818cf8" transparent opacity={0} /></lineSegments>
+      <mesh ref={scan} rotation={[-Math.PI / 2, 0, 0]}><ringGeometry args={[0.96, 1, 96]} /><meshBasicMaterial color="#06b6d4" transparent opacity={0} side={THREE.DoubleSide} /></mesh>
+      <lineSegments ref={links} geometry={linkGeo}><lineBasicMaterial color="#6366f1" transparent opacity={0} /></lineSegments>
       <group ref={nodes}>
         {ring.map((v, i) => (
-          <mesh key={i} position={v}><octahedronGeometry args={[0.2, 0]} /><meshStandardMaterial color="#312e81" emissive="#6366f1" /></mesh>
+          <mesh key={i} position={v}><octahedronGeometry args={[0.2, 0]} /><meshStandardMaterial color="#c7d2fe" emissive="#4f46e5" /></mesh>
         ))}
       </group>
 
-      <mesh ref={packet} visible={false}><sphereGeometry args={[0.13, 20, 20]} /><meshBasicMaterial color="#f87171" /></mesh>
-      <mesh ref={flare} visible={false}><sphereGeometry args={[0.16, 20, 20]} /><meshBasicMaterial color="#fbbf24" transparent /></mesh>
+      <mesh ref={packet} visible={false}><sphereGeometry args={[0.13, 20, 20]} /><meshBasicMaterial color="#ef4444" /></mesh>
+      <mesh ref={flare} visible={false}><sphereGeometry args={[0.16, 20, 20]} /><meshBasicMaterial color="#f59e0b" transparent /></mesh>
       <mesh ref={shield} position={wall}>
-        <circleGeometry args={[0.9, 6]} /><meshBasicMaterial color="#34d399" transparent opacity={0.2} side={THREE.DoubleSide} />
-        <mesh><ringGeometry args={[0.86, 0.92, 6]} /><meshBasicMaterial color="#6ee7b7" side={THREE.DoubleSide} /></mesh>
+        <circleGeometry args={[0.9, 6]} /><meshBasicMaterial color="#10b981" transparent opacity={0.2} side={THREE.DoubleSide} />
+        <mesh><ringGeometry args={[0.86, 0.92, 6]} /><meshBasicMaterial color="#059669" side={THREE.DoubleSide} /></mesh>
       </mesh>
 
       <group ref={seal}>
-        <mesh><torusGeometry args={[1.9, 0.07, 16, 120]} /><meshStandardMaterial color="#34d399" emissive="#10b981" emissiveIntensity={1.2} /></mesh>
-        <mesh><torusGeometry args={[2.25, 0.02, 8, 120]} /><meshBasicMaterial color="#a7f3d0" transparent opacity={0.6} /></mesh>
+        <mesh><torusGeometry args={[1.9, 0.07, 16, 120]} /><meshStandardMaterial color="#34d399" emissive="#10b981" emissiveIntensity={0.5} /></mesh>
+        <mesh><torusGeometry args={[2.25, 0.02, 8, 120]} /><meshBasicMaterial color="#10b981" transparent opacity={0.4} /></mesh>
       </group>
       </group>
     </>

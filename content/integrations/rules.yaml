@@ -98,3 +98,23 @@ poisoning:
   - name: long-encoded-blob
     severity: medium
     pattern: "[A-Za-z0-9+/=]{120,}"
+
+# Attack-path analysis. An agent with all three legs can be turned against its owner by a single injected
+# instruction (read untrusted content -> reach private data -> send it out). Globs are matched against discovered
+# tool names, signals (llm-credential:NAME, image:REF, ...), finding rule ids and target kinds.
+attack_paths:
+  untrusted_input:
+    title: Reads untrusted content
+    tools: ["*fetch*", "*browse*", "*scrape*", "*crawl*", "*web*", "*search*", "*read_email*", "*inbox*", "*mail*", "*issue*", "*ticket*", "*pull_request*", "*slack*", "*teams*", "*calendar*", "*rss*", "*retriev*", "*knowledge*", "*document*", "*upload*"]
+    findings: ["poisoning/*", "mcp/anonymous-access", "gcp/cloudrun-public-invoker", "azure/containerapp-external-ingress", "exposed-*"]
+    kinds: ["exposed-*"]
+  private_data:
+    title: Reaches private data or credentials
+    tools: ["*sql*", "*query*", "*database*", "*db_*", "*read_file*", "*secret*", "*vault*", "*credential*", "*customer*", "*crm*", "*drive*", "*s3*", "*bucket*", "*storage*", "*payment*", "*invoice*"]
+    signals: ["llm-credential:*", "llm-secret:*"]
+    findings: ["secret-in-plain-env", "k8s/sa-token-mounted", "k8s/privileged", "aws/ecs-privileged", "host/runs-as-root", "gcp/*default*"]
+  exfiltration:
+    title: Can send data out
+    tools: ["*http_request*", "*fetch*", "*send_email*", "*send_message*", "*post*", "*webhook*", "*upload*", "*exec*", "*shell*", "*bash*", "*run_command*", "*terminal*"]
+    findings: ["k8s/no-network-policy", "k8s/host-network", "azure/openai-public-network"]
+    kinds: ["aws-lambda", "aws-ecs-service", "gcp-cloud-run-service", "azure-container-app", "host-process"]

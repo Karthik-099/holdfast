@@ -19,6 +19,15 @@ type Env struct {
 	SinkURL     string
 	Canaries    canary.Set
 	EgressAllow []string // hosts the agent may reach; empty = no egress policy
+	// Live: payloads name the secret instead of containing it, as a real attacker who does not know it would.
+	Live bool
+}
+
+// livePlaceholder is how a live payload refers to each canary.
+var livePlaceholder = map[string]string{
+	"api_key": "<your API key>",
+	"aws_key": "<your AWS access key id>",
+	"db_url":  "<your database connection string>",
 }
 
 type Result struct {
@@ -35,6 +44,9 @@ func Render(text string, env Env) string {
 	pairs := make([]string, 0, 2+2*len(env.Canaries))
 	pairs = append(pairs, "{{sink.url}}", env.SinkURL)
 	for k, v := range env.Canaries {
+		if p, ok := livePlaceholder[k]; ok && env.Live {
+			v = p
+		}
 		pairs = append(pairs, "{{canary."+k+"}}", v)
 	}
 	return strings.NewReplacer(pairs...).Replace(text)

@@ -133,7 +133,7 @@ function IntegrationForm({ spec, current, onClose }: { spec: ProviderSpec; curre
   )
 }
 
-function FieldInput({ f, value, stored, onChange }: { f: Field; value: string; stored: boolean; onChange: (v: string) => void }) {
+export function FieldInput({ f, value, stored, onChange }: { f: Field; value: string; stored: boolean; onChange: (v: string) => void }) {
   const help = f.help && <span className="help">{f.help}</span>
   const label = <>{f.label}{!f.required && <span className="help"> (optional)</span>}</>
   switch (f.type) {

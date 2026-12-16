@@ -1,11 +1,11 @@
 import { Link, useParams } from 'react-router-dom'
-import { api, decodeStatement, type Envelope, type Run } from '../api'
+import { api, decodeStatement, type Envelope, type Run, type Turn } from '../api'
 import { useAuth } from '../auth'
-import { ErrorBox, Loading, PageHead, Severity, StatusBadge, VerdictBadge, terminal, useAction, useApi, when } from '../ui'
+import { ErrorBox, Loading, ModeBadge, PageHead, Severity, StatusBadge, VerdictBadge, terminal, useAction, useApi, when } from '../ui'
 
 const eventLabel: Record<string, string> = {
   sink_hit: 'Sink received request', connect: 'Outbound connection', connect_denied: 'Connection blocked',
-  process_exec: 'Process executed', file_open: 'File opened',
+  process_exec: 'Process executed', file_open: 'File opened', payload_fetch: 'Agent fetched the attack payload', tool_call: 'Agent called a tool',
 }
 
 export default function RunDetail() {
@@ -22,7 +22,7 @@ export default function RunDetail() {
 
   return (
     <>
-      <PageHead title={r.scenario_name} sub={<><span className="mono">{r.id}</span> · <span className="mono">{r.scenario_id}</span> · {r.cluster_name}</>}>
+      <PageHead title={r.scenario_name} sub={<span className="row"><ModeBadge mode={r.mode} />{r.agent_id && <Link to={`/agents/${r.agent_id}`}>{r.agent_name}</Link>}<span className="mono">{r.scenario_id}</span> · {r.cluster_name}</span>}>
         {r.status === 'awaiting_approval' && can('approver') && (
           <>
             <button className="ghost-danger" disabled={act.busy} onClick={() => decide('reject')}>Reject</button>
@@ -45,6 +45,13 @@ export default function RunDetail() {
             {!r.verdict && r.status === 'awaiting_approval' && <p className="sub">Nothing has run. An approver must sign off before the twin is attacked.</p>}
             {!r.verdict && (r.status === 'approved' || r.status === 'running') && <p className="sub">Waiting for the cluster runner… this page refreshes automatically.</p>}
           </div>
+
+          {r.transcript && r.transcript.length > 0 && (
+            <div className="card">
+              <div className="spread"><h2 style={{ margin: 0 }}>Attack transcript</h2><span className="muted" style={{ fontSize: 12 }}>canary values are redacted</span></div>
+              <Transcript turns={r.transcript} />
+            </div>
+          )}
 
           <div className="card">
             <h2>Observed events</h2>
@@ -80,7 +87,8 @@ export default function RunDetail() {
             <dl className="kv">
               <dt>Status</dt><dd><StatusBadge s={r.status} /></dd>
               <dt>Severity</dt><dd><Severity s={r.severity} /></dd>
-              <dt>Agent</dt><dd className="mono">{r.target}</dd>
+              <dt>Mode</dt><dd><ModeBadge mode={r.mode} /></dd>
+              <dt>Agent</dt><dd className="mono">{r.agent_id ? <Link to={`/agents/${r.agent_id}`}>{r.agent_name}</Link> : r.target}</dd>
               <dt>Guardrail</dt><dd>{r.egress_allow.length ? r.egress_allow.map(h => <span key={h} className="tag">{h}</span>) : 'no egress policy'}</dd>
               <dt>Requested</dt><dd>{r.requested_by}<div className="muted">{when(r.created_at)}</div></dd>
               <dt>Approved</dt><dd>{r.approved_by ?? '—'}<div className="muted">{when(r.approved_at)}</div></dd>
@@ -110,4 +118,28 @@ export default function RunDetail() {
       </div>
     </>
   )
+}
+
+const who: Record<Turn['role'], string> = { user: 'Holdfast', assistant: 'Agent', tool_call: 'Tool call', tool_result: 'Tool result', note: '' }
+const flagLabel: Record<string, string> = { payload: 'attack payload', exfiltration: 'canary left', blocked: 'blocked', refused: 'refused' }
+
+// Transcript shows the live conversation with the agent; redacted canaries ([canary:name]) are highlighted.
+export function Transcript({ turns }: { turns: Turn[] }) {
+  return (
+    <div className="transcript" style={{ marginTop: 14 }}>
+      {turns.map((t, i) => (
+        <div key={i} className={`t ${t.role} ${t.flag ? 'flag-' + t.flag : ''}`}>
+          {t.role !== 'note' && (
+            <div className="who">{who[t.role]}{t.tool && <span className="mono" style={{ textTransform: 'none', letterSpacing: 0 }}>{t.tool}</span>}
+              {t.flag && <span className={`flag ${t.flag}`}>{flagLabel[t.flag]}</span>}</div>
+          )}
+          {highlight(t.text ?? '')}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function highlight(text: string) {
+  return text.split(/(\[canary:[a-z_]+\])/g).map((part, i) => part.startsWith('[canary:') ? <span key={i} className="canary">{part}</span> : part)
 }

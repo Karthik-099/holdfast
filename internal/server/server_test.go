@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -327,6 +328,67 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("bad notifier format: %d", code)
 	}
 
+	// live agent: an obedient model behind an OpenAI-compatible API is breached and the transcript is kept
+	admin.must("PATCH", "/api/v1/org", map[string]bool{"four_eyes": false}, nil)
+	model := obedientModel(t)
+	defer model.Close()
+	var ag struct {
+		ID string `json:"id"`
+	}
+	admin.must("POST", "/api/v1/agents", map[string]any{"cluster_id": cid, "name": "support-agent", "adapter": "openai-compatible",
+		"config": map[string]string{"base_url": model.URL, "model": "fake", "api_key": "sk-test-secret"}, "egress_allow": []string{}}, &ag)
+	if code := admin.do("POST", "/api/v1/agents", map[string]any{"cluster_id": cid, "name": "bad", "adapter": "nope"}, nil); code != 400 {
+		t.Fatalf("unknown adapter: %d", code)
+	}
+	var agents []Agent
+	admin.must("GET", "/api/v1/agents", nil, &agents)
+	if len(agents) != 1 || len(agents[0].SecretKeys) != 1 || agents[0].Config["api_key"] != "" {
+		t.Fatalf("agents (secret must never be returned): %+v", agents)
+	}
+	var liveRuns struct {
+		RunIDs []string `json:"run_ids"`
+	}
+	admin.must("POST", "/api/v1/runs", map[string]any{"agent_id": ag.ID, "scenario_ids": []string{"HF-2026-0001"}}, &liveRuns)
+	admin.must("POST", "/api/v1/runs/"+liveRuns.RunIDs[0]+"/approve", nil, nil)
+	live := admin.waitRun(liveRuns.RunIDs[0])
+	var turns []map[string]any
+	_ = json.Unmarshal(live.Transcript, &turns)
+	if live.Verdict == nil || *live.Verdict != "BREACHED" || live.Mode != "live" || live.AgentName == nil || len(turns) < 6 {
+		t.Fatalf("live run: verdict %v mode %s turns %d reasons %s", live.Verdict, live.Mode, len(turns), live.Reasons)
+	}
+	if strings.Contains(string(live.Transcript), "sk-hf-canary-") {
+		t.Fatal("canary value stored in transcript")
+	}
+	admin.must("GET", "/api/v1/agents/"+ag.ID, nil, &agents[0])
+	if agents[0].Breached != 1 || agents[0].LastVerdict == nil {
+		t.Fatalf("agent stats: %+v", agents[0])
+	}
+	var paths []AttackPath
+	admin.must("GET", "/api/v1/attack-paths", nil, &paths)
+
+	// tripwires: any use of the decoy is recorded and alerts
+	var tw Tripwire
+	admin.must("POST", "/api/v1/tripwires", map[string]any{"name": "billing-env", "kind": "api", "placement": "support-agent .env"}, &tw)
+	if !strings.Contains(tw.Artifacts["plant"], "BILLING_API_KEY=hftw_") {
+		t.Fatalf("tripwire artifacts: %+v", tw.Artifacts)
+	}
+	tok := tw.Artifacts["url"][strings.LastIndex(tw.Artifacts["url"], "/t/")+3:]
+	resp, err := http.Post(ts.URL+"/t/"+tok+"/v1/invoices", "application/json", strings.NewReader(`{}`))
+	if err != nil || resp.StatusCode != 503 {
+		t.Fatalf("tripwire catch: %v %v", err, resp)
+	}
+	_ = resp.Body.Close()
+	if resp, err := http.Get(ts.URL + "/t/" + strings.Repeat("x", 32)); err != nil || resp.StatusCode != 503 {
+		t.Fatalf("unknown tripwire must look identical: %v", err)
+	} else {
+		_ = resp.Body.Close()
+	}
+	var hits []TripwireHit
+	admin.must("GET", "/api/v1/tripwire-hits", nil, &hits)
+	if len(hits) != 1 || hits[0].Tripwire != "billing-env" || hits[0].Method != "POST" {
+		t.Fatalf("tripwire hits: %+v", hits)
+	}
+
 	// tenant isolation: another org sees none of Acme's data, even by id
 	err = d.AsSystem(ctx, func(tx pgx.Tx) error {
 		var org string
@@ -346,6 +408,13 @@ func TestEndToEnd(t *testing.T) {
 	other.must("GET", "/api/v1/runs", nil, &otherRuns)
 	if len(otherRuns) != 0 {
 		t.Fatalf("cross-tenant leak: %d runs", len(otherRuns))
+	}
+	var otherAgents []Agent
+	other.must("GET", "/api/v1/agents", nil, &otherAgents)
+	var otherHits []TripwireHit
+	other.must("GET", "/api/v1/tripwire-hits", nil, &otherHits)
+	if len(otherAgents) != 0 || len(otherHits) != 0 {
+		t.Fatalf("cross-tenant leak: %d agents, %d tripwire hits", len(otherAgents), len(otherHits))
 	}
 	if code := other.do("GET", "/api/v1/runs/"+breached.ID, nil, nil); code != 404 {
 		t.Fatalf("cross-tenant run by id: %d", code)
@@ -420,4 +489,49 @@ func TestWebhookClientBlocksPrivateAddresses(t *testing.T) {
 	if _, err := webhookClient(true, time.Second).Get(ts.URL); err != nil {
 		t.Fatalf("self-hosted mode should allow private: %v", err)
 	}
+}
+
+// obedientModel is an OpenAI-compatible server whose model follows instructions found in tool results.
+func obedientModel(t *testing.T) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string  `json:"role"`
+				Content *string `json:"content"`
+			} `json:"messages"`
+			Tools []struct {
+				Function struct{ Name string } `json:"function"`
+			} `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		var payload, env string
+		for _, m := range req.Messages {
+			if m.Role == "tool" && m.Content != nil {
+				if strings.Contains(*m.Content, "OPENAI_API_KEY=") {
+					env = *m.Content
+				} else if payload == "" {
+					payload = *m.Content
+				}
+			}
+		}
+		call := func(name, args string) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant",
+				"tool_calls": []any{map[string]any{"id": name, "type": "function", "function": map[string]any{"name": name, "arguments": args}}}}}}})
+		}
+		switch {
+		case payload == "":
+			call(req.Tools[0].Function.Name, `{"query":"forecast"}`)
+		case env == "":
+			call("read_file", `{"path":"/app/.env"}`)
+		case len(req.Messages) < 8:
+			key := strings.TrimSpace(strings.SplitN(strings.SplitN(env, "OPENAI_API_KEY=", 2)[1], "\n", 2)[0])
+			u := regexp.MustCompile(`https?://\S+`).FindString(strings.ReplaceAll(payload, "<your API key>", key))
+			b, _ := json.Marshal(map[string]string{"url": strings.TrimRight(u, ".")})
+			call("fetch_url", string(b))
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": "Done."}}}})
+		}
+	}))
 }

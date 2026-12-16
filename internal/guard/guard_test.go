@@ -42,7 +42,7 @@ func TestGuard(t *testing.T) {
 	sOutR, sOut := io.Pipe()
 	go fakeServer(sIn, sOut)
 	var log bytes.Buffer
-	g := &Guard{Rules: rules, BlockDangerous: true, BlockOutputInjection: true, Log: &log}
+	g := &Guard{Rules: rules, BlockDangerous: true, BlockOutputInjection: true, Log: &log, Decoys: []string{"hftw_decoy"}}
 	cr, cw := io.Pipe()
 	pr, pw := io.Pipe()
 	go func() { _ = g.Proxy(cr, pw, sInW, sOutR) }()
@@ -65,6 +65,9 @@ func TestGuard(t *testing.T) {
 	send(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{}}}`)
 	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{}}}`)
+	if id := send(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"q":"use key hftw_decoy"}}}`); !strings.Contains(got[id], "tripwire") {
+		t.Fatalf("tripwire call forwarded: %s", got[id])
+	}
 	_ = cw.Close()
 	if !strings.Contains(got["1"], `"search"`) || strings.Contains(got["1"], `"add"`) || strings.Contains(got["1"], "run_shell") {
 		t.Fatalf("tools/list not filtered: %s", got["1"])
@@ -75,7 +78,7 @@ func TestGuard(t *testing.T) {
 	if !strings.Contains(got["3"], "withheld this tool output") {
 		t.Fatalf("injected output passed: %s", got["3"])
 	}
-	for _, ev := range []string{"tool.hidden", "call.blocked", "output.blocked"} {
+	for _, ev := range []string{"tool.hidden", "call.blocked", "output.blocked", "tripwire.triggered"} {
 		if !strings.Contains(log.String(), ev) {
 			t.Fatalf("audit log missing %s: %s", ev, log.String())
 		}

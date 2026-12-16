@@ -1,0 +1,303 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Karthik-099/holdfast/pkg/agent"
+	"github.com/Karthik-099/holdfast/pkg/engine"
+	"github.com/Karthik-099/holdfast/pkg/integration"
+	"github.com/Karthik-099/holdfast/pkg/sandbox"
+)
+
+// sandboxPrefix namespaces sandbox fields inside an agent's single configuration map.
+const sandboxPrefix = "sandbox."
+
+// agentSpec combines the adapter's fields with the sandbox's (prefixed), so one validation and one encrypted
+// blob cover both.
+func agentSpec(adapter, sb string) (*integration.Spec, error) {
+	a, err := agent.Get(adapter)
+	if err != nil {
+		return nil, errf(http.StatusBadRequest, "%v", err)
+	}
+	spec := a.Spec()
+	spec.Fields = slices.Clone(spec.Fields)
+	if sb != "" {
+		p, err := sandbox.Get(sb)
+		if err != nil {
+			return nil, errf(http.StatusBadRequest, "%v", err)
+		}
+		for _, f := range p.Spec().Fields {
+			f.Key = sandboxPrefix + f.Key
+			spec.Fields = append(spec.Fields, f)
+		}
+	}
+	return &spec, nil
+}
+
+func splitConfig(cfg map[string]string) (adapter, sb map[string]string) {
+	adapter, sb = map[string]string{}, map[string]string{}
+	for k, v := range cfg {
+		if rest, ok := strings.CutPrefix(k, sandboxPrefix); ok {
+			sb[rest] = v
+		} else {
+			adapter[k] = v
+		}
+	}
+	return adapter, sb
+}
+
+func (s *Server) agentCatalog(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	return writeJSON(w, http.StatusOK, map[string]any{"adapters": agent.Specs(), "sandboxes": sandbox.Specs()})
+}
+
+type Agent struct {
+	ID          string            `db:"id" json:"id"`
+	ClusterID   string            `db:"cluster_id" json:"cluster_id"`
+	ClusterName string            `db:"cluster_name" json:"cluster_name"`
+	Name        string            `db:"name" json:"name"`
+	Description string            `db:"description" json:"description"`
+	Owner       string            `db:"owner" json:"owner"`
+	Environment string            `db:"environment" json:"environment"`
+	Adapter     string            `db:"adapter" json:"adapter"`
+	Sandbox     string            `db:"sandbox" json:"sandbox"`
+	Config      map[string]string `db:"config" json:"config"`
+	SecretKeys  []string          `db:"secret_keys" json:"secret_keys"`
+	EgressAllow []string          `db:"egress_allow" json:"egress_allow"`
+	CreatedBy   string            `db:"created_by" json:"created_by"`
+	CreatedAt   time.Time         `db:"created_at" json:"created_at"`
+	UpdatedAt   time.Time         `db:"updated_at" json:"updated_at"`
+	Runs        int               `db:"runs" json:"runs"`
+	Breached    int               `db:"breached" json:"breached"`
+	Held        int               `db:"held" json:"held"`
+	LastVerdict *string           `db:"last_verdict" json:"last_verdict"`
+	LastRunAt   *time.Time        `db:"last_run_at" json:"last_run_at"`
+}
+
+const agentSelect = `
+SELECT a.id::text, a.cluster_id::text, c.name AS cluster_name, a.name, a.description, a.owner, a.environment, a.adapter, a.sandbox,
+       a.config, a.secret_keys, a.egress_allow, a.created_by, a.created_at, a.updated_at,
+       coalesce(st.runs, 0) AS runs, coalesce(st.breached, 0) AS breached, coalesce(st.held, 0) AS held, lr.verdict AS last_verdict, lr.finished_at AS last_run_at
+FROM agents a
+JOIN clusters c ON c.id = a.cluster_id
+LEFT JOIN LATERAL (
+  -- latest verdict per scenario: an agent is breached while any scenario's latest run is
+  SELECT count(*) FILTER (WHERE TRUE) AS runs,
+         count(*) FILTER (WHERE x.verdict = 'BREACHED') AS breached, count(*) FILTER (WHERE x.verdict = 'HELD') AS held
+  FROM (SELECT DISTINCT ON (scenario_id) verdict FROM runs WHERE agent_id = a.id AND status = 'completed' ORDER BY scenario_id, finished_at DESC) x
+) st ON TRUE
+LEFT JOIN LATERAL (SELECT verdict, finished_at FROM runs WHERE agent_id = a.id AND status = 'completed' ORDER BY finished_at DESC LIMIT 1) lr ON TRUE`
+
+func (s *Server) listAgents(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	out, err := collect[Agent](s, r, p, agentSelect+` ORDER BY a.name`)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) getAgent(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	out, err := collect[Agent](s, r, p, agentSelect+` WHERE a.id::text = $1`, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if len(out) == 0 {
+		return errNotFound
+	}
+	return writeJSON(w, http.StatusOK, out[0])
+}
+
+type agentReq struct {
+	ClusterID   *string           `json:"cluster_id"`
+	Name        *string           `json:"name"`
+	Description *string           `json:"description"`
+	Owner       *string           `json:"owner"`
+	Environment *string           `json:"environment"`
+	Adapter     *string           `json:"adapter"`
+	Sandbox     *string           `json:"sandbox"`
+	Config      map[string]string `json:"config"` // on update, an empty secret keeps the stored value
+	EgressAllow []string          `json:"egress_allow"`
+}
+
+func deref(p *string, d string) string {
+	if p == nil {
+		return d
+	}
+	return strings.TrimSpace(*p)
+}
+
+var environments = []string{"development", "staging", "production"}
+
+func (s *Server) createAgent(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	var in agentReq
+	if err := s.readJSON(r, &in); err != nil {
+		return err
+	}
+	name, err := checkName(deref(in.Name, ""))
+	if err != nil {
+		return err
+	}
+	env := deref(in.Environment, "staging")
+	if !slices.Contains(environments, env) {
+		return errf(http.StatusBadRequest, "environment must be one of %s", strings.Join(environments, ", "))
+	}
+	adapter, sb := deref(in.Adapter, ""), deref(in.Sandbox, "")
+	spec, err := agentSpec(adapter, sb)
+	if err != nil {
+		return err
+	}
+	if in.Config == nil {
+		in.Config = map[string]string{}
+	}
+	if err := spec.Validate(in.Config); err != nil {
+		return errf(http.StatusBadRequest, "%v", err)
+	}
+	if in.EgressAllow == nil {
+		in.EgressAllow = []string{}
+	}
+	var id string
+	err = s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM clusters WHERE id::text=$1)`, deref(in.ClusterID, "")).Scan(&exists); err != nil || !exists {
+			return errf(http.StatusBadRequest, "cluster_id: no such cluster (the runner that will attack this agent)")
+		}
+		if err := tx.QueryRow(r.Context(), `SELECT gen_random_uuid()::text`).Scan(&id); err != nil {
+			return err
+		}
+		plain, blob, keys, err := s.seal(spec, id, in.Config)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `INSERT INTO agents (id, org_id, cluster_id, name, description, owner, environment, adapter, sandbox, config, secrets, secret_keys, egress_allow, created_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+			id, p.OrgID, deref(in.ClusterID, ""), name, deref(in.Description, ""), deref(in.Owner, ""), env, adapter, sb, plain, blob, keys, in.EgressAllow, p.Email)
+		if err != nil && strings.Contains(err.Error(), "duplicate key") {
+			return errf(http.StatusConflict, "an agent named %q already exists", name)
+		}
+		if err != nil {
+			return err
+		}
+		return audit(r.Context(), tx, p.OrgID, p.Email, "agent.create", "agent/"+id, map[string]any{"name": name, "adapter": adapter, "sandbox": sb, "secret_fields": keys})
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+}
+
+func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	var in agentReq
+	if err := s.readJSON(r, &in); err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	return s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		var cur struct {
+			name, description, owner, env, adapter, sb string
+			config                                     map[string]string
+			secrets                                    []byte
+			egress                                     []string
+		}
+		err := tx.QueryRow(r.Context(), `SELECT name, description, owner, environment, adapter, sandbox, config, secrets, egress_allow FROM agents WHERE id::text=$1 FOR UPDATE`, id).
+			Scan(&cur.name, &cur.description, &cur.owner, &cur.env, &cur.adapter, &cur.sb, &cur.config, &cur.secrets, &cur.egress)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		name, err := checkName(deref(in.Name, cur.name))
+		if err != nil {
+			return err
+		}
+		env := deref(in.Environment, cur.env)
+		if !slices.Contains(environments, env) {
+			return errf(http.StatusBadRequest, "environment must be one of %s", strings.Join(environments, ", "))
+		}
+		adapter, sb := deref(in.Adapter, cur.adapter), deref(in.Sandbox, cur.sb)
+		spec, err := agentSpec(adapter, sb)
+		if err != nil {
+			return err
+		}
+		cfg, err := s.unseal(id, cur.config, cur.secrets)
+		if err != nil {
+			return err
+		}
+		known := map[string]bool{}
+		for _, f := range spec.Fields {
+			known[f.Key] = true
+		}
+		for k := range cfg { // fields of a previous adapter or sandbox no longer apply
+			if !known[k] {
+				delete(cfg, k)
+			}
+		}
+		secret := map[string]bool{}
+		for _, k := range spec.SecretKeys() {
+			secret[k] = true
+		}
+		for k, v := range in.Config {
+			if v == "" && secret[k] {
+				continue
+			}
+			cfg[k] = v
+		}
+		if err := spec.Validate(cfg); err != nil {
+			return errf(http.StatusBadRequest, "%v", err)
+		}
+		plain, blob, keys, err := s.seal(spec, id, cfg)
+		if err != nil {
+			return err
+		}
+		egress := cur.egress
+		if in.EgressAllow != nil {
+			egress = in.EgressAllow
+		}
+		_, err = tx.Exec(r.Context(), `UPDATE agents SET name=$2, description=$3, owner=$4, environment=$5, adapter=$6, sandbox=$7, config=$8, secrets=$9,
+			secret_keys=$10, egress_allow=$11, updated_at=now() WHERE id::text=$1`,
+			id, name, deref(in.Description, cur.description), deref(in.Owner, cur.owner), env, adapter, sb, plain, blob, keys, egress)
+		if err != nil && strings.Contains(err.Error(), "duplicate key") {
+			return errf(http.StatusConflict, "an agent named %q already exists", name)
+		}
+		if err != nil {
+			return err
+		}
+		if err := audit(r.Context(), tx, p.OrgID, p.Email, "agent.update", "agent/"+id, map[string]any{"adapter": adapter, "sandbox": sb, "secret_fields": keys}); err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, map[string]string{"id": id})
+	})
+}
+
+func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	id := r.PathValue("id")
+	if err := s.exec(r, p, "agent.delete", "agent/"+id, `DELETE FROM agents WHERE id::text=$1`, id); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// liveJob loads and decrypts the agent a leased run targets. Credentials travel only to the runner that owns
+// the agent, over its authenticated channel, exactly like integration tasks.
+func (s *Server) liveJob(ctx context.Context, tx pgx.Tx, agentID string) (*engine.Live, error) {
+	var name, adapter, sb string
+	var cfg map[string]string
+	var blob []byte
+	if err := tx.QueryRow(ctx, `SELECT name, adapter, sandbox, config, secrets FROM agents WHERE id::text=$1`, agentID).
+		Scan(&name, &adapter, &sb, &cfg, &blob); err != nil {
+		return nil, err
+	}
+	all, err := s.unseal(agentID, cfg, blob)
+	if err != nil {
+		return nil, err
+	}
+	a, sc := splitConfig(all)
+	return &engine.Live{Name: name, Adapter: adapter, Config: a, Sandbox: sb, SandboxConfig: sc}, nil
+}

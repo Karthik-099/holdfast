@@ -127,11 +127,12 @@ type Schedule struct {
 	ApprovedBy   string    `db:"approved_by" json:"approved_by"`
 	Enabled      bool      `db:"enabled" json:"enabled"`
 	CreatedAt    time.Time `db:"created_at" json:"created_at"`
+	AgentID      *string   `db:"agent_id" json:"agent_id"`
 }
 
 func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	out, err := collect[Schedule](s, r, p, `SELECT s.id, s.cluster_id, c.name AS cluster_name, s.name, s.scenario_ids, s.target, s.egress_allow,
-		s.interval_secs, s.next_run_at, s.approved_by, s.enabled, s.created_at FROM schedules s JOIN clusters c ON c.id = s.cluster_id ORDER BY s.name`)
+		s.interval_secs, s.next_run_at, s.approved_by, s.enabled, s.created_at, s.agent_id::text AS agent_id FROM schedules s JOIN clusters c ON c.id = s.cluster_id ORDER BY s.name`)
 	if err != nil {
 		return err
 	}
@@ -147,12 +148,13 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request, p *Princ
 		Target       string   `json:"target"`
 		EgressAllow  []string `json:"egress_allow"`
 		IntervalSecs int      `json:"interval_secs"`
+		AgentID      string   `json:"agent_id,omitempty"`
 	}
 	if err := s.readJSON(r, &in); err != nil {
 		return err
 	}
-	if in.Name == "" || in.ClusterID == "" || in.Target == "" || len(in.ScenarioIDs) == 0 {
-		return errf(http.StatusBadRequest, "name, cluster_id, target and scenario_ids are required")
+	if in.Name == "" || (in.AgentID == "" && (in.ClusterID == "" || in.Target == "")) || len(in.ScenarioIDs) == 0 {
+		return errf(http.StatusBadRequest, "name, scenario_ids and either agent_id or cluster_id and target are required")
 	}
 	if minSecs := int(s.Cfg.Workers.MinScheduleInterval.D().Seconds()); in.IntervalSecs < minSecs {
 		return errf(http.StatusBadRequest, "interval_secs must be at least %d", minSecs)
@@ -162,6 +164,15 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	var id string
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		req := createRunsReq{ClusterID: in.ClusterID, Target: in.Target, EgressAllow: in.EgressAllow, AgentID: in.AgentID}
+		if err := resolveAgent(r.Context(), tx, &req); err != nil {
+			return err
+		}
+		in.ClusterID, in.Target, in.EgressAllow = req.ClusterID, req.Target, req.EgressAllow
+		var agentID *string
+		if in.AgentID != "" {
+			agentID = &in.AgentID
+		}
 		for _, sid := range in.ScenarioIDs {
 			var ok bool
 			if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM scenarios WHERE id=$1 AND current)`, sid).Scan(&ok); err != nil {
@@ -171,9 +182,9 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request, p *Princ
 				return errf(http.StatusBadRequest, "unknown scenario %s", sid)
 			}
 		}
-		err := tx.QueryRow(r.Context(), `INSERT INTO schedules (org_id, cluster_id, name, scenario_ids, target, egress_allow, interval_secs, next_run_at, approved_by)
-			SELECT $1, id, $3, $4, $5, $6, $7, now(), $8 FROM clusters WHERE id::text=$2 RETURNING id`,
-			p.OrgID, in.ClusterID, in.Name, in.ScenarioIDs, in.Target, in.EgressAllow, in.IntervalSecs, p.Email).Scan(&id)
+		err := tx.QueryRow(r.Context(), `INSERT INTO schedules (org_id, cluster_id, name, scenario_ids, target, egress_allow, interval_secs, next_run_at, approved_by, agent_id)
+			SELECT $1, id, $3, $4, $5, $6, $7, now(), $8, $9 FROM clusters WHERE id::text=$2 RETURNING id`,
+			p.OrgID, in.ClusterID, in.Name, in.ScenarioIDs, in.Target, in.EgressAllow, in.IntervalSecs, p.Email, agentID).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errf(http.StatusBadRequest, "unknown cluster")
 		}

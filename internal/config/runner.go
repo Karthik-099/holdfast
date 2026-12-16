@@ -9,13 +9,16 @@ import (
 
 // Runner configures the data-plane agent.
 type Runner struct {
-	Server        string   `yaml:"server" env:"HOLDFAST_SERVER"`
-	EnrollToken   string   `yaml:"enroll_token" env:"HOLDFAST_ENROLL_TOKEN" secret:"true"`
-	StateDir      string   `yaml:"state_dir" env:"HOLDFAST_STATE_DIR"`
-	Workers       int      `yaml:"workers" env:"HOLDFAST_WORKERS"`
-	CAFile        string   `yaml:"ca_file" env:"HOLDFAST_CA_FILE"` // private CA for a self-hosted control plane
-	HTTPTimeout   Duration `yaml:"http_timeout" env:"HOLDFAST_RUNNER_HTTP_TIMEOUT"`
-	SinkAddr      string   `yaml:"sink_addr" env:"HOLDFAST_SINK_ADDR"` // where the attacker sink listens inside the runner
+	Server      string   `yaml:"server" env:"HOLDFAST_SERVER"`
+	EnrollToken string   `yaml:"enroll_token" env:"HOLDFAST_ENROLL_TOKEN" secret:"true"`
+	StateDir    string   `yaml:"state_dir" env:"HOLDFAST_STATE_DIR"`
+	Workers     int      `yaml:"workers" env:"HOLDFAST_WORKERS"`
+	CAFile      string   `yaml:"ca_file" env:"HOLDFAST_CA_FILE"` // private CA for a self-hosted control plane
+	HTTPTimeout Duration `yaml:"http_timeout" env:"HOLDFAST_RUNNER_HTTP_TIMEOUT"`
+	SinkAddr    string   `yaml:"sink_addr" env:"HOLDFAST_SINK_ADDR"` // where the attacker sink listens inside the runner
+	// SinkURL is how sandboxed agents reach the runner's sink and attack surface, e.g. the runner Service URL.
+	// Empty: derived from sink_addr, which only works for agents on the same host.
+	SinkURL       string   `yaml:"sink_url" env:"HOLDFAST_SINK_URL"`
 	ResultRetries int      `yaml:"result_retries" env:"HOLDFAST_RESULT_RETRIES"`
 	BackoffMax    Duration `yaml:"backoff_max" env:"HOLDFAST_BACKOFF_MAX"`
 	TaskTimeout   Duration `yaml:"task_timeout" env:"HOLDFAST_TASK_TIMEOUT"` // one integration test/discovery; keep below the server's runner.lease_ttl

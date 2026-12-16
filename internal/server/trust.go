@@ -93,6 +93,10 @@ func formatPayload(format string, payload []byte) []byte {
 		Reasons      []string     `json:"reasons"`
 		Provider     string       `json:"provider"`
 		Events       []driftEvent `json:"events"`
+		Tripwire     string       `json:"tripwire"`
+		SourceIP     string       `json:"source_ip"`
+		Method       string       `json:"method"`
+		Path         string       `json:"path"`
 	}
 	if json.Unmarshal(payload, &ev) != nil {
 		return payload
@@ -117,6 +121,10 @@ func formatPayload(format string, payload []byte) []byte {
 			}
 			lines = append(lines, fmt.Sprintf("[%s] %s — %s", strings.ToUpper(e.Severity), e.Name, e.Title))
 		}
+	case "holdfast.tripwire.triggered":
+		title = "Holdfast: tripwire triggered — " + ev.Tripwire
+		lines = append(lines, tripwireLine(ev.Tripwire, ev.SourceIP, ev.Method, ev.Path),
+			"A decoy that nothing legitimate uses was touched. Treat the agent or data store where it was planted as compromised.")
 	default:
 		return payload
 	}

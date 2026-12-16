@@ -19,8 +19,10 @@ import (
 	"github.com/Karthik-099/holdfast/internal/config"
 	"github.com/Karthik-099/holdfast/internal/db"
 	"github.com/Karthik-099/holdfast/internal/secretbox"
+	_ "github.com/Karthik-099/holdfast/pkg/agent/providers"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/providers"
+	_ "github.com/Karthik-099/holdfast/pkg/sandbox/providers"
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
 
@@ -169,6 +171,20 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/scenarios/{id}", s.wrap(Viewer, s.getScenario))
 	m.HandleFunc("GET /api/v1/controls", s.wrap(Viewer, s.listControls))
 
+	m.HandleFunc("GET /api/v1/attack-paths", s.wrap(Viewer, s.listAttackPaths))
+	m.HandleFunc("GET /api/v1/tripwires", s.wrap(Viewer, s.listTripwires))
+	m.HandleFunc("POST /api/v1/tripwires", s.wrap(Operator, s.createTripwire))
+	m.HandleFunc("PATCH /api/v1/tripwires/{id}", s.wrap(Operator, s.updateTripwire))
+	m.HandleFunc("DELETE /api/v1/tripwires/{id}", s.wrap(Admin, s.deleteTripwire))
+	m.HandleFunc("GET /api/v1/tripwire-hits", s.wrap(Viewer, s.listTripwireHits))
+	m.HandleFunc("/t/{token}", s.public(s.catchTripwire))
+	m.HandleFunc("/t/{token}/{rest...}", s.public(s.catchTripwire))
+	m.HandleFunc("GET /api/v1/agents/catalog", s.wrap(Viewer, s.agentCatalog))
+	m.HandleFunc("GET /api/v1/agents", s.wrap(Viewer, s.listAgents))
+	m.HandleFunc("POST /api/v1/agents", s.wrap(Admin, s.createAgent))
+	m.HandleFunc("GET /api/v1/agents/{id}", s.wrap(Viewer, s.getAgent))
+	m.HandleFunc("PATCH /api/v1/agents/{id}", s.wrap(Admin, s.updateAgent))
+	m.HandleFunc("DELETE /api/v1/agents/{id}", s.wrap(Admin, s.deleteAgent))
 	m.HandleFunc("GET /api/v1/integrations/providers", s.wrap(Viewer, s.listProviders))
 	m.HandleFunc("GET /api/v1/integrations", s.wrap(Viewer, s.listIntegrations))
 	m.HandleFunc("POST /api/v1/integrations", s.wrap(Admin, s.createIntegration))

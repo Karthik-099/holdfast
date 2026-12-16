@@ -1,6 +1,6 @@
 import { useParams } from 'react-router-dom'
 import { api } from '../api'
-import { Loading, Shield, useApi, when } from '../ui'
+import { Loading, Logo, useApi, when } from '../ui'
 
 interface TrustData {
   org: string; score: number; trend: { at: string; score: number }[]; verdicts_90d: Record<string, number>
@@ -17,7 +17,7 @@ export default function Trust() {
   const v = data.verdicts_90d
   return (
     <div className="trust">
-      <header><Shield size={28} /><div><h1>{data.org} · AI agent assurance</h1><p className="muted">Continuously attack-tested with Holdfast. Last assessed {when(data.last_assessed)}.</p></div></header>
+      <header><Logo size={28} /><div><h1>{data.org} · AI agent assurance</h1><p className="muted">Continuously attack-tested with Holdfast. Last assessed {when(data.last_assessed)}.</p></div></header>
       <div className="grid k4">
         <div className="card kpi"><div className="label">Posture score</div><div className="value">{data.score}<span className="muted" style={{ fontSize: 14 }}> / 100</span></div></div>
         <div className="card kpi"><div className="label">Attack runs held (90 days)</div><div className="value">{v.HELD ?? 0}</div><div className="hint">{v.BREACHED ?? 0} breached · {v.INCONCLUSIVE ?? 0} inconclusive</div></div>

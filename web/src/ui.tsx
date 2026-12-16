@@ -137,13 +137,8 @@ export function Secret({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function Shield({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M16 5 7 9v6c0 6 3.8 10.4 9 12 5.2-1.6 9-6 9-12V9z" fill="none" stroke="#38bdf8" strokeWidth="2.4" strokeLinejoin="round" />
-      <path d="m12 16 3 3 5-6" fill="none" stroke="#38bdf8" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
+export function Logo({ size = 24 }: { size?: number }) {
+  return <img src={`${import.meta.env.BASE_URL}favicon.svg`} width={size} height={size} alt="" aria-hidden="true" />
 }
 
 // useDebounced returns value once it has stopped changing for ms, so typing does not fire a request per keystroke.
@@ -154,4 +149,24 @@ export function useDebounced<T>(value: T, ms = 300): T {
     return () => clearTimeout(t)
   }, [value, ms])
   return v
+}
+
+// Real vendor logos shipped in public/logos (see NOTICE.md). Unknown providers fall back to an initial.
+const logos: Record<string, string> = {
+  aws: 'aws', azure: 'azure', gcp: 'gcp', kubernetes: 'kubernetes', host: 'linux', mcp: 'mcp',
+  'openai-compatible': 'openai', anthropic: 'anthropic', 'http-endpoint': 'webhooks', webhook: 'webhooks',
+  slack: 'slack', teams: 'teams', generic: 'webhooks',
+}
+export function ProviderLogo({ id, size }: { id: string; size?: 'lg' }) {
+  const f = logos[id]
+  if (!f) return <span className="logo-chip" aria-hidden="true">{id.slice(0, 1).toUpperCase()}</span>
+  return <img className={`logo ${size ?? ''}`} src={`${import.meta.env.BASE_URL}logos/${f}.svg`} alt="" aria-hidden="true" />
+}
+
+export function EnvBadge({ env }: { env: string }) {
+  return <span className={`badge env-${env}`}>{env}</span>
+}
+
+export function ModeBadge({ mode }: { mode: 'simulated' | 'live' }) {
+  return <span className={`badge ${mode === 'live' ? 'live' : 'sim'}`}>{mode === 'live' ? 'Live agent' : 'Simulated'}</span>
 }

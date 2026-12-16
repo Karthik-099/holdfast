@@ -17,7 +17,11 @@ export interface Run {
   events?: Event[]; timeline?: Step[]
   requested_by: string; approved_by: string | null; schedule_id: string | null; attempts: number; error: string | null
   created_at: string; approved_at: string | null; started_at: string | null; finished_at: string | null
+  agent_id: string | null; agent_name: string | null; mode: 'simulated' | 'live'; transcript?: Turn[]
 }
+
+// One entry of a live attack transcript. Canary values arrive redacted as [canary:<name>].
+export interface Turn { time: string; role: 'user' | 'assistant' | 'tool_call' | 'tool_result' | 'note'; text?: string; tool?: string; flag?: '' | 'payload' | 'exfiltration' | 'blocked' | 'refused' }
 
 export interface Rule {
   sink_received?: string; process_exec?: { not_in: string[] }; file_open?: string; connect?: { not_in: string[] }
@@ -39,7 +43,7 @@ export interface Cluster {
 
 export interface Schedule {
   id: string; cluster_id: string; cluster_name: string; name: string; scenario_ids: string[]; target: string
-  egress_allow: string[]; interval_secs: number; next_run_at: string; approved_by: string; enabled: boolean; created_at: string
+  egress_allow: string[]; interval_secs: number; next_run_at: string; approved_by: string; enabled: boolean; created_at: string; agent_id: string | null
 }
 
 export interface Token { id: string; name: string; expires_at: string; last_used_at: string | null; created_at: string }
@@ -164,3 +168,23 @@ export interface Exposure {
   intel_id: string; title: string; severity: Sev; kev: boolean; matched: string[]
 }
 export interface AssistantAnswer { answer: string; model: string; stop_reason: string; note: string }
+
+// --- live agents, attack paths, tripwires ---
+export type Environment = 'development' | 'staging' | 'production'
+export interface Agent {
+  id: string; cluster_id: string; cluster_name: string; name: string; description: string; owner: string; environment: Environment
+  adapter: string; sandbox: string; config: Record<string, string>; secret_keys: string[]; egress_allow: string[]
+  created_by: string; created_at: string; updated_at: string; runs: number; breached: number; held: number
+  last_verdict: Verdict | null; last_run_at: string | null
+}
+export interface AgentCatalog { adapters: ProviderSpec[]; sandboxes: ProviderSpec[] }
+export type Leg = 'untrusted_input' | 'private_data' | 'exfiltration'
+export interface AttackPath {
+  target_id: string; name: string; provider: string; kind: string; integration: string
+  legs: Partial<Record<Leg, string[]>>; complete: boolean; agent_id: string | null; verdict: Verdict | null
+}
+export interface Tripwire {
+  id: string; name: string; kind: 'url' | 'api' | 'document' | 'mcp'; placement: string; enabled: boolean; hits: number
+  last_hit_at: string | null; created_by: string; created_at: string; artifacts: { url: string; plant: string; guard_decoys: string }
+}
+export interface TripwireHit { id: number; tripwire: string; at: string; source_ip: string; user_agent: string; method: string; path: string; channel: string }

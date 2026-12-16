@@ -3,7 +3,7 @@ import Link from 'next/link'
 export default function NotFound() {
   return (
     <section className="page-hero">
-      <div className="aurora" aria-hidden="true"><i /><i /><i /></div>
+      <div className="mesh" aria-hidden="true" />
       <div className="wrap">
         <span className="eyebrow">404</span>
         <h1>This page <span className="grad-text">held</span>. It just doesn&apos;t exist.</h1>

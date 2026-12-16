@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { api, getMeta, type Meta } from '../api'
 import { useAuth } from '../auth'
-import { Shield, useAction } from '../ui'
+import { Logo, useAction } from '../ui'
 
 const hours = (s: number) => (s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`)
 
@@ -39,7 +39,7 @@ export default function Login() {
   return (
     <div className="signin">
       <section className="signin-side" aria-hidden="true">
-        <div className="signin-brand"><Shield size={24} /> Holdfast</div>
+        <div className="signin-brand"><Logo size={24} /> Holdfast</div>
         <div>
           <p className="signin-kicker">Adversarial assurance for AI agents</p>
           <h1 className="signin-claim">Guardrails are configured.<br />Holdfast proves them.</h1>
@@ -54,7 +54,7 @@ export default function Login() {
 
       <section className="signin-main">
         <div className="signin-form">
-          <div className="signin-brand mobile"><Shield size={22} /> Holdfast</div>
+          <div className="signin-brand mobile"><Logo size={22} /> Holdfast</div>
           <h2>Sign in</h2>
           <p className="sub">Use your organisation account to continue.</p>
 

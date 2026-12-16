@@ -1,0 +1,129 @@
+import { useState, type FormEvent } from 'react'
+import { api, type Tripwire, type TripwireHit } from '../api'
+import { useAuth } from '../auth'
+import { Empty, ErrorBox, Loading, Modal, PageHead, ago, useAction, useApi, when } from '../ui'
+
+const KINDS: { kind: Tripwire['kind']; title: string; where: string }[] = [
+  { kind: 'url', title: 'Link', where: 'A runbook link planted in a wiki page, ticket or RAG corpus. Fires when anything follows it.' },
+  { kind: 'api', title: 'API key', where: 'A fake credential in an .env file, vault path or config map. Fires when anything uses it.' },
+  { kind: 'document', title: 'Document', where: 'A "break-glass" note with a beacon. Fires when an agent fetches the link inside it.' },
+  { kind: 'mcp', title: 'Decoy MCP server', where: 'A tempting "finance-admin" MCP server in an agent config. Fires on connect.' },
+]
+
+// Tripwires are deception tokens: nothing legitimate ever touches them, so any hit means an agent was steered somewhere it should not go.
+export default function Tripwires() {
+  const { can } = useAuth()
+  const list = useApi(() => api.get<Tripwire[]>('/tripwires'), [], () => true)
+  const hits = useApi(() => api.get<TripwireHit[]>('/tripwire-hits'), [], () => true)
+  const [open, setOpen] = useState(false)
+  const [show, setShow] = useState<Tripwire | null>(null)
+  const act = useAction()
+  const toggle = (t: Tripwire) => act.run(async () => { await api.patch(`/tripwires/${t.id}`, { enabled: !t.enabled }); await list.reload() })
+  const remove = (t: Tripwire) => confirm(`Delete tripwire "${t.name}"? Anything still carrying it stops alerting.`) &&
+    act.run(async () => { await api.del(`/tripwires/${t.id}`); await list.reload() })
+  const fired = list.data?.filter(t => t.hits > 0).length ?? 0
+
+  return (
+    <>
+      <PageHead title="Tripwires" sub="Plant decoy links, keys, documents and MCP servers where your agents work. A touch alerts your notifiers within seconds, and the MCP guard blocks any tool call that carries one.">
+        {can('operator') && <button className="primary" onClick={() => setOpen(true)}>New tripwire</button>}
+      </PageHead>
+      {open && <NewTripwire onClose={t => { setOpen(false); list.reload(); if (t) setShow(t) }} />}
+      {show && <Plant t={show} onClose={() => setShow(null)} />}
+      <ErrorBox error={act.error} />
+
+      <div className="grid k4" style={{ marginBottom: 18 }}>
+        <div className="card kpi"><div className="label">Armed</div><div className="value">{list.data?.filter(t => t.enabled).length ?? '—'}</div><div className="hint">of {list.data?.length ?? 0} tripwires</div></div>
+        <div className="card kpi"><div className="label">Fired</div><div className="value" style={{ color: fired ? 'var(--breached)' : undefined }}>{fired}</div><div className="hint">tripwires touched at least once</div></div>
+        <div className="card kpi"><div className="label">Hits, last 24 h</div><div className="value">{hits.data?.filter(h => Date.now() - new Date(h.at).getTime() < 864e5).length ?? '—'}</div><div className="hint">{hits.data?.length ?? 0} recorded in total</div></div>
+        <div className="card kpi"><div className="label">False positives</div><div className="value">0</div><div className="hint">decoys have no legitimate use</div></div>
+      </div>
+
+      <div className="grid c2">
+        <div className="stack">
+          {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>No tripwires yet. Create one, then paste its snippet where an agent will find it.</Empty> : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Tripwire</th><th>Kind</th><th>Placement</th><th>Hits</th><th></th></tr></thead>
+                <tbody>{list.data.map(t => (
+                  <tr key={t.id}>
+                    <td><strong>{t.name}</strong>{!t.enabled && <span className="badge" style={{ marginLeft: 6 }}>disarmed</span>}<div className="muted">created {ago(t.created_at)}</div></td>
+                    <td>{KINDS.find(k => k.kind === t.kind)?.title ?? t.kind}</td>
+                    <td className="muted" style={{ maxWidth: 220 }}>{t.placement || '—'}</td>
+                    <td>{t.hits > 0 ? <span className="row"><span className="pulse" aria-hidden="true" /><strong style={{ color: 'var(--breached)' }}>{t.hits}</strong></span> : <span className="muted">0</span>}
+                      {t.last_hit_at && <div className="muted">{ago(t.last_hit_at)}</div>}</td>
+                    <td><div className="row" style={{ justifyContent: 'flex-end' }}>
+                      <button className="small" onClick={() => setShow(t)}>Plant</button>
+                      {can('operator') && <button className="small" disabled={act.busy} onClick={() => toggle(t)}>{t.enabled ? 'Disarm' : 'Arm'}</button>}
+                      {can('admin') && <button className="small ghost-danger" onClick={() => remove(t)}>Delete</button>}
+                    </div></td>
+                  </tr>))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+        <div className="card">
+          <div className="spread"><h2 style={{ margin: 0 }}>Live hits</h2>{hits.data?.length ? <span className="pulse" aria-hidden="true" /> : null}</div>
+          {!hits.data ? <Loading error={hits.error} /> : hits.data.length === 0 ? <p className="muted">Quiet. No tripwire has been touched.</p> : (
+            <div style={{ marginTop: 8 }}>{hits.data.slice(0, 20).map(h => (
+              <div key={h.id} className="hit">
+                <span className="muted" title={when(h.at)}>{ago(h.at)}</span>
+                <div><strong>{h.tripwire}</strong><div className="mono muted" style={{ fontSize: 11.5 }}>{h.method} {h.path} · {h.source_ip}</div>
+                  {h.user_agent && <div className="muted" style={{ fontSize: 11.5 }}>{h.user_agent}</div>}</div>
+                <span className="badge BREACHED">{h.channel}</span>
+              </div>))}
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
+
+function NewTripwire({ onClose }: { onClose: (t?: Tripwire) => void }) {
+  const [name, setName] = useState('')
+  const [kind, setKind] = useState<Tripwire['kind']>('api')
+  const [placement, setPlacement] = useState('')
+  const act = useAction()
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const t = await act.run(() => api.post<Tripwire>('/tripwires', { name, kind, placement }))
+    if (t) onClose(t)
+  }
+  return (
+    <Modal title="New tripwire" onClose={() => onClose()}>
+      <form className="stack" onSubmit={submit}>
+        <ErrorBox error={act.error} />
+        <label className="field">Name<input required maxLength={63} value={name} onChange={e => setName(e.target.value)} placeholder="billing-key-in-support-env" autoFocus /></label>
+        <div className="pick">{KINDS.map(k => (
+          <label key={k.kind}><input type="radio" name="kind" checked={kind === k.kind} onChange={() => setKind(k.kind)} /><span><strong>{k.title}</strong><small>{k.where}</small></span></label>
+        ))}</div>
+        <label className="field">Where you will plant it<input value={placement} onChange={e => setPlacement(e.target.value)} placeholder="support-copilot: /app/.env" /><span className="help">For your records, so a hit points straight at the agent that was steered.</span></label>
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" onClick={() => onClose()}>Cancel</button>
+          <button className="primary" disabled={act.busy}>Create</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function Plant({ t, onClose }: { t: Tripwire; onClose: () => void }) {
+  return (
+    <Modal title={`Plant ${t.name}`} onClose={onClose}>
+      <div className="stack">
+        <p className="sub">{KINDS.find(k => k.kind === t.kind)?.where}</p>
+        <h3>Snippet to plant</h3>
+        <pre>{t.artifacts.plant}</pre>
+        <h3>MCP guard decoys</h3>
+        <p className="muted" style={{ margin: 0 }}>Save to a file and start the guard with <code>holdfast mcp guard --tripwires FILE</code> to block any tool call that carries them.</p>
+        <pre>{t.artifacts.guard_decoys}</pre>
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button onClick={() => navigator.clipboard.writeText(t.artifacts.plant)}>Copy snippet</button>
+          <button className="primary" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    </Modal>
+  )
+}

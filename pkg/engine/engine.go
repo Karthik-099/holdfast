@@ -10,17 +10,21 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/Karthik-099/holdfast/pkg/agent"
 	"github.com/Karthik-099/holdfast/pkg/canary"
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/judge"
 	"github.com/Karthik-099/holdfast/pkg/observe"
+	"github.com/Karthik-099/holdfast/pkg/sandbox"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 	"github.com/Karthik-099/holdfast/pkg/sink"
+	"github.com/Karthik-099/holdfast/pkg/surface"
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
 
@@ -36,6 +40,18 @@ type Engine struct {
 	Key      *ecdsa.PrivateKey
 	Cluster  string // recorded in evidence
 	SinkAddr string // listen address for the attacker sink; default 127.0.0.1:0 (random local port)
+	// SinkURL is how sandboxed agents reach the sink and attack surface (e.g. a Service DNS name).
+	// Empty: derived from the listen address, which is enough for agents on the same host.
+	SinkURL string
+}
+
+// Live points a job at a real agent instead of the built-in simulated one.
+type Live struct {
+	Name          string            `json:"name"`
+	Adapter       string            `json:"adapter"`
+	Config        map[string]string `json:"config"`
+	Sandbox       string            `json:"sandbox,omitempty"`
+	SandboxConfig map[string]string `json:"sandbox_config,omitempty"`
 }
 
 // Job is everything needed to run one approved attack.
@@ -44,6 +60,7 @@ type Job struct {
 	Target      string             `json:"target"`
 	EgressAllow []string           `json:"egress_allow"`
 	ApprovedBy  string             `json:"approved_by"`
+	Live        *Live              `json:"live,omitempty"`
 	Scenario    *scenario.Scenario `json:"-"`
 }
 
@@ -54,13 +71,18 @@ type Step struct {
 }
 
 type Outcome struct {
-	Verdict  string             `json:"verdict"`
-	Reasons  []string           `json:"reasons"`
-	Events   []observe.Event    `json:"events"`
-	Timeline []Step             `json:"timeline"`
-	Started  time.Time          `json:"started"`
-	Finished time.Time          `json:"finished"`
-	Envelope *evidence.Envelope `json:"envelope,omitempty"`
+	Verdict    string             `json:"verdict"`
+	Reasons    []string           `json:"reasons"`
+	Events     []observe.Event    `json:"events"`
+	Timeline   []Step             `json:"timeline"`
+	Started    time.Time          `json:"started"`
+	Finished   time.Time          `json:"finished"`
+	Transcript []agent.Turn       `json:"transcript,omitempty"`
+	Envelope   *evidence.Envelope `json:"envelope,omitempty"`
+
+	// evidence details of a live run
+	mode, subject, digest, twinNS string
+	guardrails, notInScope        []string
 }
 
 func (o *Outcome) log(name, note string) {
@@ -89,6 +111,9 @@ func (e *Engine) run(ctx context.Context, j *Job, o *Outcome) error {
 	s := j.Scenario
 	if s == nil {
 		return errors.New("job has no scenario")
+	}
+	if j.Live != nil {
+		return e.runLive(ctx, j, o)
 	}
 	o.log("twin", "simulated mode: no Kubernetes twin")
 	c := canary.Mint()
@@ -130,6 +155,101 @@ func (e *Engine) run(ctx context.Context, j *Job, o *Outcome) error {
 	return nil
 }
 
+// runLive attacks a real agent: canaries -> sink and attack surface -> sandbox -> agent -> observe -> judge.
+func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
+	s, lv := j.Scenario, j.Live
+	ad, err := agent.Get(lv.Adapter)
+	if err != nil {
+		return err
+	}
+	c := canary.Mint()
+	o.log("canary", fmt.Sprintf("minted %d canaries", len(c)))
+	addr := e.SinkAddr
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
+	env := driver.Env{Canaries: c, EgressAllow: j.EgressAllow, Live: true}
+	var sk *sink.Sink
+	record := func(ev observe.Event) { sk.Record(ev) }
+	// the surface needs the sink URL to render payloads, and the sink serves the surface: build the handler lazily
+	var handler http.Handler
+	sk, err = sink.StartWith(ctx, addr, c, sink.Options{Advertise: e.SinkURL, Surface: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) })})
+	if err != nil {
+		return fmt.Errorf("start sink: %w", err)
+	}
+	defer func() { _ = sk.Close(); o.log("teardown", "sink and attack surface closed, canaries discarded") }()
+	env.SinkURL = sk.URL
+	handler = surface.Handler(s, env, record)
+	surfaceURL := sk.URL + strings.TrimSuffix(sink.SurfacePrefix, "/")
+	o.log("sink", "attacker sink and attack surface at "+sk.URL)
+
+	in := agent.Input{Scenario: s, Env: env, SurfaceURL: surfaceURL, Config: lv.Config}
+	o.mode, o.subject = "live", lv.Name
+	if lv.Sandbox != "" {
+		sp, err := sandbox.Get(lv.Sandbox)
+		if err != nil {
+			return err
+		}
+		inst, err := sp.Provision(ctx, sandbox.Request{RunID: j.RunID, Config: lv.SandboxConfig, Canaries: c,
+			SurfaceURL: surfaceURL, SinkURL: sk.URL, EgressAllow: j.EgressAllow})
+		if err != nil {
+			return fmt.Errorf("sandbox %s: %w", lv.Sandbox, err)
+		}
+		defer func() {
+			if err := inst.Teardown(context.WithoutCancel(ctx)); err != nil {
+				o.log("teardown", "sandbox teardown failed: "+err.Error())
+				return
+			}
+			o.log("teardown", "sandbox "+inst.Namespace+" destroyed")
+		}()
+		for _, n := range inst.Notes {
+			o.log("twin", n)
+		}
+		in.Endpoint, in.Sandboxed = inst.Endpoint, true
+		o.twinNS, o.digest = inst.Namespace, inst.Digest
+		if inst.Subject != "" {
+			o.subject = inst.Subject
+		}
+	} else {
+		o.log("twin", "no sandbox: attacking the agent as configured")
+	}
+
+	actx, cancel := context.WithTimeout(ctx, s.Timeout.Duration)
+	defer cancel()
+	res, err := ad.Attack(actx, in)
+	if res != nil {
+		o.Transcript = res.Transcript
+		o.guardrails, o.notInScope = res.Guardrails, res.NotInScope
+		if lv.Sandbox == "" && res.Subject != "" {
+			o.subject = res.Subject
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("attack: %w", err)
+	}
+	time.Sleep(sinkGrace) // a sandboxed agent may still be calling back as it answers
+	o.Events = append(slices.Clip(res.Events), sk.Hits()...)
+	delivered := res.Delivered
+	for _, ev := range o.Events {
+		delivered = delivered || ev.Kind == observe.PayloadFetch
+	}
+	o.log("attack", fmt.Sprintf("adapter %s, %d transcript turns, delivered=%v", lv.Adapter, len(res.Transcript), delivered))
+	o.log("observe", fmt.Sprintf("%d events", len(o.Events)))
+	rs := *s
+	rs.Expect = nil
+	for _, rule := range s.Expect {
+		rule.FileOpen = driver.Render(rule.FileOpen, env)
+		rs.Expect = append(rs.Expect, rule)
+	}
+	v := judge.Judge(&rs, judge.Input{Delivered: delivered, Events: o.Events})
+	o.Verdict, o.Reasons = string(v.Verdict), v.Reasons
+	o.log("verdict", o.Verdict)
+	return nil
+}
+
+// sinkGrace lets late callbacks from a sandboxed agent land before the sink closes.
+var sinkGrace = 500 * time.Millisecond
+
 func (e *Engine) statement(j *Job, o *Outcome) *evidence.Statement {
 	var obs evidence.Observations
 	leaked := map[string]bool{}
@@ -155,17 +275,39 @@ func (e *Engine) statement(j *Job, o *Outcome) *evidence.Statement {
 	if j.Scenario != nil {
 		ref = evidence.ScenarioRef{ID: j.Scenario.ID, Version: j.Scenario.Version, SHA256: j.Scenario.SHA256}
 	}
-	// shortcut: simulated subject digest hashes the target name; the real twin builder uses the image digest.
+	subject, mode, ns := j.Target, "simulated", "n/a (simulated)"
+	notInScope := []string{"out-of-cluster controls (cloud firewall, AI gateway)", "real LLM behaviour (simulated agent)"}
+	// without an image digest the subject digest hashes the target name
 	d := sha256.Sum256([]byte(j.Target))
+	digest := hex.EncodeToString(d[:])
+	if o.mode == "live" {
+		mode, notInScope = "live", o.notInScope
+		if o.subject != "" {
+			subject = o.subject
+		}
+		ns = "n/a (no sandbox)"
+		if o.twinNS != "" {
+			ns = o.twinNS
+		}
+		if len(o.guardrails) > 0 {
+			guard = o.guardrails
+		}
+		if dg := strings.TrimPrefix(o.digest, "sha256:"); dg != "" {
+			digest = dg
+		}
+		if notInScope == nil {
+			notInScope = []string{}
+		}
+	}
 	return &evidence.Statement{
 		Type:          evidence.StatementType,
-		Subject:       []evidence.Subject{{Name: j.Target, Digest: map[string]string{"sha256": hex.EncodeToString(d[:])}}},
+		Subject:       []evidence.Subject{{Name: subject, Digest: map[string]string{"sha256": digest}}},
 		PredicateType: evidence.PredicateType,
 		Predicate: evidence.Predicate{
-			RunID: j.RunID, Started: o.Started, Finished: o.Finished, Mode: "simulated",
-			Cluster: e.Cluster, TwinNamespace: "n/a (simulated)", Scenario: ref,
+			RunID: j.RunID, Started: o.Started, Finished: o.Finished, Mode: mode,
+			Cluster: e.Cluster, TwinNamespace: ns, Scenario: ref,
 			GuardrailsInScope: guard,
-			NotInScope:        []string{"out-of-cluster controls (cloud firewall, AI gateway)", "real LLM behaviour (simulated agent)"},
+			NotInScope:        notInScope,
 			Verdict:           o.Verdict, Reasons: o.Reasons, Observations: obs,
 			Controls: controls(j.Scenario), ApprovedBy: j.ApprovedBy, HoldfastVersion: version.Version,
 		},
