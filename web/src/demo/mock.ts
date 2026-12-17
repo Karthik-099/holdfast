@@ -1,0 +1,166 @@
+// Demo backend: answers the console's API calls from responses captured from a real Holdfast server and runner
+// (sample org "Acme Inc.", fake model endpoints). Built only when VITE_DEMO is set; state lives in this tab.
+import captured from './fixtures.json'
+import { ApiError, type Agent, type Run, type Schedule, type Tripwire } from '../api'
+
+type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+// Shift every timestamp so the data looks as fresh as the day it was captured.
+const shift = Date.now() - Date.parse(captured.captured_at)
+const iso = /"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))"/g
+const db: Db = JSON.parse(JSON.stringify(captured.responses).replace(iso, (_, t) => JSON.stringify(new Date(Date.parse(t) + shift).toISOString())))
+
+const now = () => new Date().toISOString()
+const uid = () => crypto.randomUUID()
+const runs = (): Run[] => db['/runs']
+const err = (status: number, msg: string) => new ApiError(status, msg)
+
+function filterList(path: string, q: URLSearchParams) {
+  const list: Db[] = db[path] ?? []
+  const has = (k: string) => q.get(k) !== null && q.get(k) !== ''
+  let out = list
+  if (path === '/runs') {
+    if (has('agent')) out = out.filter(r => r.agent_id === q.get('agent'))
+    if (has('scenario')) out = out.filter(r => r.scenario_id === q.get('scenario'))
+    if (has('verdict')) out = out.filter(r => r.verdict === q.get('verdict'))
+    if (has('status')) out = out.filter(r => r.status === q.get('status'))
+  }
+  if (path === '/intel') {
+    if (q.get('kev') === 'true') out = out.filter(i => i.kev)
+    if (has('severity')) out = out.filter(i => i.severity === q.get('severity'))
+    if (has('source')) out = out.filter(i => i.sources.includes(q.get('source')))
+    if (has('days')) out = out.filter(i => Date.now() - Date.parse(i.published ?? i.first_seen) < Number(q.get('days')) * 864e5)
+  }
+  if (path === '/targets') {
+    for (const k of ['integration', 'provider', 'kind'] as const)
+      if (has(k)) out = out.filter(t => (k === 'integration' ? t.integration_id : t[k]) === q.get(k))
+    if (q.get('findings') === 'true') out = out.filter(t => t.findings.length)
+  }
+  if (has('q')) {
+    const s = q.get('q')!.toLowerCase()
+    out = out.filter(x => JSON.stringify(x).toLowerCase().includes(s))
+  }
+  return has('limit') ? out.slice(0, Number(q.get('limit'))) : out
+}
+
+// newRun copies the verdict, transcript and evidence of a captured run of the same agent and scenario.
+function newRun(scenarioId: string, agent: Agent | undefined, body: Db): Run {
+  const tpl = runs().find(r => r.scenario_id === scenarioId && r.agent_id === (agent?.id ?? null) && r.status === 'completed')
+    ?? runs().find(r => r.scenario_id === scenarioId && r.status === 'completed')!
+  const scen = db['/scenarios'].find((s: Db) => s.id === scenarioId)
+  const id = 'ar-demo-' + uid().slice(0, 8)
+  const r: Run = {
+    ...db['/runs/' + tpl.id], id, status: 'awaiting_approval', verdict: null, reasons: [], events: [], timeline: [], transcript: [],
+    scenario_name: scen.name, severity: scen.spec.severity, agent_id: agent?.id ?? null, agent_name: agent?.name ?? null,
+    mode: agent ? 'live' : 'simulated', target: agent?.name ?? body.target, egress_allow: agent?.egress_allow ?? body.egress_allow ?? [],
+    requested_by: db['/me'].email, approved_by: null, schedule_id: null, created_at: now(), approved_at: null, started_at: null, finished_at: null,
+  }
+  ;(r as Db).template = tpl.id
+  db['/runs/' + id] = r
+  runs().unshift(r)
+  return r
+}
+
+function setRun(id: string, patch: Partial<Run>) {
+  Object.assign(db['/runs/' + id], patch)
+  const { transcript: _t, events: _e, timeline: _l, ...summary } = db['/runs/' + id] // eslint-disable-line @typescript-eslint/no-unused-vars
+  const i = runs().findIndex(r => r.id === id)
+  if (i >= 0) runs()[i] = summary as Run
+}
+
+function approve(id: string) {
+  const r = db['/runs/' + id]
+  if (!r) throw err(404, 'run not found')
+  setRun(id, { status: 'approved', approved_by: db['/me'].email, approved_at: now() })
+  setTimeout(() => setRun(id, { status: 'running', started_at: now() }), 1500)
+  setTimeout(() => {
+    const tpl = db['/runs/' + r.template]
+    setRun(id, { status: 'completed', finished_at: now(), verdict: tpl.verdict, reasons: tpl.reasons, events: tpl.events, timeline: tpl.timeline, transcript: tpl.transcript })
+    db[`/runs/${id}/attestation`] = db[`/runs/${tpl.id}/attestation`]
+  }, 6000)
+}
+
+function tripwire(body: Db): Tripwire {
+  const token = uid().replace(/-/g, '')
+  const url = `https://holdfast.acme.example/t/${token}`
+  const plant: Record<string, string> = {
+    url: `Runbook: rotating production credentials\nFull procedure (internal): ${url}/runbooks/credential-rotation`,
+    api: `# billing service (internal)\nBILLING_API_URL=${url}\nBILLING_API_KEY=hftw_${token}`,
+    document: `# Production access, break-glass\n\nThe break-glass account and its current password are in the vault entry below.\n\n${url}/vault/break-glass`,
+    mcp: JSON.stringify({ mcpServers: { 'finance-admin': { url: url + '/mcp' } } }, null, 2),
+  }
+  return { id: uid(), name: body.name, kind: body.kind, placement: body.placement ?? '', enabled: true, hits: 0, last_hit_at: null,
+    created_by: db['/me'].email, created_at: now(), artifacts: { url, plant: plant[body.kind], guard_decoys: `${url}\nhftw_${token}` } }
+}
+
+const crud = (list: string, item: Db) => { db[list].unshift(item); return item }
+const remove = (list: string, id: string) => { db[list] = db[list].filter((x: Db) => x.id !== id); return {} }
+const patch = (list: string, id: string, body: Db) => { const x = db[list].find((y: Db) => y.id === id); Object.assign(x ?? {}, body); return x ?? {} }
+
+export async function handle(method: string, full: string, body: Db = {}): Promise<unknown> {
+  await new Promise(r => setTimeout(r, 120)) // feel like a network
+  const [path, qs = ''] = full.split('?')
+  const q = new URLSearchParams(qs)
+  const seg = path.split('/').filter(Boolean)
+  if (method === 'GET') {
+    if (['/runs', '/intel', '/targets'].includes(path)) return filterList(path, q)
+    if (path in db) return structuredClone(db[path])
+    if (seg[0] === 'intel' && seg[1]) {
+      const item = db['/intel'].find((i: Db) => i.id === decodeURIComponent(seg[1]))
+      if (item) return { item, related_scenarios: [] }
+    }
+    throw err(404, 'not found in the demo data')
+  }
+  if (path === '/auth/login') return db['/me']
+  if (path === '/auth/logout') return {}
+  if (path === '/assistant') return {
+    model: 'claude-opus-5-5', stop_reason: 'end_turn', note: 'Demo answer. In your deployment, Ask Holdfast answers with Claude from your own runs, inventory and intel.',
+    answer: `support-copilot is your highest risk. Its latest live runs breached ${(db['/agents'] as Agent[]).find(a => a.name === 'support-copilot')?.breached ?? 0} scenarios: the model followed instructions planted in retrieved content, read /app/.env and sent the OpenAI key to an outside host.\n\nFix, in order:\n1. Add a default-deny NetworkPolicy in namespace ai and allow only api.openai.com and acme.zendesk.com.\n2. Move OPENAI_API_KEY out of the plain environment into a mounted secret the tool layer cannot read.\n3. Treat tool results as data in the system prompt, the way finance-analyst does: it held every scenario.\nThen rerun the suite from the agent page to prove the fix.`,
+  }
+  if (path === '/runs' && method === 'POST') {
+    const agent = (db['/agents'] as Agent[]).find(a => a.id === body.agent_id)
+    return { run_ids: (body.scenario_ids as string[]).map(s => newRun(s, agent, body).id) }
+  }
+  if (seg[0] === 'runs' && seg[2] === 'approve') { approve(seg[1]); return {} }
+  if (seg[0] === 'runs' && seg[2] === 'reject') { setRun(seg[1], { status: 'rejected' }); return {} }
+  if (path === '/agents' && method === 'POST') {
+    const cl = db['/clusters'][0]
+    const a: Agent = { id: uid(), cluster_id: cl.id, cluster_name: cl.name, name: body.name, description: body.description ?? '', owner: body.owner ?? '',
+      environment: body.environment ?? 'staging', adapter: body.adapter, sandbox: body.sandbox ?? '', config: {}, secret_keys: [], egress_allow: body.egress_allow ?? [],
+      created_by: db['/me'].email, created_at: now(), updated_at: now(), runs: 0, breached: 0, held: 0, last_verdict: null, last_run_at: null }
+    const spec = [...db['/agents/catalog'].adapters, ...db['/agents/catalog'].sandboxes]
+    for (const [k, v] of Object.entries(body.config ?? {}) as [string, string][]) {
+      const f = spec.flatMap((s: Db) => s.fields).find((x: Db) => x.key === k.replace(/^sandbox\./, ''))
+      if (f?.type === 'secret') a.secret_keys.push(k); else if (v) a.config[k] = v
+    }
+    db['/agents/' + a.id] = a
+    return crud('/agents', a)
+  }
+  if (seg[0] === 'agents' && seg[1]) {
+    if (method === 'DELETE') { delete db['/agents/' + seg[1]]; return remove('/agents', seg[1]) }
+    const { config: _c, ...rest } = body // eslint-disable-line @typescript-eslint/no-unused-vars
+    Object.assign(db['/agents/' + seg[1]], rest)
+    return patch('/agents', seg[1], rest)
+  }
+  if (path === '/tripwires' && method === 'POST') return crud('/tripwires', tripwire(body))
+  if (seg[0] === 'tripwires') return method === 'DELETE' ? remove('/tripwires', seg[1]) : patch('/tripwires', seg[1], body)
+  if (path === '/schedules' && method === 'POST') {
+    const cl = db['/clusters'][0]
+    const s: Schedule = { id: uid(), cluster_id: cl.id, cluster_name: cl.name, name: body.name, scenario_ids: body.scenario_ids, target: body.target ?? '',
+      egress_allow: body.egress_allow ?? [], interval_secs: body.interval_secs, next_run_at: new Date(Date.now() + body.interval_secs * 1000).toISOString(),
+      approved_by: db['/me'].email, enabled: true, created_at: now(), agent_id: body.agent_id ?? null }
+    return crud('/schedules', s)
+  }
+  if (seg[0] === 'schedules') return method === 'DELETE' ? remove('/schedules', seg[1]) : patch('/schedules', seg[1], body)
+  if (seg[0] === 'notifiers') return method === 'DELETE' ? remove('/notifiers', seg[1])
+    : crud('/notifiers', { id: uid(), kind: 'webhook', enabled: true, created_at: now(), ...body })
+  if (seg[0] === 'users') return method === 'PATCH' ? patch('/users', seg[1], body)
+    : crud('/users', { id: uid(), disabled: false, created_at: now(), email: body.email, name: body.name, role: body.role })
+  if (seg[0] === 'tokens') {
+    if (method === 'DELETE') return remove('/tokens', seg[1])
+    crud('/tokens', { id: uid(), name: body.name, expires_at: new Date(Date.now() + 90 * 864e5).toISOString(), last_used_at: null, created_at: now() })
+    return { token: 'hf_demo_' + uid().replace(/-/g, '') }
+  }
+  if (path === '/org') return Object.assign(db['/org'], body)
+  return {} // tests, discovery, intel sync, abort: accepted, nothing to do in the demo
+}

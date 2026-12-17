@@ -30,7 +30,7 @@ export default function RunDetail() {
           </>
         )}
         {done && <Link className="btn" to={`/runs/${id}/report`}>Auditor report</Link>}
-        {done && <a className="btn" href={`/api/v1/runs/${id}/attestation?download=1`}>Download attestation</a>}
+        {att.data && <a className="btn" href={'data:application/json,' + encodeURIComponent(JSON.stringify(att.data))} download={`${id}.intoto.json`}>Download attestation</a>}
       </PageHead>
       <ErrorBox error={act.error} />
 

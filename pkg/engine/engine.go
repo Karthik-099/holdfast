@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Karthik-099/holdfast/pkg/agent"
@@ -43,6 +44,8 @@ type Engine struct {
 	// SinkURL is how sandboxed agents reach the sink and attack surface (e.g. a Service DNS name).
 	// Empty: derived from the listen address, which is enough for agents on the same host.
 	SinkURL string
+
+	sinkMu sync.Mutex // a fixed sink port can serve one run at a time
 }
 
 // Live points a job at a real agent instead of the built-in simulated one.
@@ -91,6 +94,10 @@ func (o *Outcome) log(name, note string) {
 
 // Run never returns an error: any failure becomes an INCONCLUSIVE outcome, which is never a pass.
 func (e *Engine) Run(ctx context.Context, j *Job) *Outcome {
+	if e.SinkAddr != "" && !strings.HasSuffix(e.SinkAddr, ":0") {
+		e.sinkMu.Lock()
+		defer e.sinkMu.Unlock()
+	}
 	o := &Outcome{Started: time.Now().UTC()}
 	if err := e.run(ctx, j, o); err != nil {
 		o.Verdict, o.Reasons = string(judge.Inconclusive), []string{"run error: " + err.Error()}

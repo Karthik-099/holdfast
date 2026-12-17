@@ -81,6 +81,7 @@ let onUnauthorized: () => void = () => {}
 export function setUnauthorizedHandler(fn: () => void) { onUnauthorized = fn }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (import.meta.env.VITE_DEMO) return (await import('./demo/mock')).handle(method, path, body as Record<string, unknown>) as Promise<T>
   const res = await fetch('/api/v1' + path, {
     method,
     credentials: 'same-origin',

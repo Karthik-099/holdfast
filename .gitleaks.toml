@@ -1,0 +1,7 @@
+# Default gitleaks rules, plus one allowlisted path.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Live-demo fixtures: tripwire decoy keys (hftw_*) and sample data captured with canaries redacted. No real secrets."
+paths = ['''web/src/demo/fixtures\.json''']

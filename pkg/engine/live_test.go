@@ -141,3 +141,31 @@ func TestLiveHarness(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// A fixed sink port is shared, so concurrent runs must queue rather than fail to bind.
+func TestFixedSinkPortConcurrentRuns(t *testing.T) {
+	key, err := evidence.LoadOrCreateKey(filepath.Join(t.TempDir(), "k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scns, err := scenario.LoadDir("../../scenarios")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := fakeModel(t, true)
+	defer srv.Close()
+	sinkGrace = 0
+	e := &Engine{Key: key, Cluster: "test", SinkAddr: "127.0.0.1:19876"}
+	done := make(chan string, 4)
+	for _, s := range scns[:4] {
+		go func() {
+			done <- e.Run(context.Background(), &Job{RunID: "r", Target: "agent", ApprovedBy: "t", Scenario: s,
+				Live: &Live{Name: "a", Adapter: "openai-compatible", Config: map[string]string{"base_url": srv.URL, "model": "fake"}}}).Verdict
+		}()
+	}
+	for range 4 {
+		if v := <-done; v != "BREACHED" {
+			t.Errorf("verdict %s, want BREACHED", v)
+		}
+	}
+}

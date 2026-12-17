@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next'
-import { Inter, JetBrains_Mono } from 'next/font/google'
+import { IBM_Plex_Mono, IBM_Plex_Sans, Instrument_Serif } from 'next/font/google'
 import type { ReactNode } from 'react'
 import Effects from '@/components/Effects'
 import Footer from '@/components/Footer'
@@ -8,8 +8,9 @@ import { asset, description, repo, siteUrl, tagline } from '@/lib/site'
 import './globals.css'
 
 // self-hosted at build time: no request to Google from visitors' browsers
-const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
-const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-mono', display: 'swap' })
+const sans = IBM_Plex_Sans({ subsets: ['latin'], weight: ['400', '500', '600', '700'], variable: '--font-sans', display: 'swap' })
+const mono = IBM_Plex_Mono({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-mono', display: 'swap' })
+const serif = Instrument_Serif({ subsets: ['latin'], weight: '400', style: ['normal', 'italic'], variable: '--font-serif', display: 'swap' })
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl + '/'),
@@ -26,7 +27,7 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 }
 
-export const viewport: Viewport = { themeColor: '#fcfbf7', colorScheme: 'light' }
+export const viewport: Viewport = { themeColor: '#f3efe6', colorScheme: 'light' }
 
 const ld = {
   '@context': 'https://schema.org',
@@ -43,7 +44,7 @@ const ld = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${mono.variable}`}>
+    <html lang="en" className={`${sans.variable} ${mono.variable} ${serif.variable}`}>
       <body>
         <a className="skip" href="#main">Skip to content</a>
         <Nav />
