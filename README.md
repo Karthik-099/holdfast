@@ -270,9 +270,11 @@ Every action in `.github/workflows/` is pinned to a commit SHA. CI runs lint, ra
 
 New attack scenarios are the most valuable contribution. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Built with open-source projects from Cloudflare
+## Live integration with Cloudflare
 
-Holdfast integrates with these projects. It is not affiliated with, backed by or endorsed by Cloudflare.
+<img src="site/public/logos/cloudflare.svg" alt="Cloudflare" height="40">
+
+Holdfast has a live integration with Cloudflare: it attacks [Agents SDK](https://github.com/cloudflare/agents) agents on Workers, runs disposable twins in Cloudflare Containers, finds AI on your account, opens a Tunnel to a laptop sink and puts the console behind Access. These are the Cloudflare projects it builds on:
 
 | Project | Licence | How Holdfast uses it |
 |---|---|---|
@@ -286,6 +288,8 @@ Holdfast integrates with these projects. It is not affiliated with, backed by or
 | [proxy-everything](https://github.com/cloudflare/proxy-everything) | none published | Holdfast implements the gateway side of its documented protocol; no code is copied |
 
 Details: [integrations/cloudflare](integrations/cloudflare/README.md) and [deploy/cloudflare](deploy/cloudflare/README.md).
+
+<sub>Cloudflare and the Cloudflare logo are trademarks of Cloudflare, Inc.</sub>
 
 ## Contact
 

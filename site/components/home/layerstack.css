@@ -1,0 +1,134 @@
+/* How it works (LayerStack.tsx): a dark card with a stepper and an isometric rack of glass planes.
+   Base rules are the static layout (phones, reduced motion, no JS): every step open with its own small scene.
+   The sticky, scroll-driven layout is layered on at the bottom for wide screens with JS and motion. */
+
+.hw { --hw-bg: #0a0a0b; --hw-line: #222225; --hw-fg: #f5f5f4; --hw-mute: #8b8b92; --hw-p: 1; padding: 96px 0 24px; }
+.hw-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; padding: clamp(24px, 4vw, 56px); background: var(--hw-bg); color: var(--hw-fg); border: 1px solid var(--hw-line); border-radius: 24px; overflow: hidden; }
+.hw h2 { margin: 0 0 40px; font: 700 clamp(2.4rem, 4vw, 3.6rem)/1.05 var(--sans); letter-spacing: -0.03em; color: var(--hw-fg); }
+.hw h2 span { color: var(--canary); }
+
+/* stepper: circled numbers on a thin rail that fills with progress */
+.hw-steps { position: relative; list-style: none; margin: 0; padding: 0; }
+.hw-steps::before, .hw-steps::after { content: ''; position: absolute; left: 15px; top: 16px; bottom: 16px; width: 1px; background: #2c2c31; }
+.hw-steps::after { background: var(--canary); transform: scaleY(var(--hw-p)); transform-origin: top; }
+.hw-steps > li { position: relative; padding: 0 0 28px 52px; }
+.hw-steps button { all: unset; box-sizing: border-box; display: block; cursor: pointer; font: 600 1.2rem/1.35 var(--sans); color: var(--hw-fg); padding: 4px 0; }
+.hw-steps button:focus-visible { outline: 2px solid var(--canary); outline-offset: 4px; border-radius: 4px; }
+.hw-steps button b { position: absolute; z-index: 1; left: 0; top: 0; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--canary); background: var(--canary); font: 600 .8125rem var(--mono); color: var(--hw-bg); transition: color .4s, border-color .4s, background-color .4s; }
+.hw-d p { margin: 8px 0 0; max-width: 30em; font-size: 1rem; line-height: 1.6; color: var(--hw-mute); }
+
+.hw-links { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 0; }
+.hw-links a { display: inline-flex; gap: 6px; padding: 9px 16px; border: 1px solid #3a3a40; border-radius: 999px; font: 600 .8125rem var(--mono); letter-spacing: .04em; color: var(--hw-fg); text-decoration: none; transition: border-color .2s, background-color .2s; }
+.hw-links a:hover { border-color: var(--hw-fg); background: #17171a; }
+
+/* ---------- the scene: an orthographic isometric floor with planes standing in a rack along its y axis ---------- */
+.hw-scene { --G: 118px; --W: 270px; --H: 172px; --z: 1; position: relative; height: 100%; min-height: 300px; overflow: hidden; }
+.hw-iso { position: absolute; left: 50%; top: 58%; width: 0; height: 0; transform-style: preserve-3d; transform: scale(var(--z)) rotateX(58deg) rotateZ(-42deg); }
+.hw-floor { position: absolute; left: -900px; top: -900px; width: 1800px; height: 1800px; transform: translateY(calc(var(--f) * -1 * var(--G))); }
+/* each grid direction is its own layer so a stripe mask can break it into dashes */
+.hw-floor::before, .hw-floor::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(255, 255, 255, .14) 1px, transparent 1px) 0 0 / 64px 64px;
+  mask: repeating-linear-gradient(#000 0 3px, transparent 3px 8px), radial-gradient(closest-side, #000, transparent 70%); mask-composite: intersect; }
+.hw-floor::after { background: linear-gradient(rgba(255, 255, 255, .14) 1px, transparent 1px) 0 0 / 64px 64px;
+  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 8px), radial-gradient(closest-side, #000, transparent 70%); mask-composite: intersect; }
+
+.hw-slot { position: absolute; left: 0; top: 0; transform-style: preserve-3d; transform: translateY(calc((var(--i) - var(--f)) * var(--G))); }
+.hw-plane { position: absolute; left: calc(var(--W) / -2); bottom: 0; width: var(--W); height: var(--H); box-sizing: border-box; padding: 14px 16px; border: 1px solid rgba(255, 255, 255, .5); border-radius: 12px;
+  background: rgba(14, 14, 16, .78); transform-origin: 50% 100%; transform: rotateX(-90deg); opacity: .22; }
+.hw-slot.on .hw-plane { border-color: #fff; opacity: 1; transform: translate3d(-26px, 0, 18px) rotateX(-90deg); box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 0 40px rgba(255, 255, 255, .06); }
+.hw-label { position: absolute; left: calc(var(--W) / -2); top: 14px; white-space: nowrap; font: 600 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--hw-fg); opacity: .3; }
+.hw-slot.on .hw-label { opacity: 1; color: var(--canary); }
+.hw-slot.far .hw-plane { opacity: .06; }
+.hw-slot.far .hw-label { opacity: 0; }
+
+/* plane contents: thin line art, mono text */
+.hw-plane svg { width: 22px; height: 22px; }
+.hw-tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; height: 100%; }
+.hw-tiles span { display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, .35); border-radius: 8px; }
+.hw-twin { display: grid; grid-template-columns: 70px 1fr; gap: 14px; height: 100%; }
+.hw-dots { background: radial-gradient(rgba(255, 255, 255, .55) 1.2px, transparent 1.6px) 0 0 / 10px 10px; border-radius: 6px; }
+.hw-twin ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; align-content: center; }
+.hw-twin li { display: flex; justify-content: space-between; gap: 6px; padding: 6px 8px; border: 1px solid rgba(255, 255, 255, .3); border-radius: 6px; font: 500 11px var(--mono); }
+.hw-twin li b { color: var(--canary); font-weight: 600; }
+.hw-doc { display: flex; flex-direction: column; gap: 7px; height: 100%; font: 500 11px var(--mono); }
+.hw-docname { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; font-weight: 600; }
+.hw-docname svg { width: 16px; height: 16px; }
+.hw-ln { height: 5px; width: 92%; border-radius: 3px; background: rgba(255, 255, 255, .16); }
+.hw-ln.s { width: 64%; }
+.hw-doc mark { padding: 4px 6px; border-radius: 4px; background: rgba(242, 194, 48, .16); color: var(--canary); border: 1px dashed rgba(242, 194, 48, .6); line-height: 1.4; }
+.hw-src { display: flex; gap: 8px; margin-top: auto; color: var(--hw-mute); }
+.hw-src svg { width: 18px; height: 18px; }
+.hw-term { margin: 0; height: 100%; padding: 12px; border-radius: 8px; background: #000; border: 1px solid rgba(255, 255, 255, .2); font: 500 11px/1.9 var(--mono); color: var(--hw-mute); white-space: pre; overflow: hidden; }
+.hw-term b { color: #ff6a4d; font-weight: 600; }
+.hw-proof { display: flex; flex-direction: column; justify-content: space-between; height: 100%; font: 500 11px/1.6 var(--mono); }
+.hw-proof p { margin: 0; color: var(--hw-mute); }
+.hw-stamp { align-self: flex-start; padding: 4px 12px; border: 2px solid #ff5a3c; border-radius: 4px; color: #ff5a3c; font: 700 18px var(--mono); letter-spacing: .14em; text-transform: uppercase; transform: rotate(-4deg); }
+.hw-gate { color: var(--hw-fg) !important; }
+.hw-gate::before { content: '■ '; color: #ff5a3c; }
+
+.hw-dest { --W: 62px; --H: 62px; display: grid; place-items: center; padding: 0; border-radius: 10px; transform: translateX(calc((var(--k) - 2) * 5px)) rotateX(-90deg); }
+.hw-dest img { filter: brightness(0) invert(1); }
+.hw-dests:not(.on) .hw-dest, .hw-dests:not(.on) .hw-label { opacity: 0; }
+.hw-dests.on .hw-dest { transform: translate3d(calc((var(--k) - 2) * 76px), 0, 18px) rotateX(-90deg); }
+.hw-dests .hw-label { left: -190px; }
+
+/* the wire runs along the floor from the attack plane to the sink */
+.hw-wire { position: absolute; left: calc(var(--W) / -2 - 40px); top: 0; width: 0; height: var(--G); border-left: 1px dashed rgba(255, 255, 255, .25); transform: translateY(calc((2 - var(--f)) * var(--G))); }
+.hw-wire i { position: absolute; left: -5px; top: -4px; width: 9px; height: 9px; border-radius: 50%; background: var(--canary); box-shadow: 0 0 12px var(--canary); opacity: 0; }
+.hw-wire.on { border-left-color: var(--canary); }
+.hw-wire.on i { opacity: 1; }
+
+/* static layout: one small scene under each step */
+.hw-big { display: none; }
+/* the small scene spans the rail too, and covers it */
+.hw-steps .hw-scene { --z: .66; height: 260px; margin: 18px 0 0 -52px; z-index: 2; background: var(--hw-bg); border: 1px solid var(--hw-line); border-radius: 16px; }
+@media (max-width: 480px) { .hw-steps .hw-scene { --z: .58; height: 230px; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hw-slot, .hw-floor, .hw-wire { transition: transform .9s var(--ease); }
+  .hw-plane { transition: transform .9s var(--ease), opacity .6s, border-color .6s; }
+  .hw-label { transition: opacity .6s, color .6s; }
+  .hw-wire.on i { animation: hw-ride 1.6s var(--ease) infinite; }
+  @keyframes hw-ride { from { transform: translateY(0); } to { transform: translateY(var(--G)); } }
+}
+
+/* ---------- wide screens with JS and motion: the card sticks and scrolling walks the steps ---------- */
+@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
+  .js .hw { height: 420vh; padding-bottom: 0; }
+  .js .hw-card { position: sticky; top: max(88px, calc(50vh - 350px)); height: min(700px, calc(100vh - 112px)); grid-template-columns: minmax(0, .82fr) minmax(0, 1.18fr); gap: 24px; }
+  .js .hw-left { display: flex; flex-direction: column; }
+  .js .hw-links { margin-top: auto; }
+  .js .hw-steps .hw-scene { display: none; }
+  .js .hw-big { display: block; margin: calc(clamp(24px, 4vw, 56px) * -1); margin-left: 0; }
+  .js .hw-steps > li { padding-bottom: 22px; }
+  .js .hw-steps > li:not(.on) button { color: #6b6b72; }
+  .js .hw-steps > li.on ~ li button b { color: var(--hw-mute); background: var(--hw-bg); border-color: #3a3a40; }
+  .js .hw-steps button:hover { color: var(--hw-fg); }
+  .js .hw-d { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .45s var(--ease), opacity .45s; }
+  .js .hw-d p { overflow: hidden; }
+  .js .hw-steps > li.on .hw-d { grid-template-rows: 1fr; opacity: 1; }
+  .js .hw-steps { --hw-p: var(--p, 0); }
+}
+@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
+  .js .hw-big .hw-scene { --z: .86; }
+  .js .hw-big .hw-iso { left: 47%; top: 54%; }
+}
+@media (min-width: 901px) and (max-width: 1100px) { .js .hw-big .hw-scene { --z: .72; } }
+/* short laptop screens: tighten the left column so the pills stay inside the sticky card */
+@media (min-width: 901px) and (max-height: 820px) and (prefers-reduced-motion: no-preference) {
+  .js .hw-card { padding-block: 36px; }
+  .js .hw h2 { font-size: clamp(2.2rem, 3.4vw, 3rem); margin-bottom: 26px; }
+  .js .hw-steps > li { padding-bottom: 14px; }
+  .js .hw-big { margin-block: -36px; }
+  .js .hw-big .hw-scene { --z: .74; }
+}
+
+/* reduced motion on wide screens: the four steps sit in a 2x2 grid, each with its scene */
+@media (min-width: 901px) and (prefers-reduced-motion: reduce) {
+  .hw-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 40px; }
+  .hw-steps::before, .hw-steps::after { display: none; }
+  .hw-steps > li { padding-bottom: 0; }
+}
+
+/* dark site theme: lift the card a shade so its edge still reads against the page */
+[data-theme=dark] .hw { --hw-bg: #101013; --hw-line: #2c2c33; }
+[data-theme=dark] .hw-card { box-shadow: 0 0 0 1px rgba(255, 255, 255, .03), 0 30px 80px -40px rgba(0, 0, 0, .8); }

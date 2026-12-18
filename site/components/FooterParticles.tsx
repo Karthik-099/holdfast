@@ -3,7 +3,6 @@ import { useEffect, useRef } from 'react'
 
 const WORD = 'HOLDFAST'
 const MAX_DOTS = 16000
-const INK = '21, 19, 15'
 
 /** The footer wordmark: HOLDFAST sampled into a field of dots. Dots near the pointer are pushed away and spring
  *  back; a soft light sweeps across them while idle. Runs only while on screen and in a visible tab; with
@@ -26,6 +25,8 @@ export default function FooterParticles() {
     let raf = 0, visible = false, moving = false, frame = 0
     const t0 = performance.now()
     const dpr = () => Math.min(2, window.devicePixelRatio || 1)
+    // dot colours come from the CSS variables, so the wordmark follows the palette
+    let ink = '21, 19, 15', fills: string[] = []
 
     const build = () => {
       const r = el.getBoundingClientRect()
@@ -35,8 +36,13 @@ export default function FooterParticles() {
       canvas.width = Math.round(w * d); canvas.height = Math.round(h * d)
       ctx.setTransform(d, 0, 0, d, 0, 0)
 
+      const cs = getComputedStyle(el)
+      ink = cs.getPropertyValue('--ink-rgb').trim() || ink
+      // fills: faint, base, disturbed (red); the idle sweep is drawn on top by light()
+      fills = [`rgba(${ink}, .24)`, `rgba(${ink}, .5)`, cs.getPropertyValue('--red').trim() || '#c2361d']
+
       // sample the word on a 1x offscreen canvas, then keep one dot per gap x gap cell that lands on a glyph
-      const family = getComputedStyle(el).fontFamily
+      const family = cs.fontFamily
       const off = document.createElement('canvas')
       off.width = w; off.height = h
       const o = off.getContext('2d', { willReadFrequently: true })!
@@ -84,8 +90,6 @@ export default function FooterParticles() {
       draw(performance.now())
     }
 
-    // fills: faint, base, disturbed (red); the idle sweep is drawn on top by light()
-    const fills = [`rgba(${INK}, .24)`, `rgba(${INK}, .5)`, '#c2361d']
     const paths: Path2D[] = []
     const paint = (c: CanvasRenderingContext2D) => {
       for (let b = 0; b < 3; b++) paths[b] = new Path2D()
@@ -101,7 +105,7 @@ export default function FooterParticles() {
     // a soft band of light: one fill per column of dots, alpha falling off smoothly from the band's centre
     const light = (sweep: number, t: number) => {
       const band = w * 0.09, s = size, hs = s / 2
-      ctx.fillStyle = `rgb(${INK})`
+      ctx.fillStyle = `rgb(${ink})`
       let i = lower(sweep - band)
       const end = lower(sweep + band)
       while (i < end) {

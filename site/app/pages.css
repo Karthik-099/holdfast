@@ -30,19 +30,19 @@
 .mk { display: inline-block; font: 600 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 1px 6px; border: 1.5px solid currentColor; border-radius: 2px; margin-bottom: 6px; }
 .mk.yes { color: var(--green); } .mk.part { color: var(--amber); } .mk.no { color: var(--red); } .mk.nd { color: var(--dim); border-style: dashed; }
 .ct { display: block; }
-.src { display: inline-block; margin: 4px 4px 0 0; font: 500 10.5px var(--mono); color: var(--ink); border-bottom: 1px solid var(--canary); }
+.src { display: inline-block; margin: 4px 4px 0 0; font: 600 10.5px var(--mono); color: var(--ink); border-bottom: 1px solid var(--canary); }
 .src:hover { background: var(--canary); }
 .alt-list { margin-top: 28px; border-top: 2px solid var(--ink); }
 .alt-list li { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 24px; padding: 18px 0; border-bottom: 1px solid var(--line-2); align-items: baseline; }
 .alt-list p { color: var(--text); font-size: 17.5px; line-height: 1.55; }
-.alt-list a { font-family: var(--serif); font-size: 28px; color: var(--ink); justify-self: end; text-align: right; }
+.alt-list a { font-weight: 700; letter-spacing: -0.025em; font-size: 28px; color: var(--ink); justify-self: end; text-align: right; }
 .alt-list a:hover { text-decoration: underline; text-decoration-color: var(--canary); }
 .limits { margin-top: 14px; display: grid; gap: 10px; }
 .limits li { padding-left: 22px; position: relative; color: var(--muted); line-height: 1.6; max-width: 52em; }
 .limits li::before { content: '—'; position: absolute; left: 0; color: var(--red); }
 .sources { margin-top: 18px; columns: 2; column-gap: 40px; counter-reset: s; font-size: 14px; }
 .sources li { counter-increment: s; break-inside: avoid; padding: 4px 0 4px 34px; position: relative; scroll-margin-top: 100px; }
-.sources li::before { content: counter(s); position: absolute; left: 0; font: 500 12px var(--mono); color: var(--red); }
+.sources li::before { content: counter(s); position: absolute; left: 0; font: 600 12px var(--mono); color: var(--red); }
 .sources li:target { background: rgba(242, 194, 48, .3); }
 .sources a { color: var(--muted); overflow-wrap: anywhere; }
 .sources a:hover { color: var(--ink); text-decoration: underline; }
@@ -59,7 +59,7 @@
 .uc-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: start; }
 .incidents { border-top: 2px solid var(--ink); background: var(--paper); }
 .incidents li { padding: 16px 18px; border-bottom: 1px solid var(--line-2); }
-.incidents p { color: var(--text); font-size: 16px; line-height: 1.55; }
+.incidents p { color: var(--text); font-size: 17px; line-height: 1.55; }
 .incidents a { display: inline-block; margin-top: 6px; font: 12px var(--mono); color: var(--muted); border-bottom: 1px solid var(--canary); }
 .does { margin-top: 24px; display: grid; grid-template-columns: 1fr 1fr; border-top: 2px solid var(--ink); }
 .does li { display: flex; flex-direction: column; gap: 10px; padding: 22px 24px 22px 0; border-bottom: 1px solid var(--line-2); }
@@ -75,7 +75,7 @@
 .rel { margin-top: 20px; border-top: 2px solid var(--ink); }
 .rel a { display: grid; grid-template-columns: 90px 130px minmax(0, 1fr); gap: 16px; align-items: center; padding: 14px 4px; border-bottom: 1px solid var(--line); }
 .rel .mono { font-size: 13px; color: var(--muted); }
-.rel b { font-weight: 500; color: var(--ink); }
+.rel b { font-weight: 600; color: var(--ink); }
 .rel a:hover { background: rgba(242, 194, 48, .14); }
 
 /* research */
@@ -85,7 +85,7 @@
 .case-top .mono { font-size: 12.5px; color: var(--red); letter-spacing: .04em; }
 .case h2 { font-size: 30px; line-height: 1.15; }
 .case-by { font: 12.5px var(--mono); color: var(--dim) !important; }
-.case p { color: var(--muted); font-size: 16px; line-height: 1.6; }
+.case p { color: var(--muted); font-size: 17px; line-height: 1.6; }
 .case p b { color: var(--ink); font-weight: 600; }
 .case-foot { margin-top: auto; padding-top: 12px; border-top: 1px dashed var(--line-2); display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--dim); }
 .case-foot a { color: var(--ink); }

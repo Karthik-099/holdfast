@@ -6,7 +6,7 @@ import { Logo } from './icons'
 
 export function IntCard({ i }: { i: IntegrationInfo }) {
   return (
-    <Link href={`/integrations/${i.slug}/`} className="int">
+    <Link prefetch={false} href={`/integrations/${i.slug}/`} className="int">
       <div className="int-top">
         <span className="int-logo">{i.logo ? <Logo name={i.logo} size={26} /> : <span className="chip-text">{i.chip}</span>}</span>
         <span className={`badge ${i.status}`}>{i.status === 'live' ? 'Available' : 'Roadmap'}</span>

@@ -1,0 +1,17 @@
+/* Home page pointer touches (components/home/Pointer.tsx). */
+.cf-aside.pt::before { content: '→'; display: inline-block; margin-right: .6em; color: var(--red); font-weight: 700; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .cf-aside.pt::before { opacity: 0; transform: translateX(-18px); transition: opacity .4s ease, transform .6s var(--ease); }
+  .cf-aside.pt-in::before { opacity: 1; transform: none; }
+}
+
+@media (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  /* `translate` is its own property, so the magnet stacks with the button's hover lift instead of replacing it */
+  .cf .btn-lg { translate: var(--mag-x, 0) var(--mag-y, 0); transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease, background .2s ease, translate .35s var(--ease); }
+
+  a.ledger-row, .works-row { position: relative; isolation: isolate; overflow: clip; }
+  :is(.rb-card, a.ledger-row, .works-row)::after { content: ''; position: absolute; left: 0; top: 0; z-index: -1; width: 320px; height: 320px; margin: -160px 0 0 -160px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--canary) 24%, transparent), transparent); transform: translate(var(--sx, 0), var(--sy, 0)); opacity: 0; transition: opacity .3s ease; }
+  .spot-on::after { opacity: 1; }
+}

@@ -12,20 +12,20 @@ export default function Footer() {
       <div className="wrap">
         <div className="foot">
           <div className="foot-brand">
-            <Link href="/" className="brand"><Mark /> Holdfast</Link>
+            <Link prefetch={false} href="/" className="brand"><Mark /> Holdfast</Link>
             <p>{tagline} Attack-test your AI agents, keep the signed evidence.</p>
-            <Link href="/integrations/" className="foot-cf">Integrates with open-source projects from Cloudflare <span aria-hidden="true">→</span></Link>
+            <Link prefetch={false} href="/integrations/" className="foot-cf"><img src={asset('/logos/cloudflare.svg')} alt="" width={44} height={20} loading="lazy" /> Live integration with Cloudflare <span aria-hidden="true">→</span></Link>
           </div>
           <div><h4>Product</h4><ul>
-            <li><a href={asset('/demo/')}>Live demo</a></li><li><Link href="/use-cases/">Use cases</Link></li><li><Link href="/compare/">Compare</Link></li><li><Link href="/integrations/">Integrations</Link></li>
-            <li><Link href="/attacks/">Attack library</Link></li><li><Link href="/research/">Research</Link></li><li><Link href="/changelog/">Changelog</Link></li>
+            <li><a href={asset('/demo/')}>Live demo</a></li><li><Link prefetch={false} href="/use-cases/">Use cases</Link></li><li><Link prefetch={false} href="/compare/">Compare</Link></li><li><Link prefetch={false} href="/integrations/">Integrations</Link></li>
+            <li><Link prefetch={false} href="/attacks/">Attack library</Link></li><li><Link prefetch={false} href="/research/">Research</Link></li><li><Link prefetch={false} href="/changelog/">Changelog</Link></li>
           </ul></div>
           <div><h4>Developers</h4><ul>
-            <li><Link href="/docs/getting-started/">Getting started</Link></li><li><Link href="/docs/deploy/">Deploy</Link></li>
-            <li><Link href="/docs/live-agents/">Live agent testing</Link></li><li><Link href="/docs/mcp/">MCP server & guard</Link></li><li><Link href="/docs/api/">API reference</Link></li><li><Link href="/threats/">Threat model</Link></li><li><a href={`${repo}/blob/main/SECURITY.md`}>Security policy</a></li>
+            <li><Link prefetch={false} href="/docs/getting-started/">Getting started</Link></li><li><Link prefetch={false} href="/docs/deploy/">Deploy</Link></li>
+            <li><Link prefetch={false} href="/docs/live-agents/">Live agent testing</Link></li><li><Link prefetch={false} href="/docs/mcp/">MCP server & guard</Link></li><li><Link prefetch={false} href="/docs/api/">API reference</Link></li><li><Link prefetch={false} href="/threats/">Threat model</Link></li><li><a href={`${repo}/blob/main/SECURITY.md`}>Security policy</a></li>
           </ul></div>
           <div><h4>Community</h4><ul>
-            <li><a href={repo}>GitHub</a></li><li><Link href="/contribute/">Contribute</Link></li>
+            <li><a href={repo}>GitHub</a></li><li><Link prefetch={false} href="/contribute/">Contribute</Link></li>
             <li><a href={`${repo}/issues/new/choose`}>Report an issue</a></li><li><a href={`${repo}/blob/main/LICENSE`}>Apache-2.0 licence</a></li>
           </ul></div>
         </div>

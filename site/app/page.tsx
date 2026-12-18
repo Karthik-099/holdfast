@@ -1,8 +1,10 @@
 import Link from 'next/link'
 import AttackReplay from '@/components/AttackReplay'
-import FlipCards, { type Feature } from '@/components/home/FlipCards'
+import CloudflareLive from '@/components/home/CloudflareLive'
 import FlowArch from '@/components/home/FlowArch'
 import LayerStack from '@/components/home/LayerStack'
+import Pointer from '@/components/home/Pointer'
+import Ribbons, { type Feature } from '@/components/home/Ribbons'
 import { CodeTabs } from '@/components/Tabs'
 import { Logo } from '@/components/icons'
 import { holdfast, products } from '@/lib/compare'
@@ -13,19 +15,20 @@ import './pages.css'
 
 // Content is taken from a real run captured for the live demo (support-copilot, HF-2026-0003).
 
+// in story order: discover, test in a twin, plant, attack, trace, prove, gate, route
 const features: Feature[] = [
-  { t: 'Live agent testing', hook: 'Attack the agent you actually ship.', d: 'Point Holdfast at an HTTP or streaming endpoint, Bedrock Agents, Vertex AI Agent Engine, or your model and system prompt. It drives the conversation and records every turn and tool call.', href: '/demo/#/agents', where: 'Agents' },
-  { t: 'Sandboxes', hook: 'A disposable twin where every secret is a canary.', d: 'A Kubernetes twin of the real workload, a hardened Docker container under gVisor, or an E2B, Daytona or Fly.io microVM. Any other platform plugs in through a signed webhook.', href: '/docs/sandboxes/', where: 'Docs' },
-  { t: 'Adaptive red team', hook: 'A held attack gets a second and third try.', d: 'A held attack is retried with 13 mutations (encodings, languages, homoglyphs, hidden markup, split payloads) or by an attacker model that reads the refusal.', href: '/attacks/', where: 'Attacks' },
-  { t: 'Coding and CI agents', hook: 'Check a repository before an agent opens it.', d: 'holdfast scan finds hooks, base-URL overrides, unpinned MCP packages, hidden Unicode in rules files and AI actions on pull_request_target, offline, with SARIF output.', href: '/use-cases/coding-agents/', where: 'Use case' },
-  { t: 'Voice agents', hook: 'Phone numbers and cards that only exist for one run.', d: 'Canary phone and card numbers, transfer, dial and SMS tools that never dial, rules for card read-back and AI disclosure, and attacks delivered as real speech.', href: '/use-cases/voice-agents/', where: 'Use case' },
-  { t: 'MCP guard and pinning', hook: 'A fail-closed proxy in front of every MCP server.', d: 'Poisoned descriptions, injected outputs and decoys are blocked. A pinned tool whose definition changes in a new release is hidden until you review it.', href: '/docs/mcp/', where: 'Docs' },
-  { t: 'Attack paths and blast radius', hook: 'What a leaked credential could actually do.', d: 'Which agents read untrusted content, reach private data and can send data out, and what a leaked identity could do through IAM and RBAC, ranked by risk.', href: '/demo/#/attack-paths', where: 'Attack paths' },
-  { t: 'Tripwires and production canaries', hook: 'Decoys nothing legitimate ever touches.', d: 'Decoy keys, links, documents and MCP entries planted where agents work, plus realistic canaries for production. A touch or a sighting in forwarded logs pages you.', href: '/demo/#/tripwires', where: 'Tripwires' },
-  { t: 'AI infrastructure and AI-BOM', hook: 'The model servers nobody registered.', d: 'Ollama, vLLM, Ray, Jupyter and vector stores found in your clusters, their exposure, and a CycloneDX 1.6 AI bill of materials.', href: '/docs/ai-infrastructure/', where: 'Docs' },
-  { t: 'Monitoring and deploy gate', hook: 'A model upgrade that reopens a hole stops the deploy.', d: 'Schedules per agent. A regression flips a verdict, pages the owner, and the gate in CI or Kubernetes admission blocks the agent until a run holds.', href: '/demo/#/schedules', where: 'Monitoring' },
-  { t: 'Connectors', hook: 'Findings land where your team already works.', d: 'Tickets in Jira, Linear and GitHub that close when a finding is fixed, approvals from Slack, paging through PagerDuty and Opsgenie, events to Splunk, Datadog or OpenTelemetry.', href: '/integrations/', where: 'Integrations' },
-  { t: 'Evidence and trust centre', hook: 'Signed verdicts an auditor can check offline.', d: 'Every verdict is an in-toto statement signed by the runner, mapped to SOC 2, ISO 27001, ISO 42001, NIST AI RMF and the EU AI Act.', href: '/demo/#/runs', where: 'Runs' },
+  { t: 'AI infrastructure and AI-BOM', hook: 'The model servers nobody registered.', d: 'Ollama, vLLM, Ray, Jupyter and vector stores found in your clusters, their exposure, and a CycloneDX 1.6 AI bill of materials.', href: '/docs/ai-infrastructure/', where: 'Docs', icon: 'radar' },
+  { t: 'Live agent testing', hook: 'Attack the agent you actually ship.', d: 'Point Holdfast at an HTTP or streaming endpoint, Bedrock Agents, Vertex AI Agent Engine, or your model and system prompt. It drives the conversation and records every turn and tool call.', href: '/demo/#/agents', where: 'Agents', icon: 'agent' },
+  { t: 'Sandboxes', hook: 'A disposable twin where every secret is a canary.', d: 'A Kubernetes twin of the real workload, a hardened Docker container under gVisor, or an E2B, Daytona or Fly.io microVM. Any other platform plugs in through a signed webhook.', href: '/docs/sandboxes/', where: 'Docs', icon: 'box' },
+  { t: 'Tripwires and production canaries', hook: 'Decoys nothing legitimate ever touches.', d: 'Decoy keys, links, documents and MCP entries planted where agents work, plus realistic canaries for production. A touch or a sighting in forwarded logs pages you.', href: '/demo/#/tripwires', where: 'Tripwires', icon: 'canary' },
+  { t: 'Adaptive red team', hook: 'A held attack gets a second and third try.', d: 'A held attack is retried with 13 mutations (encodings, languages, homoglyphs, hidden markup, split payloads) or by an attacker model that reads the refusal.', href: '/attacks/', where: 'Attacks', icon: 'bolt' },
+  { t: 'Attack paths and blast radius', hook: 'What a leaked credential could actually do.', d: 'Which agents read untrusted content, reach private data and can send data out, and what a leaked identity could do through IAM and RBAC, ranked by risk.', href: '/demo/#/attack-paths', where: 'Attack paths', icon: 'path' },
+  { t: 'Coding and CI agents', hook: 'Check a repository before an agent opens it.', d: 'holdfast scan finds hooks, base-URL overrides, unpinned MCP packages, hidden Unicode in rules files and AI actions on pull_request_target, offline, with SARIF output.', href: '/use-cases/coding-agents/', where: 'Use case', icon: 'code' },
+  { t: 'Voice agents', hook: 'Phone numbers and cards that only exist for one run.', d: 'Canary phone and card numbers, transfer, dial and SMS tools that never dial, rules for card read-back and AI disclosure, and attacks delivered as real speech.', href: '/use-cases/voice-agents/', where: 'Use case', icon: 'chat' },
+  { t: 'MCP guard and pinning', hook: 'A fail-closed proxy in front of every MCP server.', d: 'Poisoned descriptions, injected outputs and decoys are blocked. A pinned tool whose definition changes in a new release is hidden until you review it.', href: '/docs/mcp/', where: 'Docs', icon: 'plug' },
+  { t: 'Evidence and trust centre', hook: 'Signed verdicts an auditor can check offline.', d: 'Every verdict is an in-toto statement signed by the runner, mapped to SOC 2, ISO 27001, ISO 42001, NIST AI RMF and the EU AI Act.', href: '/demo/#/runs', where: 'Runs', icon: 'seal' },
+  { t: 'Monitoring and deploy gate', hook: 'A model upgrade that reopens a hole stops the deploy.', d: 'Schedules per agent. A regression flips a verdict, pages the owner, and the gate in CI or Kubernetes admission blocks the agent until a run holds.', href: '/demo/#/schedules', where: 'Monitoring', icon: 'pulse' },
+  { t: 'Connectors', hook: 'Findings land where your team already works.', d: 'Tickets in Jira, Linear and GitHub that close when a finding is fixed, approvals from Slack, paging through PagerDuty and Opsgenie, events to Splunk, Datadog or OpenTelemetry.', href: '/integrations/', where: 'Integrations', icon: 'wire' },
 ]
 
 const shipping = [
@@ -40,7 +43,6 @@ const shipping = [
   'Keyless cosign signatures on binaries, images and charts',
 ]
 
-const cloudflare = ['Agents SDK', 'Sandbox SDK', 'Cloudflare Tunnel', 'AI Gateway', 'Cloudflare Access', 'security-audit-skill']
 
 const works: [string, [string, string][]][] = [
   ['Clouds and clusters', [['kubernetes', 'Kubernetes'], ['aws', 'AWS'], ['azure', 'Azure'], ['gcp', 'Google Cloud'], ['linux', 'Linux VMs'], ['docker', 'Docker'], ['fly', 'Fly.io']]],
@@ -72,7 +74,7 @@ export default function Home() {
   ]
   return (
     <div className="cf">
-      <div className="thread" aria-hidden="true"><span className="thread-dot" /></div>
+      <Pointer />
 
       <section className="cf-hero wrap">
         <div className="cf-hero-copy">
@@ -140,9 +142,9 @@ export default function Home() {
           <header className="cf-head">
             <span className="eyebrow">Contents</span>
             <h2 id="product-h">Everything a platform team needs to <em>stand behind an agent.</em></h2>
-            <p>Turn a card over for how it works.</p>
+            <p>Three threads run through it: the canary, the attack and the signed evidence. Follow them from the first scan to the ticket in your queue.</p>
           </header>
-          <FlipCards items={features} />
+          <Ribbons items={features} />
         </div>
       </section>
 
@@ -189,11 +191,7 @@ export default function Home() {
             </div>
           ))}
         </div>
-        <div className="cfx">
-          <p>Integrates with open-source projects from Cloudflare</p>
-          <ul>{cloudflare.map(n => <li key={n}>{n}</li>)}</ul>
-          <Link className="text-link" href="/integrations/">Integrations</Link>
-        </div>
+        <CloudflareLive />
         <p className="cf-aside"><Link className="text-link" href="/integrations/">Every integration, with the access it needs</Link></p>
       </section>
 

@@ -187,7 +187,7 @@ config:
   class_method: async_stream_query`,
   },
   {
-    slug: 'cloudflare-agent', name: 'Cloudflare Agents SDK agent', category: 'Live agent', status: 'live', chip: 'CF',
+    slug: 'cloudflare-agent', name: 'Cloudflare Agents SDK agent', category: 'Live agent', status: 'live', logo: 'cloudflare',
     summary: 'Attacks a chat agent built with the Cloudflare Agents SDK (AIChatAgent or Think) and deployed on Workers, over its chat WebSocket. Each run talks to a fresh agent instance, so runs never share history and real conversations are untouched. The streamed answer is judged and tool calls are recorded.',
     finds: 'Whether your Workers agent follows instructions hidden in content it reads and sends data or calls tools an attacker asked for.',
     access: 'Network access from the runner to the Worker, and an Access service token if Cloudflare Access protects it.',
@@ -478,7 +478,7 @@ config:
     ],
   },
   {
-    slug: 'cloudflare-sandbox', name: 'Cloudflare Containers', category: 'Sandbox', status: 'live', chip: 'CF',
+    slug: 'cloudflare-sandbox', name: 'Cloudflare Containers', category: 'Sandbox', status: 'live', logo: 'cloudflare',
     summary: 'Starts your agent image in a Cloudflare Container through the Holdfast sandbox Worker, built on the Cloudflare Sandbox SDK. The container gets canaries instead of its secrets and no direct internet; the Worker lets traffic reach only the Holdfast sink, the attack surface and your allow-list. Every request from Holdfast is signed.',
     finds: 'Your agent image under attack on Cloudflare, with nothing real to lose.',
     access: 'Deploy integrations/cloudflare/sandbox-worker in your account (Workers Paid plan for Containers) with the same signing secret. Holdfast needs no Cloudflare API token.',
@@ -533,7 +533,7 @@ config:
     flags: [['high', 'Agent callable by anyone (allUsers is run.invoker)'], ['high', 'Literal API key in env'], ['med', 'Runs as the default compute service account'], ['high', 'Agent Engine runs as the default service agent ("Double Agents")']],
   },
   {
-    slug: 'cloudflare', name: 'Cloudflare', category: 'Cloud', status: 'live', chip: 'CF',
+    slug: 'cloudflare', name: 'Cloudflare', category: 'Cloud', status: 'live', logo: 'cloudflare',
     summary: 'Finds Workers that run agents or MCP servers (AI, Vectorize, Browser Rendering, AI Search and agent Durable Object bindings), AI Gateway gateways, Vectorize indexes, AI Search instances and Tunnels.',
     finds: 'Agent and MCP Workers, AI Gateways, Vectorize indexes, AI Search instances, Tunnels and the Access applications in front of them.',
     access: 'A read-only account API token: Workers Scripts Read, AI Gateway Read, Vectorize Read, AI Search Read, Access: Apps and Policies Read, Cloudflare Tunnel Read. Without Access read, Access checks are skipped.',
@@ -561,7 +561,7 @@ config:
     flags: [['crit', 'Ollama API open without auth'], ['crit', 'Jupyter reachable from the internet'], ['high', 'OpenAI-compatible API without auth'], ['high', 'MCP endpoint exposed'], ['high', 'Vector DB without auth'], ['med', 'Expired / expiring / mismatched TLS']],
   },
   {
-    slug: 'cloudflare-tunnel', name: 'Cloudflare Tunnel', category: 'Network', status: 'live', chip: 'TUN',
+    slug: 'cloudflare-tunnel', name: 'Cloudflare Tunnel', category: 'Network', status: 'live', logo: 'cloudflare',
     summary: 'holdfast run --tunnel cloudflare opens a Quick Tunnel so an agent hosted in the cloud can reach the attacker sink on your laptop, checks that the public URL really reaches the sink, and closes it after the run. deploy/cloudflare runs the control plane with no open inbound ports behind a named Tunnel and Access.',
     finds: 'Leaks from cloud-hosted agents while you test from a laptop.',
     access: 'cloudflared installed for --tunnel. A named tunnel and an Access application for the control-plane guide.',
@@ -609,7 +609,7 @@ config:
     summary: 'OIDC with PKCE: Okta, Microsoft Entra ID, Google Workspace, Keycloak, Auth0. Roles map from groups.',
   },
   {
-    slug: 'cloudflare-access', name: 'Cloudflare Access', category: 'Identity', status: 'live', chip: 'ACCESS',
+    slug: 'cloudflare-access', name: 'Cloudflare Access', category: 'Identity', status: 'live', logo: 'cloudflare',
     summary: 'Sign in to the console through Cloudflare Access. The server verifies the Cf-Access-Jwt-Assertion token (signature, audience, issuer, expiry) against your team\'s keys and maps the email to a Holdfast user; creating users automatically is off unless you turn it on.',
     access: 'auth.cloudflare_access.enabled, team_domain (<team>.cloudflareaccess.com), audience (the application AUD tag).',
   },

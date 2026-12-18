@@ -16,20 +16,6 @@ export default function Effects() {
   }, [])
 
   useEffect(() => {
-    let raf = 0
-    const update = () => {
-      raf = 0
-      const max = document.documentElement.scrollHeight - window.innerHeight
-      document.documentElement.style.setProperty('--scroll-progress', `${max > 0 ? (window.scrollY / max) * 100 : 0}%`)
-    }
-    const schedule = () => { if (!raf) raf = requestAnimationFrame(update) }
-    schedule()
-    window.addEventListener('scroll', schedule, { passive: true })
-    window.addEventListener('resize', schedule, { passive: true })
-    return () => { cancelAnimationFrame(raf); window.removeEventListener('scroll', schedule); window.removeEventListener('resize', schedule) }
-  }, [path])
-
-  useEffect(() => {
     document.documentElement.classList.add('js')
     const io = new IntersectionObserver(es => es.forEach(e => {
       if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) }
@@ -74,5 +60,5 @@ export default function Effects() {
       win?.removeEventListener('pointerleave', resetTilt)
     }
   }, [path])
-  return <div className="scroll-progress" aria-hidden="true" />
+  return null
 }

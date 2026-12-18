@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { asset, repo } from '@/lib/site'
 import { Mark } from './icons'
 
+// header links do not prefetch: on every page view that cost ~230 KB of payloads for pages most visitors never open
 const links = [
   ['/use-cases/', 'Use cases'], ['/compare/', 'Compare'], ['/attacks/', 'Attack library'], ['/threats/', 'Threat model'], ['/docs/', 'Docs'],
 ] as const
@@ -31,16 +32,16 @@ export default function Nav() {
   return (
     <header className={`nav${scrolled || open ? ' scrolled' : ''}${open ? ' open' : ''}`}>
       <div className="wrap">
-        <Link href="/" className="brand" aria-label="Holdfast home"><Mark /> Holdfast</Link>
+        <Link prefetch={false} href="/" className="brand" aria-label="Holdfast home"><Mark /> Holdfast</Link>
         <nav className="nav-links" id="nav-links" aria-label="Main">
           {links.map(([href, label]) => (
-            <Link key={href} href={href} aria-current={path.startsWith(href) ? 'page' : undefined}>{label}</Link>
+            <Link key={href} prefetch={false} href={href} aria-current={path.startsWith(href) ? 'page' : undefined}>{label}</Link>
           ))}
           <a className="nav-demo-m" href={asset('/demo/')}>Open live demo</a>
         </nav>
         <div className="nav-cta">
           <a className="gh" href={repo} target="_blank" rel="noreferrer" aria-label="Holdfast on GitHub"><GitHub /> <span>GitHub</span></a>
-          <Link className="btn btn-ghost btn-sm" href="/docs/getting-started/">Get started</Link>
+          <Link prefetch={false} className="btn btn-ghost btn-sm" href="/docs/getting-started/">Get started</Link>
           <a className="btn btn-primary btn-sm" href={asset('/demo/')}>Open live demo <span className="arrow">→</span></a>
         </div>
         <button className="menu-btn" aria-label="Menu" aria-expanded={open} aria-controls="nav-links" onClick={() => setOpen(!open)}>

@@ -1,6 +1,6 @@
 # Holdfast on Cloudflare
 
-Holdfast integrates with open-source projects from Cloudflare. This folder and the Go packages it pairs with let you
+Holdfast has a live integration with Cloudflare. This folder and the Go packages it pairs with let you
 find AI agents on a Cloudflare account, attack the ones built on the Agents SDK, run sandboxed copies of an agent in
 Cloudflare Containers, and catch canaries leaving Claude Managed Agents.
 
@@ -126,9 +126,7 @@ sandboxes on your account, and every outbound request passes its egress policy. 
   (Holdfast's production canary feature) in the data your agents read, and the proxy turns a leak into a blocked
   request you can see. For a Holdfast test run, also add an `allow` rule for your sink host.
 
-## Open-source projects from Cloudflare used or integrated
-
-Holdfast integrates with these projects. It is not affiliated with, backed by or endorsed by Cloudflare.
+## Cloudflare projects Holdfast builds on
 
 | Project | Licence | How Holdfast uses it |
 | --- | --- | --- |
@@ -142,3 +140,5 @@ Holdfast integrates with these projects. It is not affiliated with, backed by or
 
 No code is copied from these projects; the files here are written for Holdfast. Product names are used only to say
 what Holdfast works with.
+
+Cloudflare and the Cloudflare logo are trademarks of Cloudflare, Inc.

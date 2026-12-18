@@ -12,3 +12,24 @@ coverage.out
 !.env.example
 __pycache__/
 *.pyc
+
+# build and test output (Cloudflare builds the site from source with scripts/build-pages.sh)
+*.test
+*.out
+*.prof
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+.wrangler/
+.dev.vars
+
+# logs, OS and editor files
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp

@@ -66,13 +66,13 @@ export default function DocsSidebar() {
       </div>
       <button className="docs-toggle" aria-expanded={open} aria-controls="docs-nav" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} all docs pages</button>
       <nav id="docs-nav" className="docs-nav">
-        <Link href="/docs/" aria-current={path === '/docs/' ? 'page' : undefined}>Overview</Link>
+        <Link prefetch={false} href="/docs/" aria-current={path === '/docs/' ? 'page' : undefined}>Overview</Link>
         {docGroups.map(g => (
           <div key={g.title}>
             <h2>{g.title}</h2>
             <ul>{g.pages.map(p => {
               const href = `/docs/${p.slug}/`
-              return <li key={p.slug}><Link href={href} aria-current={path === href ? 'page' : undefined}>{p.title}</Link></li>
+              return <li key={p.slug}><Link prefetch={false} href={href} aria-current={path === href ? 'page' : undefined}>{p.title}</Link></li>
             })}</ul>
           </div>
         ))}

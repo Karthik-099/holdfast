@@ -1,0 +1,27 @@
+/* Live integration with Cloudflare (components/home/CloudflareLive.tsx). */
+/* --cf is Cloudflare orange for fills; --cf-text is a darker shade that passes contrast as small text on paper */
+.cfl { --cf: #f6821f; --cf-text: #9a4a05; position: relative; isolation: isolate; overflow: hidden; padding: 110px 0 90px; background: var(--bg-soft); border-block: 1px solid var(--line); }
+.cfl::before { content: ''; position: absolute; inset: -30% -10% auto 40%; height: 120%; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(246, 130, 31, .16), transparent); }
+.cfl-head { display: flex; align-items: center; gap: 40px 56px; flex-wrap: wrap; margin-bottom: 52px; }
+.cfl-logo { width: clamp(132px, 16vw, 176px); height: auto; flex: none; filter: drop-shadow(0 10px 30px rgba(246, 130, 31, .3)); }
+.cfl h2 { color: var(--ink); font-size: clamp(36px, 5vw, 60px); line-height: 1.02; }
+.cfl-sub { margin-top: 14px; font-size: clamp(18px, 1.7vw, 21px); color: var(--muted); }
+.cfl-live { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 14px; font: 600 12.5px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--cf-text); }
+.cfl-live span { width: 9px; height: 9px; border-radius: 50%; background: var(--cf); box-shadow: 0 0 0 0 rgba(246, 130, 31, .6); }
+@media (prefers-reduced-motion: no-preference) {
+  .cfl-live span { animation: cfl-pulse 1.8s ease-out infinite; }
+  @keyframes cfl-pulse { to { box-shadow: 0 0 0 10px rgba(246, 130, 31, 0); } }
+}
+.cfl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.cfl-tile { position: relative; display: flex; flex-direction: column; gap: 10px; height: 100%; padding: 24px 24px 26px; border: 1.5px solid var(--line-2); border-radius: var(--r-lg);
+  background: var(--paper); transition: border-color .25s ease, transform .25s var(--ease), box-shadow .25s var(--ease); }
+.cfl-tile:hover, .cfl-tile:focus-visible { border-color: var(--cf); transform: translateY(-3px); box-shadow: 0 18px 40px -24px rgba(246, 130, 31, .7); }
+.cfl-tile:focus-visible { outline: 2px solid var(--cf); outline-offset: 3px; }
+.cfl-n { font: 600 12px var(--mono); letter-spacing: .1em; color: var(--cf-text); }
+.cfl-tile b { font-size: 23px; letter-spacing: -0.02em; color: var(--ink); }
+.cfl-d { font-size: 16px; line-height: 1.55; color: var(--muted); padding-right: 22px; }
+.cfl-go { position: absolute; right: 22px; top: 22px; font-size: 20px; color: var(--dim); transition: transform .25s var(--ease), color .25s ease; }
+.cfl-tile:hover .cfl-go { color: var(--cf-text); transform: translateX(4px); }
+.cfl-tm { margin-top: 36px; font-size: 13px; color: var(--muted); }
+@media (max-width: 600px) { .cfl { padding: 80px 0 64px; } .cfl-grid { grid-template-columns: 1fr; } .cfl-head { gap: 24px; } }

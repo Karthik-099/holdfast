@@ -1,0 +1,40 @@
+/* Feature threads (components/home/Ribbons.tsx): three solid inks on the paper background. */
+.rb { position: relative; margin-top: 8px; }
+.rb-l0 { --rc: #e5a800; --rw: 5px; }
+.rb-l1 { --rc: #d93a2b; --rw: 4px; }
+.rb-l2 { --rc: #1f5bd8; --rw: 4px; }
+
+.rb-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke-linecap: round; pointer-events: none; }
+.rb-line { stroke: var(--rc); stroke-width: var(--rw); }
+/* a wide faint stroke reads as glow without the per-frame cost of an SVG filter */
+.rb-glow { stroke: var(--rc); stroke-width: 14px; opacity: .12; }
+
+.rb-tip { position: absolute; left: -7px; top: -7px; z-index: 2; width: 14px; height: 14px; border-radius: 50%; background: var(--rc); pointer-events: none; opacity: 0; transition: opacity .3s ease;
+  box-shadow: 0 0 0 3px #fff, 0 0 0 4.5px var(--rc), 0 0 18px 4px color-mix(in srgb, var(--rc) 40%, transparent); will-change: transform; }
+.rb-tip.run { opacity: 1; }
+
+.rb-grid { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: clamp(88px, 13vw, 190px); row-gap: 18px; }
+.rb-card { grid-row: var(--r) / span 2; grid-column: 1; position: relative; isolation: isolate; overflow: clip; display: flex; flex-direction: column; gap: 10px;
+  padding: 26px 28px 24px; background: var(--paper); border: 2px solid var(--ink); border-radius: 10px; color: var(--text); transition: box-shadow .5s var(--ease); }
+.rb-card:nth-child(even) { grid-column: 2; }
+/* the hard shadow takes the colour of the thread that reached the card */
+.rb-card.on { box-shadow: 6px 6px 0 var(--rc); }
+
+.rb-top { display: flex; align-items: center; justify-content: space-between; }
+.rb-ic { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 8px; background: var(--rc); color: #fff; border: 2px solid var(--ink); }
+.rb-n { font: 600 .8125rem var(--mono); letter-spacing: .1em; color: var(--muted); }
+.rb .rb-card h3 { color: var(--ink); font-weight: 700; letter-spacing: -0.02em; font-size: 1.5rem; line-height: 1.15; margin-top: 6px; }
+.rb-hook { color: var(--ink); font-weight: 600; font-size: 1.0625rem; line-height: 1.45; }
+.rb-card p:not(.rb-hook) { color: var(--text); font-size: .9875rem; line-height: 1.6; }
+.rb-go { margin-top: auto; padding-top: 6px; align-self: flex-start; font: 600 .875rem var(--mono); color: var(--ink); border-bottom: 2px solid var(--canary); padding-bottom: 2px; }
+.rb-go:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .rb.live .rb-card { opacity: .45; transform: translateY(24px); transition: opacity .6s var(--ease), transform .7s var(--ease), box-shadow .5s var(--ease); }
+  .rb.live .rb-card.on, .rb.live .rb-card:focus-within { opacity: 1; transform: none; }
+}
+
+@media (max-width: 599px) {
+  .rb-grid { display: flex; flex-direction: column; gap: 16px; padding-left: 34px; }
+  .rb-card { padding: 22px 20px 20px; }
+}
