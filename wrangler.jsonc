@@ -1,0 +1,13 @@
+// Cloudflare Workers static-assets deploy of the website (built by scripts/build-pages.sh into site/out).
+// Workers Builds: build command `bash scripts/build-pages.sh`, deploy command `npx wrangler deploy`.
+// _headers, _redirects and 404.html in site/out are honoured as on Pages.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "holdfast",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./site/out",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}
