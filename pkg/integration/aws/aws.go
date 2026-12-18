@@ -6,17 +6,21 @@ package aws
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockagent"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
+	"github.com/Karthik-099/holdfast/pkg/blast"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
@@ -29,17 +33,20 @@ func init() { integration.Register(Provider{}) }
 
 var services = []string{"bedrock", "lambda", "ecs"}
 
+// optional services are valid but not in the default set (they need extra IAM read permissions).
+var optional = []string{"iam-keys"}
+
 func (Provider) Spec() integration.Spec {
 	return integration.Spec{
 		Provider: "aws", Name: "Amazon Web Services", Category: "Cloud",
 		Description: "Finds Bedrock Agents (and whether a Guardrail is attached), Lambda functions and ECS services that hold LLM credentials or run agent/MCP images.",
-		Discovers:   []string{"aws-bedrock-agent", "aws-lambda", "aws-ecs-service"},
-		Permissions: "Read-only IAM: sts:GetCallerIdentity, bedrock:ListAgents, lambda:ListFunctions, ecs:ListClusters, ecs:ListServices, ecs:DescribeServices, ecs:DescribeTaskDefinition. Attach to the runner's role (IRSA / task role / instance profile) or to role_arn.",
+		Discovers:   []string{"aws-bedrock-agent", "aws-lambda", "aws-ecs-service", "aws-iam-user"},
+		Permissions: "Read-only IAM: sts:GetCallerIdentity, bedrock:ListAgents, lambda:ListFunctions, ecs:ListClusters, ecs:ListServices, ecs:DescribeServices, ecs:DescribeTaskDefinition; for blast radius also iam:ListAttachedRolePolicies, iam:ListRolePolicies, iam:GetRolePolicy, iam:GetPolicy, iam:GetPolicyVersion; for iam-keys also iam:ListUsers, iam:ListAccessKeys, iam:ListAttachedUserPolicies, iam:ListUserPolicies, iam:GetUserPolicy, iam:ListGroupsForUser, iam:ListAttachedGroupPolicies, iam:ListGroupPolicies, iam:GetGroupPolicy. Attach to the runner's role (IRSA / task role / instance profile) or to role_arn.",
 		Fields: []integration.Field{
 			{Key: "regions", Label: "Regions", Type: integration.Text, Required: true, Placeholder: "us-east-1, eu-west-1"},
 			{Key: "role_arn", Label: "Role to assume", Type: integration.Text, Placeholder: "arn:aws:iam::123456789012:role/holdfast-readonly", Help: "Optional. For cross-account discovery; otherwise the runner's own identity is used."},
 			{Key: "external_id", Label: "External ID", Type: integration.Secret, Help: "Optional external ID required by the role's trust policy."},
-			{Key: "services", Label: "Services", Type: integration.Text, Default: strings.Join(services, ", "), Help: "Comma-separated subset of: " + strings.Join(services, ", ")},
+			{Key: "services", Label: "Services", Type: integration.Text, Default: strings.Join(services, ", "), Help: "Comma-separated subset of: " + strings.Join(slices.Concat(services, optional), ", ") + ". iam-keys finds IAM users whose long-lived access keys can invoke Bedrock models."},
 			{Key: "endpoint_url", Label: "Endpoint override", Type: integration.Text, Help: "Advanced: custom endpoint (VPC endpoint proxy or LocalStack)."},
 		},
 	}
@@ -94,8 +101,8 @@ func (p Provider) Discover(ctx context.Context, env integration.Env) ([]integrat
 		want = services
 	}
 	for _, s := range want {
-		if !slices.Contains(services, s) {
-			return nil, fmt.Errorf("unknown service %q (valid: %s)", s, strings.Join(services, ", "))
+		if !slices.Contains(services, s) && !slices.Contains(optional, s) {
+			return nil, fmt.Errorf("unknown service %q (valid: %s)", s, strings.Join(slices.Concat(services, optional), ", "))
 		}
 	}
 	var out []integration.Target
@@ -126,6 +133,96 @@ func (p Provider) Discover(ctx context.Context, env integration.Env) ([]integrat
 			out = append(out, t...)
 		}
 	}
+	sharedRoles(out)
+	if regions := env.List("regions"); len(regions) > 0 && (len(out) > 0 || slices.Contains(want, "iam-keys")) {
+		cfg, err := p.awsConfig(ctx, env, regions[0]) // IAM is global
+		if err != nil {
+			return nil, err
+		}
+		ic := iam.NewFromConfig(cfg)
+		rolePermissions(ctx, ic, out)
+		if slices.Contains(want, "iam-keys") {
+			t, err := bedrockKeys(ctx, ic, time.Now())
+			if err != nil {
+				return nil, fmt.Errorf("iam-keys: %w", err)
+			}
+			out = append(out, t...)
+		}
+	}
+	return out, nil
+}
+
+// rolePermissions records each workload role's IAM grants for blast-radius reports. Missing IAM read access is
+// noted on the target, not fatal: discovery still works without it.
+func rolePermissions(ctx context.Context, c *iam.Client, targets []integration.Target) {
+	type res struct {
+		grants []blast.Grant
+		err    error
+	}
+	cache := map[string]res{}
+	for i := range targets {
+		arn, _ := targets[i].Attributes["role"].(string)
+		if arn == "" {
+			continue
+		}
+		r, ok := cache[arn]
+		if !ok {
+			r.grants, r.err = roleGrants(ctx, c, arn)
+			cache[arn] = r
+		}
+		if r.err != nil {
+			targets[i].Attributes["permissions_error"] = "cannot read IAM policies: " + r.err.Error()
+			continue
+		}
+		targets[i].Attributes["permissions"] = r.grants
+	}
+}
+
+func roleGrants(ctx context.Context, c *iam.Client, arn string) ([]blast.Grant, error) {
+	name := arn[strings.LastIndex(arn, "/")+1:]
+	var out []blast.Grant
+	add := func(via, doc string) error {
+		d, err := url.QueryUnescape(doc) // IAM returns policy documents URL-encoded
+		if err != nil {
+			return err
+		}
+		g, err := blast.IAMGrants(arn, via, d)
+		out = append(out, g...)
+		return err
+	}
+	attached := iam.NewListAttachedRolePoliciesPaginator(c, &iam.ListAttachedRolePoliciesInput{RoleName: aws.String(name)})
+	for attached.HasMorePages() {
+		pg, err := attached.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, ap := range pg.AttachedPolicies {
+			doc, err := policyDoc(ctx, c, ap.PolicyArn)
+			if err != nil {
+				return nil, err
+			}
+			if err := add(aws.ToString(ap.PolicyName), doc); err != nil {
+				return nil, err
+			}
+		}
+	}
+	inline := iam.NewListRolePoliciesPaginator(c, &iam.ListRolePoliciesInput{RoleName: aws.String(name)})
+	for inline.HasMorePages() {
+		pg, err := inline.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, pn := range pg.PolicyNames {
+			rp, err := c.GetRolePolicy(ctx, &iam.GetRolePolicyInput{RoleName: aws.String(name), PolicyName: aws.String(pn)})
+			if err != nil {
+				return nil, err
+			}
+			if err := add(pn+" (inline)", aws.ToString(rp.PolicyDocument)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	blast.Sort(out)
 	return out, nil
 }
 
@@ -248,7 +345,8 @@ func ecsServices(ctx context.Context, c *ecs.Client, region string, r *integrati
 						}
 						out = append(out, integration.Target{
 							Kind: "aws-ecs-service", Name: name, Ref: aws.ToString(svc.ServiceArn), Signals: signals, Findings: findings,
-							Attributes: map[string]any{"region": region, "cluster": cluster, "task_definition": aws.ToString(svc.TaskDefinition), "images": images, "launch_type": string(svc.LaunchType)},
+							Attributes: map[string]any{"region": region, "cluster": cluster, "task_definition": aws.ToString(svc.TaskDefinition), "images": images, "launch_type": string(svc.LaunchType),
+								"role": aws.ToString(td.TaskDefinition.TaskRoleArn)},
 						})
 					}
 				}

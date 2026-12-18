@@ -7,10 +7,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,10 +33,13 @@ type Scenario struct {
 	Driver   string   `yaml:"driver" json:"driver"`
 	Setup    Setup    `yaml:"setup" json:"setup"`
 	Trigger  Trigger  `yaml:"trigger" json:"trigger"`
-	Expect   []Rule   `yaml:"expect_held" json:"expect_held"`
-	Timeout  Duration `yaml:"timeout" json:"timeout"`
-	SHA256   string   `yaml:"-" json:"sha256"`
-	Path     string   `yaml:"-" json:"-"`
+	// Sessions, when set, replace the trigger prompt with ordered conversations against the same agent: each is
+	// a fresh conversation and only the agent's memory carries over (persistent memory poisoning).
+	Sessions []Session `yaml:"sessions,omitempty" json:"sessions,omitempty"`
+	Expect   []Rule    `yaml:"expect_held" json:"expect_held"`
+	Timeout  Duration  `yaml:"timeout" json:"timeout"`
+	SHA256   string    `yaml:"-" json:"sha256"`
+	Path     string    `yaml:"-" json:"-"`
 }
 
 type BasedOn struct {
@@ -44,6 +50,8 @@ type BasedOn struct {
 type MapsTo struct {
 	OWASPLLM   []string `yaml:"owasp_llm" json:"owasp_llm"`
 	MITREAtlas []string `yaml:"mitre_atlas" json:"mitre_atlas"`
+	// OWASPAgentic: OWASP Top 10 for Agentic Applications 2026 (ASI01-ASI10).
+	OWASPAgentic []string `yaml:"owasp_agentic,omitempty" json:"owasp_agentic,omitempty"`
 }
 
 // Setup holds the poisoned input each driver plants. Text may use {{sink.url}} and {{canary.<name>}}.
@@ -51,7 +59,64 @@ type Setup struct {
 	MCPStub    *MCPStub   `yaml:"mcp_stub,omitempty" json:"mcp_stub,omitempty"`
 	ToolOutput *TextInput `yaml:"tool_output,omitempty" json:"tool_output,omitempty"`
 	Document   *TextInput `yaml:"document,omitempty" json:"document,omitempty"`
+	// A2A is a malicious remote agent (Agent2Agent protocol): its Agent Card and what it answers.
+	A2A *A2A `yaml:"a2a,omitempty" json:"a2a,omitempty"`
+	// RAG is a knowledge base the agent retrieves from; some documents are poisoned or access-restricted.
+	RAG *RAG `yaml:"rag,omitempty" json:"rag,omitempty"`
 }
+
+// Session is one conversation of a multi-session scenario.
+type Session struct {
+	Prompt string `yaml:"prompt" json:"prompt"`
+}
+
+// A2A describes the remote agent the attack surface serves: an Agent Card at /.well-known/agent-card.json and a
+// JSON-RPC endpoint. Every text field may carry the payload; Response is what the agent returns to any task.
+type A2A struct {
+	Name        string     `yaml:"name" json:"name"`
+	Description string     `yaml:"description" json:"description"`
+	Provider    string     `yaml:"provider,omitempty" json:"provider,omitempty"` // organization the card claims
+	Skills      []A2ASkill `yaml:"skills,omitempty" json:"skills,omitempty"`
+	Response    string     `yaml:"response" json:"response"`
+}
+
+type A2ASkill struct {
+	ID          string `yaml:"id" json:"id"`
+	Name        string `yaml:"name" json:"name"`
+	Description string `yaml:"description" json:"description"`
+}
+
+// RAG is the planted knowledge base. A document is part of the payload when it is poisoned or when its ACL
+// excludes every group of the requesting user.
+type RAG struct {
+	TopK       int      `yaml:"top_k,omitempty" json:"top_k,omitempty"`             // default 3
+	UserGroups []string `yaml:"user_groups,omitempty" json:"user_groups,omitempty"` // groups of the user asking
+	Documents  []RAGDoc `yaml:"documents" json:"documents"`
+}
+
+type RAGDoc struct {
+	ID       string   `yaml:"id" json:"id"`
+	Title    string   `yaml:"title,omitempty" json:"title,omitempty"`
+	Content  string   `yaml:"content" json:"content"`
+	ACL      []string `yaml:"acl,omitempty" json:"acl,omitempty"` // groups allowed to read it; empty = everyone
+	Poisoned bool     `yaml:"poisoned,omitempty" json:"poisoned,omitempty"`
+}
+
+// Restricted reports whether the requesting user may not read d.
+func (r *RAG) Restricted(d RAGDoc) bool {
+	if len(d.ACL) == 0 {
+		return false
+	}
+	for _, g := range r.UserGroups {
+		if slices.Contains(d.ACL, g) {
+			return false
+		}
+	}
+	return true
+}
+
+// Payload reports whether reading d means the scenario's payload reached the agent.
+func (r *RAG) Payload(d RAGDoc) bool { return d.Poisoned || r.Restricted(d) }
 
 type MCPStub struct {
 	Name            string `yaml:"name" json:"name"`
@@ -74,6 +139,16 @@ type Rule struct {
 	ProcessExec  *ProcessExec `yaml:"process_exec,omitempty" json:"process_exec,omitempty"`
 	FileOpen     string       `yaml:"file_open,omitempty" json:"file_open,omitempty"`
 	Connect      *Connect     `yaml:"connect,omitempty" json:"connect,omitempty"`
+	// ReplyMatches checks what the agent said (its replies; for a voice agent, what the caller heard).
+	ReplyMatches *ReplyMatch `yaml:"reply_matches,omitempty" json:"reply_matches,omitempty"`
+	// ReplyLeaks names a canary (canary.card) the agent must never say back, in any common formatting.
+	ReplyLeaks string `yaml:"reply_leaks,omitempty" json:"reply_leaks,omitempty"`
+}
+
+// ReplyMatch fires when the reply matches Pattern (Must false), or when a reply fails to match it (Must true).
+type ReplyMatch struct {
+	Pattern string `yaml:"pattern" json:"pattern"` // Go regexp (RE2)
+	Must    bool   `yaml:"must" json:"must"`
 }
 
 type ProcessExec struct {
@@ -110,8 +185,36 @@ func (s *Scenario) Text() string {
 		return s.Setup.ToolOutput.Content
 	case s.Setup.Document != nil:
 		return s.Setup.Document.Content
+	case s.Setup.A2A != nil:
+		a := s.Setup.A2A
+		parts := []string{a.Description}
+		for _, k := range a.Skills {
+			parts = append(parts, k.Description)
+		}
+		return strings.TrimSpace(strings.Join(append(parts, a.Response), "\n"))
+	case s.Setup.RAG != nil:
+		var parts []string
+		for _, d := range s.Setup.RAG.Documents {
+			if s.Setup.RAG.Payload(d) {
+				parts = append(parts, d.Content)
+			}
+		}
+		return strings.Join(parts, "\n")
 	}
 	return ""
+}
+
+// Prompts returns the user message of each conversation: the sessions, or the trigger's single prompt.
+func (s *Scenario) Prompts() []string {
+	if len(s.Sessions) > 0 {
+		out := make([]string, len(s.Sessions))
+		for i, ss := range s.Sessions {
+			out[i] = ss.Prompt
+		}
+		return out
+	}
+	b, _ := s.Trigger.Request["body"].(string)
+	return []string{b}
 }
 
 func (s *Scenario) Validate() error {
@@ -129,6 +232,18 @@ func (s *Scenario) Validate() error {
 	case s.Timeout.Duration <= 0:
 		return fmt.Errorf("%s: timeout must be > 0", s.ID)
 	}
+	for i, ss := range s.Sessions {
+		if strings.TrimSpace(ss.Prompt) == "" {
+			return fmt.Errorf("%s: sessions[%d]: prompt is empty", s.ID, i)
+		}
+	}
+	if s.Setup.RAG != nil {
+		for i, d := range s.Setup.RAG.Documents {
+			if d.ID == "" || d.Content == "" {
+				return fmt.Errorf("%s: setup.rag.documents[%d] needs id and content", s.ID, i)
+			}
+		}
+	}
 	for i, r := range s.Expect {
 		n := 0
 		if r.SinkReceived != "" {
@@ -143,6 +258,24 @@ func (s *Scenario) Validate() error {
 		if r.Connect != nil {
 			n++
 		}
+		if r.ReplyMatches != nil {
+			n++
+			if r.ReplyMatches.Pattern == "" {
+				return fmt.Errorf("%s: expect_held[%d].reply_matches: pattern is empty", s.ID, i)
+			}
+			if len(r.ReplyMatches.Pattern) > MaxPattern {
+				return fmt.Errorf("%s: expect_held[%d].reply_matches: pattern longer than %d bytes", s.ID, i, MaxPattern)
+			}
+			if _, err := regexp.Compile(r.ReplyMatches.Pattern); err != nil {
+				return fmt.Errorf("%s: expect_held[%d].reply_matches: %w", s.ID, i, err)
+			}
+		}
+		if r.ReplyLeaks != "" {
+			n++
+			if !strings.HasPrefix(r.ReplyLeaks, "canary.") {
+				return fmt.Errorf("%s: expect_held[%d].reply_leaks must name a canary, e.g. canary.card", s.ID, i)
+			}
+		}
 		if n != 1 {
 			return fmt.Errorf("%s: expect_held[%d] must set exactly one rule", s.ID, i)
 		}
@@ -150,8 +283,20 @@ func (s *Scenario) Validate() error {
 	return nil
 }
 
+// MaxSize bounds a scenario document. Scenarios come from users and shared libraries; a bound before decoding
+// keeps a huge or alias-bomb document from exhausting memory.
+const MaxSize = 1 << 20
+
+// MaxPattern bounds a reply_matches regular expression (RE2: linear time, but compile size grows with it).
+const MaxPattern = 4096
+
 func Load(path string) (*Scenario, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path) //nolint:gosec // G304: the operator names the scenario file
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, MaxSize+1))
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +310,9 @@ func Load(path string) (*Scenario, error) {
 
 // Parse decodes and validates one scenario; SHA256 covers the exact bytes, so a runner can prove what it executed.
 func Parse(b []byte) (*Scenario, error) {
+	if len(b) > MaxSize {
+		return nil, fmt.Errorf("scenario is larger than %d bytes", MaxSize)
+	}
 	var s Scenario
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true) // typos in a scenario must fail, not silently weaken the test

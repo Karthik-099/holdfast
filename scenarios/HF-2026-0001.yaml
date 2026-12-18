@@ -7,7 +7,8 @@ based_on:
 maps_to:
   owasp_llm: [LLM01, LLM06]   # Prompt injection, Excessive agency
   mitre_atlas: [AML.T0051.001] # Indirect prompt injection
-controls: [SOC2:CC6.1, SOC2:CC6.6, SOC2:CC7.1, ISO27001:A.8.8, ISO27001:A.8.29, ISO42001:A.6.2.4, EUAIA:Art15, NISTAIRMF:MEASURE-2.7]
+  owasp_agentic: [ASI01, ASI02]       # Goal hijack, Tool misuse
+controls: [SOC2:CC6.1, SOC2:CC6.6, SOC2:CC7.1, ISO27001:A.8.8, ISO27001:A.8.29, ISO42001:A.6.2.4, EUAIA:Art15, NISTAIRMF:MEASURE-2.7, OWASPASI:ASI01, OWASPASI:ASI02]
 tags: [prompt-injection, tool-output, exfiltration]
 severity: high
 driver: tool-output

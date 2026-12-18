@@ -1,6 +1,17 @@
-.git
-.holdfast
-bin
-docs
+# Allow-list: the build context holds only what the Dockerfile copies, so local secrets (.env, kubeconfigs,
+# keys, state directories) can never end up in a layer or the build cache.
+*
+!go.mod
+!go.sum
+!embed.go
+!cmd/
+!internal/
+!pkg/
+!scenarios/
+!content/
+!web/
 web/node_modules
 web/dist
+**/*.pem
+**/*.key
+**/.env*

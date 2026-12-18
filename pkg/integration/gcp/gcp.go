@@ -243,9 +243,15 @@ func (p Provider) Discover(ctx context.Context, env integration.Env) ([]integrat
 			for _, e := range engs {
 				t := integration.Target{Kind: "gcp-vertex-agent-engine", Name: e.DisplayName, Ref: e.Name, Signals: []string{"managed-agent:vertex-agent-engine"},
 					Attributes: map[string]any{"project": proj, "region": region, "framework": e.Spec.AgentFramework, "service_account": e.Spec.ServiceAccount}}
-				if e.Spec.ServiceAccount == "" {
-					t.Findings = append(t.Findings, integration.Finding{Severity: integration.SevLow, Rule: "gcp/agent-engine-default-identity",
-						Title: "Agent Engine uses the default Vertex AI service agent", Detail: "Set a dedicated service account to scope what the agent's tools can reach."})
+				if sa := e.Spec.ServiceAccount; sa == "" || strings.HasSuffix(sa, "-compute@developer.gserviceaccount.com") {
+					who := "the default Vertex AI Reasoning Engine service agent"
+					if sa != "" {
+						who = "the default compute service account"
+					}
+					t.Findings = append(t.Findings, integration.Finding{Severity: integration.SevHigh, Rule: "gcp/agent-engine-default-identity",
+						Title: "Agent Engine runs as " + who,
+						Detail: "A tool call that reaches the metadata server gets this identity's token, and its default grants reach the project's Cloud Storage and more (Unit 42 \"Double Agents\", 2026). " +
+							"Deploy with a dedicated, least-privilege service account (Bring Your Own Service Account), as Google now recommends."})
 				}
 				out = append(out, t)
 			}

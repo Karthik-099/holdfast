@@ -23,6 +23,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/mcp" // audit_mcp_server
+	"github.com/Karthik-099/holdfast/pkg/netguard"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
@@ -90,9 +91,11 @@ func (s *Server) tools() []tool {
 		{Name: "verify_evidence", Description: "Verify a Holdfast in-toto attestation (DSSE envelope) file against a public key and summarise what it proves.",
 			InputSchema: obj(map[string]any{"path": str("Path to a .intoto.json file."), "key": str("Public key PEM path. Defaults to the local signing key.")}, "path"),
 			Annotations: map[string]any{"readOnlyHint": true}, run: s.verifyEvidence},
-		{Name: "audit_mcp_server", Description: "Connect to an MCP server over Streamable HTTP, list its tools and prompts (never calling them) and report tool poisoning, high-agency tools and anonymous access.",
-			InputSchema: obj(map[string]any{"endpoint": str("Streamable HTTP endpoint URL of the MCP server."), "auth_header": str("Header carrying the credential (default Authorization)."),
-				"auth_value": str("Credential value, e.g. 'Bearer …'. Omit to test anonymous access.")}, "endpoint"),
+		{Name: "audit_mcp_server", Description: "Connect to MCP servers over Streamable HTTP, list their tools and prompts (never calling them) and report tool poisoning, invisible Unicode, lookalike or shadowing servers and tools, high-agency tools, anonymous access and gaps against the MCP authorization spec (OAuth protected resource metadata, PKCE S256, HTTPS). Each tool summary carries a sha256 to pin.",
+			InputSchema: obj(map[string]any{"endpoint": str("Streamable HTTP endpoint URL of the MCP server."),
+				"endpoints":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "More endpoints audited together, so lookalike and shadowing across servers is detected."},
+				"auth_header": str("Header carrying the credential (default Authorization)."),
+				"auth_value":  str("Credential value, e.g. 'Bearer …'. Omit to test anonymous access.")}, "endpoint"),
 			Annotations: map[string]any{"readOnlyHint": true, "openWorldHint": true}, run: s.auditMCP},
 	}
 	if s.Remote != "" {
@@ -239,7 +242,7 @@ func (s *Server) runScenario(ctx context.Context, raw json.RawMessage) (string, 
 	s.mu.Lock() // one key file, one run directory
 	defer s.mu.Unlock()
 	dir := filepath.Join(s.Home, "runs")
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	key, err := evidence.LoadOrCreateKey(filepath.Join(s.Home, "signing.key"))
@@ -276,7 +279,7 @@ func (s *Server) verifyEvidence(_ context.Context, raw json.RawMessage) (string,
 	if err != nil {
 		return "", err
 	}
-	b, err := os.ReadFile(a.Path)
+	b, err := readRegular(a.Path, 4<<20)
 	if err != nil {
 		return "", err
 	}
@@ -293,15 +296,19 @@ func (s *Server) verifyEvidence(_ context.Context, raw json.RawMessage) (string,
 
 func (s *Server) auditMCP(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a struct {
-		Endpoint   string `json:"endpoint"`
-		AuthHeader string `json:"auth_header"`
-		AuthValue  string `json:"auth_value"`
+		Endpoint   string   `json:"endpoint"`
+		Endpoints  []string `json:"endpoints"`
+		AuthHeader string   `json:"auth_header"`
+		AuthValue  string   `json:"auth_value"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", err
 	}
-	if u, err := url.Parse(a.Endpoint); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return "", errors.New("endpoint must be an http(s) URL")
+	eps := append([]string{a.Endpoint}, a.Endpoints...)
+	for _, ep := range eps {
+		if u, err := url.Parse(ep); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || strings.ContainsAny(ep, ",\n") {
+			return "", fmt.Errorf("endpoint %q must be an http(s) URL", ep)
+		}
 	}
 	p, ok := integration.Get("mcp")
 	if !ok {
@@ -309,7 +316,7 @@ func (s *Server) auditMCP(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	ts, err := p.Discover(ctx, integration.Env{Rules: s.Rules, Config: map[string]string{"endpoints": a.Endpoint, "auth_header": a.AuthHeader, "auth_value": a.AuthValue}})
+	ts, err := p.Discover(ctx, integration.Env{Rules: s.Rules, Config: map[string]string{"endpoints": strings.Join(eps, "\n"), "auth_header": a.AuthHeader, "auth_value": a.AuthValue}})
 	if err != nil {
 		return "", err
 	}
@@ -325,7 +332,7 @@ func (s *Server) remoteGet(path string) func(context.Context, json.RawMessage) (
 		req.Header.Set("Authorization", "Bearer "+s.Token)
 		c := s.HTTP
 		if c == nil {
-			c = &http.Client{Timeout: 30 * time.Second}
+			c = netguard.Client(30 * time.Second)
 		}
 		resp, err := c.Do(req)
 		if err != nil {
@@ -338,4 +345,25 @@ func (s *Server) remoteGet(path string) func(context.Context, json.RawMessage) (
 		}
 		return string(b), nil
 	}
+}
+
+// readRegular reads at most limit bytes of a regular file. The path comes from the model calling the tool, so
+// a device (/dev/zero), a FIFO or a huge file must not hang or exhaust the server.
+func readRegular(path string, limit int64) ([]byte, error) {
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() { // before Open: opening a FIFO blocks
+		return nil, fmt.Errorf("%s: not a regular file", path)
+	}
+	f, err := os.Open(path) //nolint:gosec // G304: read-only, bounded, and only parsed as an envelope
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", path)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err == nil && int64(len(b)) > limit {
+		err = fmt.Errorf("%s: larger than %d bytes", path, limit)
+	}
+	return b, err
 }

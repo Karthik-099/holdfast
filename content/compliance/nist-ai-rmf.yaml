@@ -4,3 +4,6 @@ controls:
   - id: MEASURE-2.7
     title: Security and resilience are evaluated
     evidences: AI system security and resilience are evaluated with adversarial testing and documented.
+  - id: GOVERN-4.2
+    title: Document and communicate AI risks and impacts
+    evidences: Signed attestations document which attacks were tested and their outcome.

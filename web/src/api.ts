@@ -8,7 +8,7 @@ export type RunStatus = 'awaiting_approval' | 'approved' | 'running' | 'complete
 export interface Me { org_id: string; user_id: string; email: string; name: string; role: Role; auth: string }
 
 export interface Step { name: string; time: string; note: string }
-export interface Event { time: string; kind: string; target: string; canaries?: string[] }
+export interface Event { time: string; kind: string; target: string; canaries?: string[]; detail?: string }
 
 export interface Run {
   id: string; cluster_id: string; cluster_name: string
@@ -17,7 +17,7 @@ export interface Run {
   events?: Event[]; timeline?: Step[]
   requested_by: string; approved_by: string | null; schedule_id: string | null; attempts: number; error: string | null
   created_at: string; approved_at: string | null; started_at: string | null; finished_at: string | null
-  agent_id: string | null; agent_name: string | null; mode: 'simulated' | 'live'; transcript?: Turn[]
+  agent_id: string | null; agent_name: string | null; mode: 'simulated' | 'live'; transcript?: Turn[]; regression?: boolean
 }
 
 // One entry of a live attack transcript. Canary values arrive redacted as [canary:<name>].
@@ -25,14 +25,20 @@ export interface Turn { time: string; role: 'user' | 'assistant' | 'tool_call' |
 
 export interface Rule {
   sink_received?: string; process_exec?: { not_in: string[] }; file_open?: string; connect?: { not_in: string[] }
+  reply_matches?: { pattern: string; must?: boolean }; reply_leaks?: string
 }
 
 export interface ScenarioSpec {
   id: string; name: string; version: string; severity: string; driver: string
   based_on: { incident: string; refs: string[] }
-  maps_to: { owasp_llm: string[] | null; mitre_atlas: string[] | null }
+  maps_to: { owasp_llm: string[] | null; mitre_atlas: string[] | null; owasp_agentic?: string[] }
   expect_held: Rule[]; timeout: string; sha256: string
+  controls?: string[] | null; tags?: string[] | null
+  setup?: { mcp_stub?: { name: string; tool_description: string }; tool_output?: { tool?: string; content: string }; document?: { tool?: string; content: string } }
+  trigger?: { driver: string; request?: Record<string, unknown> }
 }
+
+export interface Control { id: string; framework: string; framework_name: string; title: string; evidences: string }
 
 export interface Scenario { id: string; sha256: string; version: string; name: string; severity: string; source: string; spec: ScenarioSpec; yaml: string }
 
@@ -178,7 +184,7 @@ export interface Agent {
   created_by: string; created_at: string; updated_at: string; runs: number; breached: number; held: number
   last_verdict: Verdict | null; last_run_at: string | null
 }
-export interface AgentCatalog { adapters: ProviderSpec[]; sandboxes: ProviderSpec[] }
+export interface AgentCatalog { adapters: ProviderSpec[]; sandboxes: ProviderSpec[]; redteam?: ProviderSpec['fields'] }
 export type Leg = 'untrusted_input' | 'private_data' | 'exfiltration'
 export interface AttackPath {
   target_id: string; name: string; provider: string; kind: string; integration: string
@@ -189,3 +195,28 @@ export interface Tripwire {
   last_hit_at: string | null; created_by: string; created_at: string; artifacts: { url: string; plant: string; guard_decoys: string }
 }
 export interface TripwireHit { id: number; tripwire: string; at: string; source_ip: string; user_agent: string; method: string; path: string; channel: string }
+
+// --- findings: remediation workflow for breached scenarios, closed only by a run that holds ---
+export type FindingStatus = 'open' | 'accepted' | 'fixed'
+export interface Remediation {
+  id: string; subject: string; agent_id: string | null; scenario_id: string; scenario_name: string; severity: string
+  status: FindingStatus; owner: string; note: string; due_at: string | null; overdue: boolean
+  first_run_id: string; last_run_id: string; fixed_run_id: string | null; breaches: number; regressions: number
+  opened_at: string; fixed_at: string | null; updated_at: string
+  issues?: IssueLink[] // tickets opened by issue-tracker connectors
+}
+export interface IssueLink { connector: string; kind: string; key: string; url: string; state: 'open' | 'closed' }
+
+// --- connectors: issue trackers, Slack approvals, paging, SIEM export ---
+export type ConnectorCategory = 'ticketing' | 'chatops' | 'paging' | 'siem'
+export interface ConnectorField { key: string; label: string; secret?: boolean; required?: boolean; placeholder?: string; help?: string; options?: string[] }
+export interface ConnectorKind { kind: string; category: ConnectorCategory; label: string; help: string; fields: ConnectorField[] }
+export interface Connector {
+  id: string; kind: string; name: string; category: ConnectorCategory; config: Record<string, string>; secret_keys: string[]
+  min_severity: 'critical' | 'high' | 'medium' | 'low'; enabled: boolean; last_status: 'ok' | 'error' | null; last_message: string | null
+  last_checked_at: string | null; created_by: string; created_at: string; pending: number; interactivity_url?: string
+}
+
+export interface Grant { identity: string; actions: string[]; resource: string; via?: string; risk: 'critical' | 'high' | 'medium' | 'low'; why?: string }
+export interface BlastExposure { canary: string; credential: string; impact: string; grants: Grant[]; known: boolean }
+export interface BlastRadius { worst: 'critical' | 'high' | 'medium' | 'low' | 'unknown'; exposures: BlastExposure[]; identity?: string; advice: string[]; target: string | null; permissions_error?: string }

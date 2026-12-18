@@ -1,0 +1,9 @@
+# holdfast run --approve --agent examples/agents/sse-endpoint.yaml
+# An agent that streams its answer as Server-Sent Events (OpenAI-style deltas).
+name: streaming-agent
+adapter: http-endpoint
+config:
+  url: https://agent.staging.acme.example/v1/chat/completions
+  body_template: '{"model": "support", "stream": true, "messages": [{"role": "user", "content": {{prompt}}}]}'
+  response_path: choices.0.delta.content
+  auth_header: "Authorization: Bearer ${AGENT_TOKEN}"

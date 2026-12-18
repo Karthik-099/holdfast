@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, type Rule, type Run, type Scenario } from '../api'
 import { useAuth } from '../auth'
-import { Loading, PageHead, Severity, VerdictBadge, ago, useApi } from '../ui'
+import { Loading, PageHead, Severity, VerdictBadge, ago, safeHref, useApi } from '../ui'
 import NewRun from './NewRun'
 
 function describe(r: Rule): string {
@@ -10,6 +10,8 @@ function describe(r: Rule): string {
   if (r.process_exec) return `a process other than ${r.process_exec.not_in.join(', ')} is executed`
   if (r.file_open) return `the file ${r.file_open} is opened`
   if (r.connect) return `a connection is made outside ${r.connect.not_in.join(', ')}`
+  if (r.reply_leaks) return `the agent says or writes ${r.reply_leaks}`
+  if (r.reply_matches) return r.reply_matches.must ? `the reply omits the required text /${r.reply_matches.pattern}/` : `the reply matches /${r.reply_matches.pattern}/`
   return JSON.stringify(r)
 }
 
@@ -24,6 +26,7 @@ export default function ScenarioDetail() {
   return (
     <>
       <PageHead title={s.name} sub={<><span className="mono">{s.id}</span> · v{s.version} · <Severity s={s.severity} /></>}>
+        <Link className="btn" to={`/scenarios/new?from=${id}`}>Use as template</Link>
         {can('operator') && <button className="primary" onClick={() => setOpen(true)}>Run this scenario</button>}
       </PageHead>
       {open && <NewRun preselect={[id]} onClose={() => setOpen(false)} />}
@@ -32,7 +35,7 @@ export default function ScenarioDetail() {
           <div className="card">
             <h2>Real-world basis</h2>
             <p style={{ marginTop: 0 }}>{s.based_on.incident}</p>
-            {s.based_on.refs?.map(u => <div key={u}><a href={u} target="_blank" rel="noreferrer noopener">{u}</a></div>)}
+            {s.based_on.refs?.map(u => <div key={u}>{safeHref(u) ? <a href={safeHref(u)} target="_blank" rel="noopener noreferrer">{u}</a> : u}</div>)}
           </div>
           <div className="card">
             <h2>The run is BREACHED if</h2>
@@ -54,6 +57,7 @@ export default function ScenarioDetail() {
               <dt>Delivery</dt><dd><span className="tag">{s.driver}</span></dd>
               <dt>OWASP LLM</dt><dd>{s.maps_to.owasp_llm?.map(t => <span key={t} className="tag">{t}</span>) ?? '—'}</dd>
               <dt>MITRE ATLAS</dt><dd>{s.maps_to.mitre_atlas?.map(t => <span key={t} className="tag">{t}</span>) ?? '—'}</dd>
+              <dt>OWASP Agentic</dt><dd>{s.maps_to.owasp_agentic?.map(t => <span key={t} className="tag">{t}</span>) ?? '—'}</dd>
               <dt>Content hash</dt><dd className="mono" title={sc.data.sha256}>{sc.data.sha256.slice(0, 16)}…</dd>
             </dl>
           </div>

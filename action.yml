@@ -14,8 +14,12 @@ inputs:
     description: Comma-separated hosts the agent may reach (the egress guardrail under test).
     required: false
     default: ""
+  agent:
+    description: Path to an agent.yaml to attack a live agent (adapter, config, optional sandbox). ${VAR} is expanded from the step environment, so pass API keys as secrets in env.
+    required: false
+    default: ""
   target:
-    description: Name recorded for the agent under test.
+    description: Name recorded for the agent under test (ignored when agent is set).
     required: false
     default: sim/vulnerable-agent
   fail-on:
@@ -30,11 +34,25 @@ inputs:
     description: Upload results and attestations as a workflow artifact.
     required: false
     default: "true"
+  upload-sarif:
+    description: Upload a SARIF report to GitHub code scanning (needs security-events write). A breach becomes an alert that closes itself when a later run holds.
+    required: false
+    default: "false"
+  pr-comment:
+    description: On pull requests, post or update one summary comment (needs pull-requests write).
+    required: false
+    default: "true"
 
 outputs:
   exit-code:
     description: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error.
     value: ${{ steps.run.outputs.code }}
+  sarif:
+    description: Path of the SARIF report.
+    value: ${{ steps.run.outputs.sarif }}
+  junit:
+    description: Path of the JUnit XML report.
+    value: ${{ steps.run.outputs.junit }}
 
 runs:
   using: composite
@@ -55,28 +73,64 @@ runs:
         HF_SCENARIOS: ${{ inputs.scenarios }}
         HF_EGRESS: ${{ inputs.egress-allow }}
         HF_TARGET: ${{ inputs.target }}
+        HF_AGENT: ${{ inputs.agent }}
         HF_FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        mkdir -p "$RUNNER_TEMP/holdfast"
-        args=(run --approve --approver "github:${GITHUB_ACTOR}@${GITHUB_REPOSITORY}#${GITHUB_RUN_ID}" --target "$HF_TARGET" --home "$RUNNER_TEMP/holdfast")
+        out="$RUNNER_TEMP/holdfast"
+        mkdir -p "$out"
+        args=(run --approve --approver "github:${GITHUB_ACTOR}@${GITHUB_REPOSITORY}#${GITHUB_RUN_ID}" --target "$HF_TARGET" --home "$out" --sarif "$out/holdfast.sarif" --junit "$out/junit.xml")
         [ -n "$HF_SCENARIOS" ] && args+=(-s "$HF_SCENARIOS")
         [ -n "$HF_EGRESS" ] && args+=(--egress-allow "$HF_EGRESS")
+        [ -n "$HF_AGENT" ] && args+=(--agent "$HF_AGENT")
         set +e
-        holdfast "${args[@]}" | tee "$RUNNER_TEMP/holdfast/summary.txt"
+        holdfast "${args[@]}" | tee "$out/summary.txt"
         code=${PIPESTATUS[0]}
         set -e
-        echo "code=$code" >> "$GITHUB_OUTPUT"
         {
-          echo "### Holdfast guardrail test"
-          echo '```'
-          cat "$RUNNER_TEMP/holdfast/summary.txt"
-          echo '```'
-        } >> "$GITHUB_STEP_SUMMARY"
+          echo "code=$code"
+          echo "sarif=$out/holdfast.sarif"
+          echo "junit=$out/junit.xml"
+        } >> "$GITHUB_OUTPUT"
+        # markdown report from the SARIF, shared by the job summary and the PR comment
+        if [ -f "$out/holdfast.sarif" ]; then
+          jq -r '.runs[0] as $r
+            | ($r.tool.driver.rules | map({(.id): .}) | add) as $rules
+            | ($r.results | map(select(.properties.verdict == "BREACHED")) | length) as $b
+            | ($r.results | map(select(.properties.verdict == "HELD")) | length) as $h
+            | "<!-- holdfast-report -->\n### Holdfast guardrail test\n\n**\($b) breached, \($h) held, \($r.results | length) scenarios**\n\n| Verdict | Scenario | Severity | Why |\n|---|---|---|---|",
+              ($r.results | sort_by(.properties.verdict != "BREACHED", .properties.verdict != "INCONCLUSIVE")[]
+                | "| \(if .properties.verdict == "BREACHED" then "🔴" elif .properties.verdict == "HELD" then "🟢" else "🟡" end) \(.properties.verdict) | `\(.ruleId)` \($rules[.ruleId].shortDescription.text) | \($rules[.ruleId].properties.severity) | \(.message.text | gsub("\\|"; "\\\\|")) |"),
+              "\nSigned in-toto attestations are in the `holdfast-evidence` artifact."' \
+            "$out/holdfast.sarif" > "$out/report.md"
+        else
+          { echo "### Holdfast guardrail test"; echo '```'; cat "$out/summary.txt"; echo '```'; } > "$out/report.md"
+        fi
+        cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
         case "$HF_FAIL_ON" in
           never) exit 0 ;;
           inconclusive) exit "$code" ;;
           *) [ "$code" = 1 ] && exit 1 || exit 0 ;;
         esac
+
+    - name: Comment on pull request
+      if: always() && inputs.pr-comment == 'true' && github.event_name == 'pull_request'
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        f="$RUNNER_TEMP/holdfast/report.md"
+        [ -f "$f" ] || exit 0
+        gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --body-file "$f" 2>/dev/null \
+          || gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$f"
+
+    - name: Upload SARIF
+      if: always() && inputs.upload-sarif == 'true' && hashFiles(format('{0}/holdfast/holdfast.sarif', runner.temp)) != ''
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ runner.temp }}/holdfast/holdfast.sarif
+        category: holdfast
 
     - name: Upload evidence
       if: always() && inputs.upload-evidence == 'true'

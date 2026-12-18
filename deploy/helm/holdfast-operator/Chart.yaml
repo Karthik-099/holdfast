@@ -1,0 +1,6 @@
+apiVersion: v2
+name: holdfast-operator
+description: Holdfast operator. AgentTest resources request attack runs when an agent workload changes or on a schedule (each run still needs a human approver in Holdfast); optional OPA Gatekeeper external data provider for the deployment gate.
+type: application
+version: 0.1.0
+appVersion: "dev"

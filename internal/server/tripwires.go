@@ -60,6 +60,7 @@ func (s *Server) artifacts(t *Tripwire) map[string]string {
 	return out
 }
 
+//nolint:gosec // G101: a SQL column list, not a credential
 const tripwireSelect = `SELECT id::text, name, kind, token, placement, enabled, hits, last_hit_at, created_by, created_at FROM tripwires`
 
 func (s *Server) listTripwires(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -221,6 +222,10 @@ func (s *Server) recordTripwire(ctx context.Context, token string, r *http.Reque
 		payload, _ := json.Marshal(map[string]any{"type": "holdfast.tripwire.triggered", "tripwire": name, "tripwire_id": id,
 			"source_ip": ip, "user_agent": ua, "method": r.Method, "path": truncate(path, 200), "at": time.Now().UTC()})
 		if _, err := tx.Exec(ctx, `INSERT INTO outbox (org_id, notifier_id, payload) SELECT org_id, id, $2 FROM notifiers WHERE org_id=$1 AND enabled`, org, payload); err != nil {
+			return err
+		}
+		if err := emitEvent(ctx, tx, org, &Event{Type: evTripwire, Severity: "critical", Summary: tripwireLine(name, ip, r.Method, truncate(path, 200)), Path: "/tripwires",
+			Actor: "tripwire", Data: map[string]any{"tripwire": name, "tripwire_id": id, "source_ip": ip, "user_agent": ua, "method": r.Method, "path": truncate(path, 200), "channel": channel}}); err != nil {
 			return err
 		}
 		return audit(ctx, tx, org, "tripwire", "tripwire.triggered", "tripwire/"+id, map[string]string{"source_ip": ip, "path": truncate(path, 200), "channel": channel})

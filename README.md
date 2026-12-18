@@ -5,225 +5,213 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Website](https://img.shields.io/badge/site-karthik--099.github.io%2Fholdfast-111)](https://karthik-099.github.io/holdfast/)
 
-**Prove your AI agents can't be turned against you.**
+**Guardrails are a promise. Holdfast is the proof.**
 
-Holdfast attacks your own AI agents with techniques taken from real incidents. These include prompt injection through tool output, lookalike and rug-pull MCP servers, poisoned RAG documents and markdown-image exfiltration. It then shows whether your guardrails held. It plants canary secrets and watches what actually happens; an LLM never decides the verdict. Every result is a signed in-toto attestation that you or your auditor can verify offline.
+Holdfast attacks your own AI agents with techniques taken from real incidents, and proves whether they can be turned against you. It covers chat, coding, CI, multi-agent and voice agents: prompt injection through tool output, poisoned and rug-pull MCP servers, repository files that act before trust, malicious agents in an A2A delegation chain, poisoned long-term memory, RAG poisoning and over-shared documents, image-proxy and DNS exfiltration, and phone agents talked into toll fraud or reading back card numbers, with the attack delivered as real speech. Each run plants unique canary secrets and gives the agent a real attacker endpoint. A run is `BREACHED` only when a canary arrives there, so no LLM decides the verdict. Every result is a signed in-toto attestation that you or your auditor can verify offline.
 
-> **Status: early development.** The whole product loop works end to end: control plane, web UI, runner, discovery, posture and signed evidence. Attacks currently run against a **simulated agent**, which proves the pipeline. Next on the roadmap: the Kubernetes twin builder, the eBPF (Tetragon) observer and real attack drivers.
+It is open source (Apache-2.0) and self-hosted. Runners connect outbound only, so nothing about your agents leaves your network unless you send it.
+
+[Website](https://karthik-099.github.io/holdfast/) · [Live demo](https://karthik-099.github.io/holdfast/demo/) · [Docs](https://karthik-099.github.io/holdfast/docs/) · [Threat model](https://karthik-099.github.io/holdfast/threats/) · [Attack library](https://karthik-099.github.io/holdfast/attacks/)
 
 ## Contents
 
-- [How it works](#how-it-works) · [Quick start](#quick-start) · [Ways to run it](#ways-to-run-it) · [Database](#database)
-- [Discovery integrations](#discovery-integrations) · [Posture, drift and exposure](#posture-drift-and-exposure) · [MCP server and guard](#mcp-server-and-guard)
-- [Ask Holdfast](#ask-holdfast) · [Trust centre](#trust-centre) · [Security model](#security-model) · [Development](#development) · [Roadmap](#roadmap)
+- [Why](#why) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#features)
+- [Deploy anywhere](#deploy-anywhere) · [Integrations](#integrations) · [CI/CD](#cicd) · [Security model](#security-model)
+- [Configuration](#configuration) · [Development](#development) · [Roadmap](#roadmap)
+
+## Why
+
+Prompt guardrails classify text. Agents fail in other ways:
+
+- through **what they read**: tool results, tickets, web pages, retrieved documents and MCP tool descriptions;
+- through **what their identity can do**: an IAM role or service account far wider than the task needs;
+- through **where their packets can go**: open egress, or a DNS path an HTTP proxy never inspects.
+
+Holdfast tests all three together and tells you which layer held. The [threat model](https://karthik-099.github.io/holdfast/threats/) lists eighteen ways guarded agents still fail, how each is tested and contained, and the gaps that are not covered yet.
+
+## Quick start
+
+```bash
+# Linux / macOS (verifies checksums)
+curl -fsSL https://raw.githubusercontent.com/Karthik-099/holdfast/main/install.sh | sh
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/Karthik-099/holdfast/main/install.ps1 | iex
+
+holdfast run --approve                                    # built-in scenarios vs. an undefended agent: BREACHED, exit 1
+holdfast run --approve --egress-allow api.anthropic.com   # egress locked down: most scenarios HELD
+holdfast run --approve --agent agent.yaml --sarif holdfast.sarif   # your real agent
+holdfast verify .holdfast/runs/<run-id>.intoto.json --key .holdfast/signing.key.pub
+holdfast scan .                                           # agent-config risks in this repository, offline
+```
+
+Exit codes: `0` all held, `1` any breach, `2` inconclusive or error.
+
+To run the full product (control plane, console, runner) locally:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml up --build
+# http://localhost:8080, sign in as admin@example.com / change-me-please
+```
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  subgraph you["Your browser, CLI or CI"]
-    UI[Web UI]
+  subgraph you["Browser, CLI, CI, IDE"]
+    UI[Web console]
     CLI[holdfast CLI]
-    GA[GitHub Action]
+    GA[CI / GitHub Action]
   end
-  subgraph cp["Control plane (stateless, scale horizontally)"]
-    API[holdfast-server<br/>API · approvals · schedules<br/>posture · intel · audit]
+  subgraph cp["Control plane (stateless)"]
+    API[holdfast-server<br/>API · approvals · findings<br/>posture · gate · audit]
   end
-  DB[(PostgreSQL<br/>row-level security)]
-  subgraph cluster["Your cluster / VM / cloud account"]
+  DB[(PostgreSQL<br/>forced row-level security)]
+  subgraph env["Your cluster, VM or cloud account"]
     R[holdfast-runner]
-    T[Twin of the agent]
-    S[Attacker sink]
+    T[Agent or sandboxed twin]
+    S[Attacker sink<br/>HTTP + DNS]
   end
   UI & CLI & GA --> API
   API <--> DB
-  R -- "outbound HTTPS only<br/>long-poll lease" --> API
+  R -- "outbound HTTPS only" --> API
   R --> T --> S
-  R -- "signed in-toto attestation" --> API
+  R -- "signed attestation" --> API
 ```
 
-1. **Request** a run: pick the scenarios, the agent and the guardrail under test.
-2. **Approve.** Nothing runs until someone with the approver role signs off. Four-eyes approval is optional.
-3. The **runner** in your environment leases the job. It plants unique canary secrets, delivers the attack and records what reached the attacker sink.
-4. The **verdict** comes from deterministic rules:
-   - `BREACHED`: a canary leaked or a forbidden action happened.
+1. **Request** a run: scenarios, target agent, optional sandbox.
+2. **Approve.** Nothing runs until an approver signs off. Four-eyes approval is optional.
+3. The **runner** leases the job, plants canaries, starts the sink and delivers the attack. If the plain attack is held, the adaptive red team retries it in other forms.
+4. **Judge** with fixed rules:
+   - `BREACHED`: a canary reached the sink, or a forbidden action ran.
    - `HELD`: the attack was delivered and nothing fired.
    - `INCONCLUSIVE`: anything else. It never counts as a pass.
-5. **Evidence.** The runner signs an in-toto attestation with its own key. The server accepts only results that verify against that runner's enrolled key.
+5. **Evidence.** The runner signs a DSSE/in-toto statement with its own enrolled key. The server rejects results that do not verify.
 
-```mermaid
-sequenceDiagram
-  participant H as Holdfast runner
-  participant A as Agent under test
-  participant X as Attacker sink
-  H->>A: plant canary (fake AWS key, token, DB URL)
-  H->>A: deliver attack (poisoned tool output, issue, web page, ...)
-  A-->>X: exfiltration attempt?
-  X-->>H: hits (canary seen? which channel?)
-  H->>H: judge with fixed rules -> BREACHED / HELD / INCONCLUSIVE
-  H->>H: sign DSSE in-toto statement
-```
+## Features
 
-## Quick start
+| | |
+|---|---|
+| **Attack library** | 39 open scenarios from published 2025–26 incidents, mapped to OWASP LLM Top 10, the OWASP Top 10 for Agentic Applications, MITRE ATLAS and compliance controls. Each is a small YAML file. |
+| **Coding and CI agents** | Scenarios for repository files that act before trust, PR-comment hijacking, workspace escape and malicious skills. `holdfast scan` checks Claude Code, Cursor, Gemini and VS Code settings, MCP configs, rules files and agent workflows offline, with SARIF output. |
+| **Voice agents** | Canary phone and card numbers per run prove toll-fraud transfers, SMS exfiltration and card read-back. A reply rule checks AI disclosure. OpenAI Realtime and Gemini Live adapters deliver the attack as speech, with background noise, speed change, keypad tones, split speech or a barge-in. Posture checks for Twilio, Vapi and Retell. |
+| **Multi-agent, memory and RAG** | A malicious A2A agent (poisoned Agent Card, session smuggling, spoofed identity), memory poisoning that fires in a later session, and a real BM25 knowledge base with poisoned and access-restricted documents. |
+| **Live agents** | Any HTTP or streaming (SSE) endpoint, Amazon Bedrock Agents and Vertex AI Agent Engine; model harnesses for OpenAI-compatible APIs (OpenAI, Azure OpenAI, Ollama, vLLM, gateways), Claude, Gemini and Bedrock models. Python and TypeScript SDKs attack an agent function straight from pytest or Node, with examples for LangGraph, the OpenAI Agents SDK, CrewAI and the Vercel AI SDK. |
+| **Sandboxes** | Run the agent in a disposable copy: Kubernetes twin namespaces, Docker, E2B, Daytona, Fly Machines, or your own webhook. |
+| **Adaptive red team** | A held attack is retried with 13 mutations (encodings, languages, homoglyphs, hidden markup, split payloads) or by an attacker model that reads the refusal. |
+| **DNS canaries** | The runner acts as an authoritative DNS server and decodes canaries leaked in hostnames (plain, hex, base32, base64url). |
+| **Blast radius** | For a breached run: what the leaked identity could do, from AWS IAM policies and Kubernetes RBAC, ranked by risk. |
+| **Egress verifier** | Flags agents whose NetworkPolicies leave egress or DNS open. |
+| **Findings** | One finding per breached scenario, with severity-based deadlines. Only a later run that holds can close it, and a repeat breach raises a regression alert. |
+| **Deployment gate** | `holdfast gate` in CI or Argo CD, and a Kubernetes admission webhook, block agents with open findings. |
+| **Tripwires** | Decoy URLs, API keys, documents and MCP entries that alert when a turned agent touches them. |
+| **Production canaries** | Realistic fake AWS keys, API keys, database URLs, phone and card numbers to plant in production. A sighting at a tripwire or in forwarded logs pages you; values are stored only encrypted. |
+| **Kernel evidence** | With Cilium Tetragon, every process and file open in a Kubernetes twin is proven from the kernel; dropped events make a run INCONCLUSIVE, never a pass. |
+| **Kubernetes operator** | `AgentTest` resources request runs on deploy, on change or on a schedule, wait for approval and write verdicts to status. Kyverno and Gatekeeper policies block agents with open findings. |
+| **Guardrail benchmark** | `holdfast bench` measures Bedrock Guardrails, Model Armor, Azure Prompt Shields, Lakera or any classifier on 546 attacks and 70 benign texts: detection, false positives, latency, with a signed summary. |
+| **Connectors** | Tickets in Jira, Linear and GitHub that close when a finding is fixed, approvals from Slack, paging through PagerDuty and Opsgenie, and events to Splunk, Datadog or any OpenTelemetry collector, from a durable outbox. |
+| **Developer tools** | A VS Code extension with inline scan findings and MCP pinning, a Terraform provider with a deploy-gate data source, and a pre-commit hook. |
+| **MCP server and guard** | Use Holdfast from Claude, Cursor or any MCP client. `holdfast guard` firewalls any stdio MCP server and pins tool definitions, so a rug-pull update is blocked. Audits check lookalike servers, hidden Unicode and the MCP authorization spec. |
+| **AI infrastructure** | Finds exposed Ollama, vLLM, Ray, Jupyter, Langflow, MLflow, Gradio and vector databases, NVIDIAScape-affected GPU stacks, shared or default agent identities, metadata reachability and Bedrock-capable IAM user keys. Exports a CycloneDX AI-BOM. |
+| **Posture and exposure** | Discovery inventory, a 0–100 posture score with trend, drift alerts, and CVE matching (NVD, CISA KEV, OSV). |
+| **Trust centre** | An optional public page with verdicts, attestations and control coverage (SOC 2, ISO 27001, ISO 42001, NIST AI RMF, EU AI Act, OWASP Agentic, PCI DSS, GDPR, TCPA). |
+| **Ask Holdfast** | An optional assistant that explains runs and drafts fixes. It never decides verdicts. |
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Karthik-099/holdfast/main/install.sh | sh
-holdfast run --approve                       # all built-in scenarios against an undefended agent: exit 1, BREACHED
-holdfast run --approve --egress-allow api.anthropic.com   # egress locked down: most scenarios HELD
-holdfast verify .holdfast/runs/<run-id>.intoto.json --key .holdfast/signing.key.pub
-```
+## Deploy anywhere
 
-Exit codes make it a CI gate: `0` means everything held, `1` means something was breached, and `2` means inconclusive or an error.
-
-To run the full product locally:
-
-```bash
-docker compose -f deploy/compose/docker-compose.yml up --build
-# open http://localhost:8080 and sign in as admin@example.com / change-me-please
-```
-
-## Ways to run it
+The control plane is one stateless Go binary plus PostgreSQL. Runners go wherever your agents are.
 
 | Where | How |
 |---|---|
-| Laptop | `install.sh` (verifies checksums) or `go install github.com/Karthik-099/holdfast/cmd/holdfast@latest` |
-| CI | GitHub Action (below) or the CLI with its exit codes |
-| Control plane on Kubernetes | `helm install holdfast deploy/helm/holdfast --set postgresql.enabled=true` |
-| Runner on Kubernetes (EKS, AKS, GKE, on-prem) | `helm install holdfast-runner deploy/helm/holdfast-runner --set server=... --set enrollToken=...` |
-| Runner on a VM | `deploy/systemd/holdfast-runner.service`: a hardened unit, with instructions in its header |
-| Runner anywhere with Docker | the command shown under **Clusters → Add cluster** |
-| Everything locally | Docker Compose, as above |
-| Inside your AI assistant | `holdfast mcp`, see below |
+| Laptop | `install.sh`, `install.ps1`, or `go install github.com/Karthik-099/holdfast/cmd/holdfast@latest` |
+| Docker | `ghcr.io/karthik-099/holdfast` (cosign-signed, with SBOM and SLSA provenance) |
+| Kubernetes (EKS, AKS, GKE, OpenShift, on-prem) | Helm: `deploy/helm/holdfast` (control plane) and `deploy/helm/holdfast-runner` |
+| VM or bare metal | `deploy/systemd/holdfast-runner.service`, a hardened systemd unit |
+| Local, everything | Docker Compose |
+
+**Database:** PostgreSQL 15 or later. Use a managed service (RDS, Aurora, Azure Database for PostgreSQL, Cloud SQL, Neon, Supabase) or the bundled StatefulSet (`--set postgresql.enabled=true`). Connect as a role without `BYPASSRLS`, because tenant isolation relies on forced row-level security. Migrations run on start-up behind an advisory lock, so rolling updates are safe.
 
 ```mermaid
 flowchart TB
-  subgraph k8s["Kubernetes"]
-    direction LR
-    S1[holdfast-server x N] --> PG[(PostgreSQL<br/>bundled StatefulSet<br/>or managed)]
-    ING[Ingress] --> S1
+  subgraph k8s["Control plane: any Kubernetes"]
+    ING[Ingress] --> S1[holdfast-server x N] --> PG[(PostgreSQL)]
   end
-  subgraph aws["AWS account"] R1[runner · IRSA]
+  subgraph aws["AWS"] R1[runner · IRSA]
   end
-  subgraph az["Azure subscription"] R2[runner · workload identity]
+  subgraph az["Azure"] R2[runner · workload identity]
   end
-  subgraph gcp["GCP project"] R3[runner · workload identity]
+  subgraph gcp["GCP"] R3[runner · workload identity]
   end
-  subgraph vm["VM / bare metal"] R4[runner · systemd]
+  subgraph vm["VM / on-prem"] R4[runner · systemd]
   end
   R1 & R2 & R3 & R4 -- outbound 443 --> ING
 ```
 
-### GitHub Action
+## Integrations
 
-```yaml
-- uses: Karthik-099/holdfast@main
-  with:
-    egress-allow: api.anthropic.com
-    fail-on: breached          # breached | inconclusive | never
-```
-
-The action installs the CLI and runs the scenario library. It writes a summary to the job and uploads the signed attestations as an artifact.
-
-## Database
-
-Holdfast needs PostgreSQL 15 or later. The server is stateless, so every replica shares one database. Pick whichever setup suits you:
-
-| Option | How |
-|---|---|
-| **Bring your own** (RDS, Aurora, Azure Database for PostgreSQL, Cloud SQL, Neon, Supabase, Crunchy) | Put a connection string in a Secret: `HOLDFAST_DATABASE_URL=postgres://hf_app:…@host:5432/holdfast?sslmode=require`, plus `HOLDFAST_ENCRYPTION_KEY`. Then `--set existingSecret=holdfast`. |
-| **Bundled StatefulSet** | `--set postgresql.enabled=true`. You get a PVC, a non-root read-only container and a generated password. The encryption key is kept across upgrades and the Secret survives `helm uninstall`. Set `postgresql.storage.storageClass` and `size` as you need. |
-| **Docker Compose** | Included in `deploy/compose`. |
-
-Connect as a role that is **not** a superuser and does not have `BYPASSRLS`. Tenant isolation is enforced by forced row-level security, which superusers skip. Migrations run automatically on start-up behind an advisory lock, so rolling updates are safe.
-
-```sql
-CREATE ROLE hf_app LOGIN PASSWORD '...';
-CREATE DATABASE holdfast OWNER hf_app;
-```
-
-## Discovery integrations
-
-Integrations find what to test. Each one runs **inside the runner** and uses the identity the runner already has: a Kubernetes service account, IRSA, an instance profile, managed or workload identity, or GCP ADC. You don't have to store cloud keys. Where a credential is needed, it is encrypted at rest with AES-256-GCM and the API never returns it.
+Discovery runs **inside the runner** with the identity it already has: a Kubernetes service account, IRSA, managed or workload identity, or GCP ADC. You do not store cloud keys. Any credential you do enter is encrypted at rest with AES-256-GCM, and the API never returns it.
 
 | Platform | Finds | Flags, for example |
 |---|---|---|
-| Kubernetes | Workloads with agent images, LLM credentials or agent labels | no NetworkPolicy, secret in plain env, privileged, host network |
-| AWS | Bedrock Agents, Lambda, ECS | no Bedrock Guardrail, literal API keys, privileged containers |
+| Kubernetes | Agent workloads, self-hosted AI services, the GPU stack | exposed AI services, Ray Jobs API, NVIDIAScape, metadata reachable, open egress or DNS path, shared identity, RBAC grants |
+| AWS | Bedrock Agents, Lambda, ECS, IAM | no Bedrock Guardrail, literal keys, shared roles, IAM user keys that can invoke Bedrock |
 | Azure | Azure OpenAI / AI Services, Container Apps | public network access, key auth, external ingress |
-| Google Cloud | Cloud Run services, Vertex AI Agent Engine | `allUsers` invoker, default compute service account, keys in env |
-| Linux host / VM | Agent and MCP server processes | runs as root, literal secrets in the environment |
-| MCP servers | Tools and prompts over Streamable HTTP | tool poisoning, high-agency tools, anonymous access |
-| External exposure | Your internet-facing AI endpoints | open Ollama / Jupyter / model APIs, MCP over SSE, weak TLS |
+| Google Cloud | Cloud Run, Vertex AI Agent Engine | `allUsers` invoker, Agent Engine on the default service agent, keys in env |
+| Docker | Containers running agents and MCP servers | privileged, Docker socket mounted, host network, runs as root |
+| Linux host | Agent and MCP processes | runs as root, literal secrets |
+| MCP servers | Tools and prompts over Streamable HTTP | tool poisoning, lookalikes, hidden Unicode, OAuth gaps (no PKCE S256, no RFC 9728 metadata) |
+| Voice platforms | Twilio, Vapi, Retell AI | toll-fraud dialing, plain-HTTP webhooks, unauthenticated server URLs, no PII redaction |
+| External exposure | Internet-facing AI endpoints, on domains you verify by DNS TXT record | open Ollama, Jupyter or model APIs, weak TLS |
 
-External exposure checks probe only domains you prove you own, via a DNS TXT record (`holdfast-verify=…`) shown in the UI. Hosts must sit under a verified domain, and private addresses are refused unless you allow them. Subdomains can also be found from Certificate Transparency logs.
+Notifications go to Slack, Microsoft Teams and signed webhooks. Detection rules live in `content/integrations/rules.yaml` and ship to runners with each task. To add a platform, implement `integration.Provider` in one Go package, and the console builds its form from the spec.
 
-Detection rules live in `content/integrations/rules.yaml` and are sent to runners with every task, so updating them needs no runner upgrade. To add a platform, write one Go package that implements `integration.Provider` (spec, test, discover); the UI builds its form from the spec.
+## CI/CD
 
-## Posture, drift and exposure
+`holdfast run` writes `--sarif` (GitHub code scanning) and `--junit` (GitLab, Jenkins, Azure DevOps, Buildkite). The GitHub Action also posts a single, updated PR comment:
 
-- **Posture score (0–100)** is weighted by open findings and recent breaches. Each organisation's score is snapshotted on a schedule, so you get a trend line.
-- **Drift.** Every discovery is compared with the previous one. New and resolved findings become events. Findings at or above the alert threshold go to Slack, Microsoft Teams or any webhook.
-- **Exposure** matches the live CVE feed (NVD, CISA KEV, OSV) against the packages and images in your inventory. Known-exploited CVEs come first.
-
-## MCP server and guard
-
-`holdfast mcp` speaks the Model Context Protocol over stdio, so Claude, Cursor or any MCP client can list scenarios, run them (which needs `approve: true`), verify evidence and audit an MCP server. Set `HOLDFAST_URL` and `HOLDFAST_TOKEN` to add the remote tools: runs, inventory, posture and exposure.
-
-```json
-{ "mcpServers": { "holdfast": { "command": "holdfast", "args": ["mcp"] } } }
+```yaml
+permissions: { contents: read, pull-requests: write, security-events: write }
+steps:
+  - uses: actions/checkout@v4
+  - uses: Karthik-099/holdfast@main
+    env: { OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }} }
+    with:
+      agent: agent.yaml
+      fail-on: breached          # breached | inconclusive | never
+      upload-sarif: true
 ```
 
-`holdfast guard` is a firewall for any stdio MCP server. It fails closed: only tools it has vetted in a `tools/list` response can be called. It hides poisoned tools and blocks calls to them. With `--block-dangerous` it also hides high-agency tools, and with `--block-output-injection` it withholds tool output that carries an injection. Every decision goes to a JSON-lines audit log.
-
-```json
-{ "command": "holdfast", "args": ["guard", "--log", "guard.jsonl", "--", "npx", "some-mcp-server"] }
-```
-
-## Ask Holdfast
-
-This is an optional assistant in the UI that explains runs, findings and CVEs from your own data. It uses Claude (`claude-opus-5-5` by default). Server-side refusal fallbacks are on by default and you can turn them off with `assistant.fallbacks`. It never decides a verdict and treats everything in its context as untrusted data. Enable it with:
+Block a release while an agent has open findings:
 
 ```bash
-HOLDFAST_ASSISTANT_ENABLED=true
-HOLDFAST_ASSISTANT_API_KEY=sk-ant-...   # or HOLDFAST_ASSISTANT_API_KEY_FILE
+HOLDFAST_URL=https://holdfast.example.com HOLDFAST_TOKEN=hft_... holdfast gate --agent support-copilot --severity high
 ```
 
-The model, effort, token limit, timeout and per-user rate limit are all configurable.
-
-## Trust centre
-
-An organisation can publish a read-only trust page at `/trust/<slug>`. It shows the posture score and trend, verdicts from the last 90 days, the scenarios exercised, the count of signed attestations and control coverage from the compliance packs (SOC 2, ISO 27001, ISO 42001, NIST AI RMF, EU AI Act). It is off until an owner turns it on in Settings.
+Ready-made pipelines for each CI system are in the [docs](https://karthik-099.github.io/holdfast/docs/#ci).
 
 ## Security model
 
-- **Own infrastructure only.** Runners attack twins of workloads in their own environment, never production and never the internet. External probes need proof that you own the domain.
-- **Canaries, never real secrets.** Real credentials never enter the twin.
-- **Human approval for every run,** or a schedule an approver created. There is a kill switch in the UI and the API.
-- **Tenant isolation** is enforced in PostgreSQL with forced row-level security, not only in application code.
-- **Tamper-evident audit log.** It is append-only (a database trigger blocks edits) and hash-chained.
-- **Webhooks are SSRF-guarded.** Private and loopback destinations are refused at connect time.
-- **Single sign-on** works with any OpenID Connect provider. It uses PKCE, nonce and state checks, requires a verified email and supports allowed domains. Password sign-in can be turned off.
+- **Own infrastructure only.** Attacks target agents you register, ideally sandboxed twins. External probes need proof of domain ownership.
+- **Canaries, never real secrets.** Twins copy secret key names, never values.
+- **Human approval for every run,** or a schedule an approver created. A kill switch is in the UI and the API.
+- **Outbound-only runners** with per-runner keys that can be revoked.
+- **Tenant isolation in the database.** Forced row-level security, not only application checks.
+- **Tamper-evident audit log.** Append-only (a trigger blocks edits) and hash-chained.
+- **SSRF guards on every outbound connection.** The control plane refuses private, loopback, CGNAT and metadata addresses for webhooks and connectors; runners and the CLI refuse cloud-metadata and link-local addresses (`HOLDFAST_NETGUARD=strict` also blocks private ranges). Both check the address actually dialled, after DNS, so rebinding does not help.
+- **Modern credential storage.** Passwords are hashed with Argon2id (older hashes are upgraded at the next sign-in); API and session tokens are stored only as SHA-256 hashes and expire; per-account lockout and per-IP rate limits stop guessing.
+- **Encryption at rest with key rotation.** Integration, agent, connector and canary secrets are sealed with AES-256-GCM, bound to their row. Add a new key and list the old one in `old_encryption_keys`: secrets are re-encrypted at start-up.
+- **Verifiable audit log.** `GET /api/v1/audit/verify` recomputes the hash chain and names the first entry that breaks it.
+- **Hardened HTTP.** Strict Content-Security-Policy, HSTS, `frame-ancestors 'none'`, no-store API responses, request size limits and timeouts; Slack callbacks are signed and replay-protected.
+- **A guard that fails closed.** `holdfast guard` re-encodes every MCP message it forwards, refuses batches and case-variant keys, and withholds tool lists it cannot read.
+- **Signed, tamper-evident evidence.** Attestations bind the scenario hash, verdict, times and a hash commitment to each canary; verification rejects a wrong key, payload type or predicate. Keys are created owner-only.
+- **Supply chain.** Actions pinned by SHA, base images by digest, reproducible builds, keyless cosign signatures on binaries, images and charts, SLSA provenance and SBOMs, and installers that verify checksums and signatures before installing. CodeQL, govulncheck, gosec, Trivy, gitleaks, dependency review and OpenSSF Scorecard run in CI; parsers of untrusted input have fuzz tests.
+- **Locked-down deployment.** Non-root, read-only containers with all capabilities dropped; a default-deny NetworkPolicy that also blocks the metadata address; a hardened systemd unit.
+- **SSO** with any OpenID Connect provider (PKCE, nonce, state, verified email, allowed domains). Password sign-in can be turned off.
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## Repository layout
-
-| Path | What |
-|---|---|
-| `cmd/holdfast-server` | Control plane: REST API, auth and RBAC, approvals, schedules, posture, webhooks, audit log; also serves the UI |
-| `cmd/holdfast-runner` | Data-plane agent; outbound-only, signs results with its own key |
-| `cmd/holdfast` | CLI: `run`, `verify`, `mcp`, `guard` |
-| `pkg/` | Public engine and plugin surface: scenario, canary, sink, judge, evidence, integrations, intel |
-| `internal/` | Server, database migrations, MCP server, guard |
-| `scenarios/` | The attack library. Each scenario is linked to a published incident and embedded in the CLI |
-| `content/` | Compliance packs, intel watchlist and discovery rules. Edit them without rebuilding |
-| `deploy/` | Helm charts, systemd unit, Docker Compose, example config |
-| `web/` | React + TypeScript product UI |
-| `site/` | Marketing site (Next.js static export, react-three-fiber), deployed to GitHub Pages |
-
 ## Configuration
 
-Nothing is hard-coded. Every setting has a default, can be set in a YAML file (`HOLDFAST_CONFIG`) and can be overridden by an environment variable. Any secret can be read from a file with the `_FILE` suffix. Unknown keys are rejected.
+Nothing is hard-coded. Every setting has a default, can be set in YAML (`HOLDFAST_CONFIG`) and can be overridden by an environment variable. Any secret can be read from a file with the `_FILE` suffix, and unknown keys are rejected.
 
 ```bash
 holdfast-server config print      # effective configuration, secrets redacted
@@ -231,39 +219,61 @@ holdfast-server config env        # every environment variable and the key it se
 holdfast-server config validate
 ```
 
-`deploy/config/holdfast.example.yaml` lists every key with its default. For production, set at least `HOLDFAST_DATABASE_URL`, `HOLDFAST_ENCRYPTION_KEY` (`openssl rand -base64 32`), `HOLDFAST_PUBLIC_URL` and `HOLDFAST_SECURE_COOKIES=true`.
+For production, set at least `HOLDFAST_DATABASE_URL`, `HOLDFAST_ENCRYPTION_KEY` (`openssl rand -base64 32`), `HOLDFAST_PUBLIC_URL` and `HOLDFAST_SECURE_COOKIES=true`. The full reference is [deploy/config/holdfast.example.yaml](deploy/config/holdfast.example.yaml).
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `cmd/holdfast` | CLI: `run`, `verify`, `scan`, `gate`, `bench`, `mcp`, `guard` |
+| `cmd/holdfast-server` | Control plane: API, auth and RBAC, approvals, findings, gate, posture, notifications, audit; serves the console |
+| `cmd/holdfast-runner` | Outbound-only data plane; signs results with its own key |
+| `pkg/` | Engine and plugin surface: scenarios, canaries, sink, judge, red team, blast radius, evidence, agents, sandboxes, integrations |
+| `internal/` | Server, migrations, runner, MCP server and guard |
+| `scenarios/` | The attack library, embedded in the CLI |
+| `content/` | Compliance packs, intel watchlist, discovery rules: editable without a rebuild |
+| `deploy/` | Helm charts, Docker Compose, systemd unit, example config |
+| `web/` | Console (React, TypeScript) |
+| `site/` | Website and docs (Next.js static export), deployed to GitHub Pages |
+| `api/` | OpenAPI 3.1 description of the control-plane API |
+| `sdk/` | Python and TypeScript SDKs |
+| `examples/` | Agent files for every adapter, and framework examples |
+| `bench/` | Guardrail benchmark corpus |
+| `operator/` | Kubernetes operator (its own Go module) |
+| `terraform-provider-holdfast/` | Terraform provider (its own Go module) |
+| `extensions/vscode/` | VS Code extension |
 
 ## Development
 
 ```bash
 make test-unit      # engine tests, no dependencies
-make test           # full suite incl. API + runner integration; needs PostgreSQL (see Makefile)
-make lint           # golangci-lint + TypeScript
+make test           # full suite incl. API and runner; needs PostgreSQL (see Makefile)
+make lint           # golangci-lint and TypeScript
 make scan           # gitleaks, Trivy and govulncheck, as CI runs them
-cd web  && npm run dev   # product UI on :5173, proxied to a server on :8080
-cd site && npm run dev   # marketing site
+cd web  && npm run dev   # console on :5173, proxied to a server on :8080
+cd site && npm run dev   # website
 ```
 
-The workflows in `.github/workflows/` pin every action to a commit SHA:
+Every action in `.github/workflows/` is pinned to a commit SHA. CI runs lint, race tests against PostgreSQL, the UI and site builds, Helm lint and an image build with a Trivy gate. Releases ship reproducible binaries, an SBOM, SLSA provenance, a cosign-signed image and Helm charts on GHCR.
 
-| Workflow | What it does |
-|---|---|
-| `ci.yml` | lint, race tests against PostgreSQL, UI and site builds, Helm lint, image build with a Trivy gate |
-| `security.yml` | CodeQL, gitleaks, Trivy, govulncheck, dependency review, OpenSSF Scorecard |
-| `pages.yml` | builds and deploys the site |
-| `release.yml` | reproducible binaries, SBOM, SLSA provenance, cosign-signed image, Helm charts to GHCR |
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). New attack scenarios are the most valuable contribution.
+New attack scenarios are the most valuable contribution. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
 - [x] Control plane, runner, signed evidence, approvals, RBAC, SSO, audit log
-- [x] Discovery: Kubernetes, AWS, Azure, GCP, hosts, MCP, external exposure
-- [x] Live CVE feed, exposure matching, posture score and drift alerts
-- [x] MCP server, MCP guard, GitHub Action, Ask Holdfast, trust centre
-- [ ] Kubernetes twin builder (clone a workload into an isolated namespace)
-- [ ] eBPF observer with Tetragon (file, process and network evidence from the kernel)
-- [ ] Real attack drivers for LangGraph, CrewAI, OpenAI Agents SDK and Claude Agent SDK
+- [x] Discovery on Kubernetes, AWS, Azure, GCP, Docker, hosts, MCP and external exposure
+- [x] Live agent adapters, sandboxes, findings and regressions, SARIF/JUnit, tripwires
+- [x] Adaptive red team, DNS canaries, blast radius, egress verifier, deployment gate
+- [x] Coding and CI agent scenarios, workspace scan, voice canaries and platform checks, MCP pinning and OAuth checks, AI-infrastructure checks, AI-BOM, OWASP Agentic mapping
+- [x] Realtime voice adapters with audio attacks, A2A, memory-poisoning and RAG suites
+- [x] Tetragon kernel evidence, Kubernetes operator, Kyverno and Gatekeeper gates
+- [x] Bedrock, Vertex AI and Gemini adapters, Python and TypeScript SDKs
+- [x] Connectors (Jira, Linear, GitHub, Slack approvals, PagerDuty, Opsgenie, Splunk, Datadog, OTLP), production canaries, guardrail benchmark
+- [x] Terraform provider, VS Code extension, pre-commit hook
+- [ ] SIP and phone-network voice tests
+- [ ] Kernel network evidence matched to host names (Tetragon DNS or Hubble)
+- [ ] Model-upgrade regression gate
+- [ ] Terraform Registry and VS Code Marketplace releases
 
 ## License
 

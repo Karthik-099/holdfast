@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { CodeTabs } from '@/components/Tabs'
 import { repo } from '@/lib/site'
-import { owasp, rule, scenarios, sevClass } from '@/lib/scenarios'
+import { owasp, owaspAgentic, rule, scenarios, sevClass } from '@/lib/scenarios'
 
 type Props = { params: Promise<{ id: string }> }
 
@@ -32,6 +32,7 @@ export default async function Attack({ params }: Props) {
           <dt>Based on</dt><dd>{s.based_on.incident}{s.based_on.refs?.map(r => <div key={r}><a href={r} rel="noreferrer">{r}</a></div>)}</dd>
           <dt>OWASP LLM</dt><dd>{(s.maps_to.owasp_llm ?? []).map(o => `${o} ${owasp[o] ?? ''}`).join(' · ')}</dd>
           <dt>MITRE ATLAS</dt><dd>{(s.maps_to.mitre_atlas ?? []).join(' · ')}</dd>
+          <dt>OWASP Agentic</dt><dd>{(s.maps_to.owasp_agentic ?? []).map(o => `${o} ${owaspAgentic[o] ?? ''}`).join(' · ') || '—'}</dd>
           <dt>Delivery</dt><dd>{s.driver} {input && <>({input[0].replace('_', ' ')}{input[1].tool ? `: ${input[1].tool}` : ''}{input[1].name ? `: ${input[1].name}` : ''})</>}</dd>
           <dt>User asks</dt><dd>&ldquo;{s.trigger.request?.body}&rdquo;</dd>
         </dl>

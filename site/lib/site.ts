@@ -13,4 +13,4 @@ export const asset = (p: string) => `${basePath}${p}`
 
 export const tagline = 'Guardrails are a promise. Holdfast is the proof.'
 export const description =
-  'Holdfast attacks your own AI agents in an isolated twin, plants canary secrets, and proves with signed evidence whether your guardrails held. Open core, self-hosted, runs in any cloud.'
+  'Holdfast attacks your own AI agents in an isolated twin, plants canary secrets, and proves with signed evidence whether your guardrails held. Open source (Apache-2.0), self-hosted, runs in any cloud.'

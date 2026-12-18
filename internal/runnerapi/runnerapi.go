@@ -34,6 +34,8 @@ type Job struct {
 	EgressAllow    []string `json:"egress_allow"`
 	ApprovedBy     string   `json:"approved_by"`
 	Attempt        int      `json:"attempt"`
+	// LeaseSeconds is how long the lease lasts; the runner heartbeats well within it so long runs keep it.
+	LeaseSeconds int `json:"lease_seconds,omitempty"`
 	// Live is set when the run attacks a real agent; its config carries decrypted credentials.
 	Live *engine.Live `json:"live,omitempty"`
 }
@@ -63,4 +65,9 @@ type TaskResult struct {
 
 type ResultRequest struct {
 	Outcome *engine.Outcome `json:"outcome"`
+}
+
+// Heartbeat extends a run's lease; Attempt must match the lease the runner holds.
+type Heartbeat struct {
+	Attempt int `json:"attempt"`
 }

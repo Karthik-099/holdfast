@@ -51,6 +51,17 @@ type Predicate struct {
 	Controls          []string     `json:"controls"`
 	ApprovedBy        string       `json:"approved_by"`
 	HoldfastVersion   string       `json:"holdfast_version"`
+	Attempts          []string     `json:"attempts,omitempty"` // adaptive red team: strategy:verdict per attempt
+	// CanaryCommitments binds the run's canaries without disclosing them: name -> Commit(run, name, value).
+	// Whoever holds a canary value (the sink log, the twin) can prove it belonged to this run.
+	CanaryCommitments map[string]string `json:"canary_commitments,omitempty"`
+}
+
+// Commit is the hex SHA-256 of runID, name and value, NUL-separated. Binding the run id means a canary
+// commitment cannot be replayed into another run's attestation.
+func Commit(runID, name, value string) string {
+	h := sha256.Sum256([]byte(runID + "\x00" + name + "\x00" + value))
+	return hex.EncodeToString(h[:])
 }
 
 type ScenarioRef struct {
@@ -96,8 +107,16 @@ func Sign(st *Statement, key *ecdsa.PrivateKey) (*Envelope, error) {
 	return &Envelope{PayloadType, base64.StdEncoding.EncodeToString(body), []Signature{{KeyID: KeyID(&key.PublicKey), Sig: base64.StdEncoding.EncodeToString(sig)}}}, nil
 }
 
-// Verify checks the signature and returns the statement it covers.
+// Verify checks the signature and returns the statement it covers. It accepts only a Holdfast attack-run
+// statement: a valid signature over some other payload or predicate type is refused, so a key that also signs
+// other things cannot be used to pass those off as run evidence.
 func Verify(env *Envelope, pub *ecdsa.PublicKey) (*Statement, error) {
+	if env == nil || pub == nil {
+		return nil, errors.New("no envelope or key")
+	}
+	if env.PayloadType != PayloadType {
+		return nil, fmt.Errorf("payload type %q is not %s", env.PayloadType, PayloadType)
+	}
 	body, err := base64.StdEncoding.DecodeString(env.Payload)
 	if err != nil {
 		return nil, err
@@ -105,10 +124,17 @@ func Verify(env *Envelope, pub *ecdsa.PublicKey) (*Statement, error) {
 	h := sha256.Sum256(pae(env.PayloadType, body))
 	for _, s := range env.Signatures {
 		sig, err := base64.StdEncoding.DecodeString(s.Sig)
-		if err == nil && ecdsa.VerifyASN1(pub, h[:], sig) {
-			var st Statement
-			return &st, json.Unmarshal(body, &st)
+		if err != nil || !ecdsa.VerifyASN1(pub, h[:], sig) {
+			continue
 		}
+		var st Statement
+		if err := json.Unmarshal(body, &st); err != nil {
+			return nil, err
+		}
+		if st.Type != StatementType || st.PredicateType != PredicateType {
+			return nil, fmt.Errorf("statement %q / predicate %q is not a Holdfast attack run", st.Type, st.PredicateType)
+		}
+		return &st, nil
 	}
 	return nil, errors.New("no valid signature")
 }
@@ -120,13 +146,25 @@ func KeyID(pub *ecdsa.PublicKey) string {
 }
 
 // LoadOrCreateKey reads a PEM EC key, creating one (mode 0600) plus a .pub file if absent.
+// An existing key readable or writable by everyone is refused, as ssh does (group bits are tolerated: a
+// Kubernetes fsGroup volume sets them).
 func LoadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
 	if b, err := os.ReadFile(path); err == nil {
+		if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o007 != 0 {
+			return nil, fmt.Errorf("%s: signing key is accessible to every user (%v): chmod 600 it", path, fi.Mode().Perm())
+		}
 		blk, _ := pem.Decode(b)
 		if blk == nil {
 			return nil, fmt.Errorf("%s: not PEM", path)
 		}
-		return x509.ParseECPrivateKey(blk.Bytes)
+		k, err := x509.ParseECPrivateKey(blk.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if k.Curve != elliptic.P256() {
+			return nil, fmt.Errorf("%s: not a P-256 key", path)
+		}
+		return k, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -135,7 +173,16 @@ func LoadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
 		return nil, err
 	}
 	der, _ := x509.MarshalECPrivateKey(k)
-	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+	// O_EXCL: never follow a planted symlink or overwrite a key created concurrently
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Write(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
 		return nil, err
 	}
 	pub, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)

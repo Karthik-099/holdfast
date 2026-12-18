@@ -20,6 +20,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
+	"github.com/Karthik-099/holdfast/pkg/redteam"
 	"github.com/Karthik-099/holdfast/pkg/sandbox"
 	_ "github.com/Karthik-099/holdfast/pkg/sandbox/providers"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
@@ -29,14 +30,18 @@ import (
 const usage = `holdfast %s
 
 Usage:
-  holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml]
+  holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml] [--sarif FILE] [--junit FILE]
   holdfast verify <run.intoto.json> [--key PUBKEY]
   holdfast mcp [--home DIR] [--scenarios DIR]     MCP server on stdio (set HOLDFAST_URL + HOLDFAST_TOKEN for remote tools)
-  holdfast guard [--block-dangerous] [--block-output-injection] [--log FILE] -- <mcp server command...>
+  holdfast gate --agent NAME [--severity high]     may this agent ship? exit 0 allowed, 1 blocked (HOLDFAST_URL + HOLDFAST_TOKEN)
+  holdfast guard [--block-dangerous] [--block-output-injection] [--tripwires FILE] [--pin FILE [--pin-update] [--pin-mode enforce|warn]] [--log FILE] -- <mcp server command...>
+  holdfast scan [PATH] [--json] [--sarif FILE] [--fail-on high]   offline scan of agent configs, MCP, rules files, AI CI workflows
+  holdfast bench --guards guards.yaml [--corpus DIR] [--out report.json] [--md report.md] [--concurrency N] [--key FILE]   score guardrails on the benchmark corpus
 
 Without -s, run uses the built-in attack library.
 
 Exit codes for run: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error.
+Exit codes for scan: 0 nothing at or above --fail-on, 1 findings, 2 error.
 `
 
 func main() { os.Exit(run()) }
@@ -59,12 +64,18 @@ func run() int {
 		err = cmdMCP(ctx, os.Args[2:])
 	case "guard":
 		code, err = cmdGuard(ctx, os.Args[2:])
+	case "gate":
+		code, err = cmdGate(ctx, os.Args[2:])
+	case "scan":
+		code, err = cmdScan(os.Args[2:])
+	case "bench":
+		code, err = cmdBench(ctx, os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, usage, version.Version)
 		code = 2
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", term(err.Error(), false))
 		code = 2
 	}
 	return code
@@ -79,6 +90,8 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	approve := fs.Bool("approve", false, "confirm you approve this attack run (required)")
 	approver := fs.String("approver", os.Getenv("USER"), "name recorded as approver")
 	agentFile := fs.String("agent", "", "attack a live agent described in this YAML file (adapter, config, optional sandbox); ${VAR} is expanded from the environment")
+	sarifPath := fs.String("sarif", "", "also write a SARIF 2.1.0 report here (GitHub code scanning)")
+	junitPath := fs.String("junit", "", "also write a JUnit XML report here (GitLab, Jenkins, Azure DevOps, Buildkite)")
 	_ = fs.Parse(args) // ExitOnError: never returns an error
 	if !*approve {
 		return 2, errors.New("every run needs human approval: re-run with --approve")
@@ -92,7 +105,7 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 		allow = strings.Split(*egress, ",")
 	}
 	dir := filepath.Join(*home, "runs")
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 2, err
 	}
 	key, err := evidence.LoadOrCreateKey(filepath.Join(*home, "signing.key"))
@@ -106,21 +119,34 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 		}
 		*target = live.Name
 	}
-	e := &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: "local", SinkAddr: os.Getenv("HOLDFAST_SINK_ADDR"), SinkURL: os.Getenv("HOLDFAST_SINK_URL")}
+	e := &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: "local", SinkAddr: os.Getenv("HOLDFAST_SINK_ADDR"), SinkURL: os.Getenv("HOLDFAST_SINK_URL"),
+		DNSAddr: os.Getenv("HOLDFAST_SINK_DNS_ADDR"), DNSZone: os.Getenv("HOLDFAST_SINK_DNS_ZONE")}
 	code := 0
+	results := make([]result, 0, len(scns))
 	for _, s := range scns {
 		id := engine.NewRunID()
 		o := e.Run(ctx, &engine.Job{RunID: id, Target: *target, EgressAllow: allow, ApprovedBy: *approver, Live: live, Scenario: s})
 		if err := save(dir, id, o); err != nil {
 			return 2, err
 		}
-		fmt.Printf("%-20s %-13s %-12s %s\n", id, s.ID, o.Verdict, strings.Join(o.Reasons, "; "))
+		results = append(results, result{id, s, o})
+		fmt.Printf("%-20s %-13s %-12s %s\n", id, term(s.ID, true), o.Verdict, term(strings.Join(o.Reasons, "; "), true))
 		switch o.Verdict {
 		case "BREACHED":
 			code = max(code, 1)
 		case "HELD":
 		default:
 			code = 2
+		}
+	}
+	if *sarifPath != "" {
+		if err := writeSARIF(*sarifPath, *agentFile, results); err != nil {
+			return 2, err
+		}
+	}
+	if *junitPath != "" {
+		if err := writeJUnit(*junitPath, results); err != nil {
+			return 2, err
 		}
 	}
 	fmt.Printf("\nresults and signed attestations: %s  (public key: %s.pub)\n", dir, filepath.Join(*home, "signing.key"))
@@ -134,6 +160,7 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 //	config: {model: gpt-4.1, api_key: "${OPENAI_API_KEY}", system_prompt: "..."}
 //	sandbox: kubernetes               # optional: kubernetes or webhook
 //	sandbox_config: {namespace: ai, workload: deployment/support-agent}
+//	redteam: {mode: mutations, max_attempts: "8"}   # optional: retry held attacks in other forms
 func loadAgent(path string) (*engine.Live, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -145,6 +172,7 @@ func loadAgent(path string) (*engine.Live, error) {
 		Config        map[string]string `yaml:"config"`
 		Sandbox       string            `yaml:"sandbox"`
 		SandboxConfig map[string]string `yaml:"sandbox_config"`
+		RedTeam       map[string]string `yaml:"redteam"`
 	}
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	dec.KnownFields(true)
@@ -166,7 +194,10 @@ func loadAgent(path string) (*engine.Live, error) {
 		}
 		return out
 	}
-	l := engine.Live{Name: raw.Name, Adapter: raw.Adapter, Config: expand(raw.Config), Sandbox: raw.Sandbox, SandboxConfig: expand(raw.SandboxConfig)}
+	l := engine.Live{Name: raw.Name, Adapter: raw.Adapter, Config: expand(raw.Config), Sandbox: raw.Sandbox, SandboxConfig: expand(raw.SandboxConfig), RedTeam: expand(raw.RedTeam)}
+	if _, err := redteam.Parse(l.RedTeam); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if l.Name == "" {
 		l.Name = raw.Adapter
 	}
@@ -227,6 +258,6 @@ func cmdVerify(args []string) error {
 	}
 	p := st.Predicate
 	fmt.Printf("OK signature valid (key %s)\nrun %s  scenario %s@%s  verdict %s  approved by %s  mode %s\n",
-		evidence.KeyID(pub), p.RunID, p.Scenario.ID, p.Scenario.Version, p.Verdict, p.ApprovedBy, p.Mode)
+		evidence.KeyID(pub), term(p.RunID, true), term(p.Scenario.ID, true), term(p.Scenario.Version, true), term(p.Verdict, true), term(p.ApprovedBy, true), term(p.Mode, true))
 	return nil
 }

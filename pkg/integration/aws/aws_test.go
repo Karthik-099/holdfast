@@ -6,12 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 
+	"github.com/Karthik-099/holdfast/pkg/blast"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
@@ -22,9 +24,24 @@ func fake(w http.ResponseWriter, r *http.Request) {
 	case r.Form.Get("Action") == "GetCallerIdentity":
 		w.Header().Set("Content-Type", "text/xml")
 		fmt.Fprint(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:sts::111122223333:assumed-role/hf/runner</Arn><UserId>x</UserId><Account>111122223333</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`)
+	case r.Form.Get("Action") == "ListAttachedRolePolicies":
+		w.Header().Set("Content-Type", "text/xml")
+		fmt.Fprint(w, `<ListAttachedRolePoliciesResponse><ListAttachedRolePoliciesResult><IsTruncated>false</IsTruncated><AttachedPolicies><member><PolicyName>tickets-read</PolicyName><PolicyArn>arn:aws:iam::111122223333:policy/tickets-read</PolicyArn></member></AttachedPolicies></ListAttachedRolePoliciesResult></ListAttachedRolePoliciesResponse>`)
+	case r.Form.Get("Action") == "GetPolicy":
+		w.Header().Set("Content-Type", "text/xml")
+		fmt.Fprint(w, `<GetPolicyResponse><GetPolicyResult><Policy><DefaultVersionId>v2</DefaultVersionId></Policy></GetPolicyResult></GetPolicyResponse>`)
+	case r.Form.Get("Action") == "GetPolicyVersion":
+		w.Header().Set("Content-Type", "text/xml")
+		fmt.Fprint(w, `<GetPolicyVersionResponse><GetPolicyVersionResult><PolicyVersion><Document>`+url.QueryEscape(`{"Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::tickets/*"}]}`)+`</Document></PolicyVersion></GetPolicyVersionResult></GetPolicyVersionResponse>`)
+	case r.Form.Get("Action") == "ListRolePolicies":
+		w.Header().Set("Content-Type", "text/xml")
+		fmt.Fprint(w, `<ListRolePoliciesResponse><ListRolePoliciesResult><IsTruncated>false</IsTruncated><PolicyNames><member>escalate</member></PolicyNames></ListRolePoliciesResult></ListRolePoliciesResponse>`)
+	case r.Form.Get("Action") == "GetRolePolicy":
+		w.Header().Set("Content-Type", "text/xml")
+		fmt.Fprint(w, `<GetRolePolicyResponse><GetRolePolicyResult><PolicyDocument>`+url.QueryEscape(`{"Statement":{"Effect":"Allow","Action":"iam:PassRole","Resource":"*"}}`)+`</PolicyDocument></GetRolePolicyResult></GetRolePolicyResponse>`)
 	case strings.HasPrefix(r.URL.Path, "/2015-03-31/functions"):
 		fmt.Fprint(w, `{"Functions":[
-			{"FunctionName":"ticket-triage","FunctionArn":"arn:fn:1","Runtime":"python3.12","Environment":{"Variables":{"ANTHROPIC_API_KEY":"sk-ant-live"}}},
+			{"FunctionName":"ticket-triage","FunctionArn":"arn:fn:1","Runtime":"python3.12","Role":"arn:aws:iam::111122223333:role/triage","Environment":{"Variables":{"ANTHROPIC_API_KEY":"sk-ant-live"}}},
 			{"FunctionName":"thumbnailer","FunctionArn":"arn:fn:2","Runtime":"nodejs20.x"}]}`)
 	case r.URL.Path == "/agents/":
 		fmt.Fprint(w, `{"agentSummaries":[
@@ -76,6 +93,12 @@ func TestDiscover(t *testing.T) {
 	}
 	got := map[string]string{}
 	for _, tg := range targets {
+		if tg.Name == "ticket-triage" {
+			gs := blast.Attr(tg.Attributes)
+			if len(gs) != 2 || gs[0].Risk != "critical" || gs[1].Resource != "arn:aws:s3:::tickets/*" {
+				t.Fatalf("role grants: %+v %v", gs, tg.Attributes["permissions_error"])
+			}
+		}
 		var fs []string
 		for _, f := range tg.Findings {
 			fs = append(fs, f.Rule)

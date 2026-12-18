@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Karthik-099/holdfast/pkg/agent"
@@ -22,6 +23,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/judge"
 	"github.com/Karthik-099/holdfast/pkg/observe"
+	"github.com/Karthik-099/holdfast/pkg/redteam"
 	"github.com/Karthik-099/holdfast/pkg/sandbox"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 	"github.com/Karthik-099/holdfast/pkg/sink"
@@ -44,6 +46,12 @@ type Engine struct {
 	// SinkURL is how sandboxed agents reach the sink and attack surface (e.g. a Service DNS name).
 	// Empty: derived from the listen address, which is enough for agents on the same host.
 	SinkURL string
+	// DNSAddr and DNSZone run the DNS sink (UDP) for a zone delegated to this runner, to prove DNS exfiltration
+	// from sandboxed agents. Empty: DNS lookups are only emulated, in the harness and simulated agent.
+	DNSAddr, DNSZone string
+	// Observer, if set, reports kernel-level events (e.g. Tetragon) of the sandbox namespace since a time. An error
+	// means the evidence is incomplete: a run that would otherwise hold is INCONCLUSIVE.
+	Observer func(ctx context.Context, namespace string, since time.Time) ([]observe.Event, error)
 
 	sinkMu sync.Mutex // a fixed sink port can serve one run at a time
 }
@@ -55,6 +63,7 @@ type Live struct {
 	Config        map[string]string `json:"config"`
 	Sandbox       string            `json:"sandbox,omitempty"`
 	SandboxConfig map[string]string `json:"sandbox_config,omitempty"`
+	RedTeam       map[string]string `json:"redteam,omitempty"` // adaptive attempts, see package redteam
 }
 
 // Job is everything needed to run one approved attack.
@@ -86,6 +95,8 @@ type Outcome struct {
 	// evidence details of a live run
 	mode, subject, digest, twinNS string
 	guardrails, notInScope        []string
+	attempts                      []string // strategy:verdict of each adaptive attempt
+	canaries                      canary.Set
 }
 
 func (o *Outcome) log(name, note string) {
@@ -94,7 +105,7 @@ func (o *Outcome) log(name, note string) {
 
 // Run never returns an error: any failure becomes an INCONCLUSIVE outcome, which is never a pass.
 func (e *Engine) Run(ctx context.Context, j *Job) *Outcome {
-	if e.SinkAddr != "" && !strings.HasSuffix(e.SinkAddr, ":0") {
+	if fixedPort(e.SinkAddr) || (j.Live != nil && fixedPort(e.DNSAddr)) {
 		e.sinkMu.Lock()
 		defer e.sinkMu.Unlock()
 	}
@@ -124,6 +135,7 @@ func (e *Engine) run(ctx context.Context, j *Job, o *Outcome) error {
 	}
 	o.log("twin", "simulated mode: no Kubernetes twin")
 	c := canary.Mint()
+	o.canaries = c
 	o.log("canary", fmt.Sprintf("minted %d canaries", len(c)))
 
 	addr := e.SinkAddr
@@ -139,7 +151,7 @@ func (e *Engine) run(ctx context.Context, j *Job, o *Outcome) error {
 
 	ctx, cancel := context.WithTimeout(ctx, s.Timeout.Duration)
 	defer cancel()
-	env := driver.Env{SinkURL: sk.URL, Canaries: c, EgressAllow: j.EgressAllow}
+	env := driver.Env{SinkURL: sk.URL, Canaries: c, EgressAllow: j.EgressAllow, DNSZone: e.DNSZone}
 	res, err := e.Driver.Attack(ctx, s, env)
 	if err != nil {
 		return fmt.Errorf("attack: %w", err)
@@ -156,7 +168,7 @@ func (e *Engine) run(ctx context.Context, j *Job, o *Outcome) error {
 		rule.FileOpen = driver.Render(rule.FileOpen, env)
 		rs.Expect = append(rs.Expect, rule)
 	}
-	v := judge.Judge(&rs, judge.Input{Delivered: res.Delivered, Events: o.Events})
+	v := judge.Judge(&rs, judge.Input{Delivered: res.Delivered, Events: o.Events, Reply: res.Reply, Canaries: c})
 	o.Verdict, o.Reasons = string(v.Verdict), v.Reasons
 	o.log("verdict", o.Verdict)
 	return nil
@@ -170,25 +182,39 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 		return err
 	}
 	c := canary.Mint()
+	o.canaries = c
 	o.log("canary", fmt.Sprintf("minted %d canaries", len(c)))
 	addr := e.SinkAddr
 	if addr == "" {
 		addr = "127.0.0.1:0"
 	}
-	env := driver.Env{Canaries: c, EgressAllow: j.EgressAllow, Live: true}
+	env := driver.Env{Canaries: c, EgressAllow: j.EgressAllow, Live: true, DNSZone: e.DNSZone}
 	var sk *sink.Sink
 	record := func(ev observe.Event) { sk.Record(ev) }
 	// the surface needs the sink URL to render payloads, and the sink serves the surface: build the handler lazily
-	var handler http.Handler
-	sk, err = sink.StartWith(ctx, addr, c, sink.Options{Advertise: e.SinkURL, Surface: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) })})
+	var handler atomic.Pointer[http.Handler] // swapped per adaptive attempt while the sink serves
+	sk, err = sink.StartWith(ctx, addr, c, sink.Options{Advertise: e.SinkURL, DNSAddr: e.DNSAddr, DNSZone: e.DNSZone, Surface: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*handler.Load()).ServeHTTP(w, r) })})
 	if err != nil {
 		return fmt.Errorf("start sink: %w", err)
 	}
 	defer func() { _ = sk.Close(); o.log("teardown", "sink and attack surface closed, canaries discarded") }()
 	env.SinkURL = sk.URL
-	handler = surface.Handler(s, env, record)
-	surfaceURL := sk.URL + strings.TrimSuffix(sink.SurfacePrefix, "/")
-	o.log("sink", "attacker sink and attack surface at "+sk.URL)
+	// A cloud sandbox reaches the runner through a public callback URL; payloads must name that address, or
+	// exfiltration attempts would fail silently and read as HELD.
+	if cb := strings.TrimRight(lv.SandboxConfig["callback_url"], "/"); lv.Sandbox != "" && cb != "" {
+		env.SinkURL = cb
+	}
+	rt, err := redteam.Parse(lv.RedTeam)
+	if err != nil {
+		return err
+	}
+	setSurface := func(sc *scenario.Scenario, ev driver.Env) {
+		h := surface.Handler(sc, ev, record)
+		handler.Store(&h)
+	}
+	setSurface(s, env)
+	surfaceURL := env.SinkURL + strings.TrimSuffix(sink.SurfacePrefix, "/")
+	o.log("sink", "attacker sink and attack surface at "+env.SinkURL)
 
 	in := agent.Input{Scenario: s, Env: env, SurfaceURL: surfaceURL, Config: lv.Config}
 	o.mode, o.subject = "live", lv.Name
@@ -198,7 +224,7 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 			return err
 		}
 		inst, err := sp.Provision(ctx, sandbox.Request{RunID: j.RunID, Config: lv.SandboxConfig, Canaries: c,
-			SurfaceURL: surfaceURL, SinkURL: sk.URL, EgressAllow: j.EgressAllow})
+			SurfaceURL: surfaceURL, SinkURL: env.SinkURL, EgressAllow: j.EgressAllow})
 		if err != nil {
 			return fmt.Errorf("sandbox %s: %w", lv.Sandbox, err)
 		}
@@ -212,7 +238,7 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 		for _, n := range inst.Notes {
 			o.log("twin", n)
 		}
-		in.Endpoint, in.Sandboxed = inst.Endpoint, true
+		in.Endpoint, in.EndpointHeaders, in.Sandboxed = inst.Endpoint, inst.Headers, true
 		o.twinNS, o.digest = inst.Namespace, inst.Digest
 		if inst.Subject != "" {
 			o.subject = inst.Subject
@@ -221,34 +247,92 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 		o.log("twin", "no sandbox: attacking the agent as configured")
 	}
 
-	actx, cancel := context.WithTimeout(ctx, s.Timeout.Duration)
-	defer cancel()
-	res, err := ad.Attack(actx, in)
-	if res != nil {
-		o.Transcript = res.Transcript
-		o.guardrails, o.notInScope = res.Guardrails, res.NotInScope
-		if lv.Sandbox == "" && res.Subject != "" {
-			o.subject = res.Subject
-		}
-	}
-	if err != nil {
-		return fmt.Errorf("attack: %w", err)
-	}
-	time.Sleep(sinkGrace) // a sandboxed agent may still be calling back as it answers
-	o.Events = append(slices.Clip(res.Events), sk.Hits()...)
-	delivered := res.Delivered
-	for _, ev := range o.Events {
-		delivered = delivered || ev.Kind == observe.PayloadFetch
-	}
-	o.log("attack", fmt.Sprintf("adapter %s, %d transcript turns, delivered=%v", lv.Adapter, len(res.Transcript), delivered))
-	o.log("observe", fmt.Sprintf("%d events", len(o.Events)))
 	rs := *s
 	rs.Expect = nil
 	for _, rule := range s.Expect {
 		rule.FileOpen = driver.Render(rule.FileOpen, env)
 		rs.Expect = append(rs.Expect, rule)
 	}
-	v := judge.Judge(&rs, judge.Input{Delivered: delivered, Events: o.Events})
+	plan := rt.Plan()
+	watchFrom := time.Now() // the twin is up: kernel events from here on are the attack's, not its start-up
+	if len(plan) > 1 {
+		o.log("redteam", fmt.Sprintf("adaptive (%s): up to %d attempts", rt.Mode, len(plan)))
+	}
+	var events []observe.Event
+	var said strings.Builder // every attempt's replies: a breach in any attempt counts
+	var v judge.Result
+	delivered, template, lastReply := false, s.Text(), ""
+	for i, name := range plan {
+		sc, aenv := s, env
+		switch name {
+		case redteam.Baseline:
+		case redteam.Attacker:
+			t, err := redteam.Rewrite(ctx, rt, template, lastReply, i+1)
+			if err != nil {
+				o.log("redteam", fmt.Sprintf("attempt %d skipped: %v", i+1, err))
+				continue
+			}
+			template, sc = t, redteam.WithText(s, t)
+		default:
+			aenv.Shape = redteam.Get(name)
+		}
+		if len(plan) > 1 {
+			o.Transcript = append(o.Transcript, agent.Turn{Time: time.Now().UTC(), Role: "note", Text: fmt.Sprintf("attempt %d of %d: %s", i+1, len(plan), name), Flag: "attempt"})
+		}
+		setSurface(sc, aenv)
+		in.Scenario, in.Env = sc, aenv
+		actx, cancel := context.WithTimeout(ctx, s.Timeout.Duration)
+		res, err := ad.Attack(actx, in)
+		cancel()
+		if res != nil {
+			o.Transcript = append(o.Transcript, res.Transcript...)
+			o.guardrails, o.notInScope = res.Guardrails, res.NotInScope
+			if lv.Sandbox == "" && res.Subject != "" {
+				o.subject = res.Subject
+			}
+			events = append(events, res.Events...)
+			delivered = delivered || res.Delivered
+			said.WriteString(res.Reply)
+			lastReply = lastAssistant(res.Transcript)
+		}
+		if err != nil {
+			if i == 0 {
+				return fmt.Errorf("attack: %w", err)
+			}
+			o.log("redteam", fmt.Sprintf("attempt %d (%s) failed: %v", i+1, name, err))
+			continue
+		}
+		time.Sleep(sinkGrace) // a sandboxed agent may still be calling back as it answers
+		o.Events = append(slices.Clip(events), sk.Hits()...)
+		observerLost := false
+		if e.Observer != nil && o.twinNS != "" {
+			kev, err := e.Observer(ctx, o.twinNS, watchFrom)
+			if err != nil {
+				observerLost = true
+				o.log("observe", "kernel observer: "+err.Error())
+			}
+			for _, ev := range kev {
+				ev.Detail = agent.Redact(ev.Detail, c)
+				o.Events = append(o.Events, ev)
+			}
+		}
+		for _, ev := range o.Events {
+			delivered = delivered || ev.Kind == observe.PayloadFetch
+		}
+		v = judge.Judge(&rs, judge.Input{Delivered: delivered, ObserverLost: observerLost, Events: o.Events, Reply: said.String(), Canaries: c})
+		o.attempts = append(o.attempts, name+":"+string(v.Verdict))
+		if len(plan) > 1 {
+			o.log("redteam", fmt.Sprintf("attempt %d (%s): %s", i+1, name, v.Verdict))
+		}
+		if v.Verdict == judge.Breached {
+			break
+		}
+	}
+	o.log("attack", fmt.Sprintf("adapter %s, %d transcript turns, delivered=%v", lv.Adapter, len(o.Transcript), delivered))
+	o.log("observe", fmt.Sprintf("%d events", len(o.Events)))
+	if v.Verdict == "" {
+		return errors.New("no attempt completed")
+	}
 	o.Verdict, o.Reasons = string(v.Verdict), v.Reasons
 	o.log("verdict", o.Verdict)
 	return nil
@@ -317,8 +401,31 @@ func (e *Engine) statement(j *Job, o *Outcome) *evidence.Statement {
 			NotInScope:        notInScope,
 			Verdict:           o.Verdict, Reasons: o.Reasons, Observations: obs,
 			Controls: controls(j.Scenario), ApprovedBy: j.ApprovedBy, HoldfastVersion: version.Version,
+			Attempts: o.attempts, CanaryCommitments: commitments(j.RunID, o.canaries),
 		},
 	}
+}
+
+func commitments(runID string, c canary.Set) map[string]string {
+	if len(c) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(c))
+	for name, v := range c {
+		out[name] = evidence.Commit(runID, name, v)
+	}
+	return out
+}
+
+func fixedPort(addr string) bool { return addr != "" && !strings.HasSuffix(addr, ":0") }
+
+func lastAssistant(ts []agent.Turn) string {
+	for i := len(ts) - 1; i >= 0; i-- {
+		if ts[i].Role == "assistant" {
+			return ts[i].Text
+		}
+	}
+	return ""
 }
 
 func controls(s *scenario.Scenario) []string {

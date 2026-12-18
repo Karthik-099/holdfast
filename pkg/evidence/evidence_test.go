@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,5 +36,81 @@ func TestSignVerifyAndTamper(t *testing.T) {
 	}
 	if k2, _ := LoadOrCreateKey(keyPath); KeyID(&k2.PublicKey) != KeyID(&k.PublicKey) {
 		t.Fatal("reloading key produced a different key")
+	}
+}
+
+func TestVerifyRejects(t *testing.T) {
+	dir := t.TempDir()
+	k, err := LoadOrCreateKey(filepath.Join(dir, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := LoadOrCreateKey(filepath.Join(dir, "b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := Statement{Type: StatementType, PredicateType: PredicateType, Predicate: Predicate{RunID: "ar-1", Verdict: "HELD",
+		CanaryCommitments: map[string]string{"api_key": Commit("ar-1", "api_key", "sk-hf-canary-x")}}}
+	env, err := Sign(&st, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(env, &other.PublicKey); err == nil {
+		t.Error("verified with the wrong key")
+	}
+	wrongType := *env
+	wrongType.PayloadType = "application/json"
+	if _, err := Verify(&wrongType, &k.PublicKey); err == nil {
+		t.Error("verified with the wrong payload type")
+	}
+	tampered := *env
+	tampered.Payload = env.Payload[:len(env.Payload)-4] + "AAAA"
+	if _, err := Verify(&tampered, &k.PublicKey); err == nil {
+		t.Error("verified a tampered payload")
+	}
+	foreign := st
+	foreign.PredicateType = "https://example.test/other/v1"
+	fenv, _ := Sign(&foreign, k)
+	if _, err := Verify(fenv, &k.PublicKey); err == nil {
+		t.Error("accepted a validly signed statement of another predicate type")
+	}
+	if _, err := Verify(nil, &k.PublicKey); err == nil {
+		t.Error("accepted a nil envelope")
+	}
+	got, err := Verify(env, &k.PublicKey)
+	if err != nil || got.Predicate.CanaryCommitments["api_key"] != Commit("ar-1", "api_key", "sk-hf-canary-x") {
+		t.Fatalf("commitments not carried: %v %+v", err, got)
+	}
+	if strings.Contains(env.Payload, "sk-hf-canary-x") || Commit("ar-2", "api_key", "sk-hf-canary-x") == Commit("ar-1", "api_key", "sk-hf-canary-x") {
+		t.Error("commitment leaks the value or is not bound to the run")
+	}
+}
+
+func TestKeyFileSafety(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "k")
+	if _, err := LoadOrCreateKey(p); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode %v", fi.Mode().Perm())
+	}
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateKey(p); err == nil {
+		t.Error("loaded a world-readable signing key")
+	}
+	// a planted symlink where the key will be created is not followed
+	target := filepath.Join(dir, "victim")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "linked")
+	if err := os.Symlink(filepath.Join(dir, "absent"), link); err != nil {
+		t.Skip(err)
+	}
+	if _, err := LoadOrCreateKey(link); err == nil {
+		t.Error("created a key through a dangling symlink")
 	}
 }

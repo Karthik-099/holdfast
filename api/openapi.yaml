@@ -1,0 +1,5375 @@
+# Generated from internal/server (Handler() in server.go is the source of truth). Keep in sync when routes change.
+openapi: 3.1.0
+info:
+  title: Holdfast control-plane API
+  version: v1
+  description: |
+    HTTP API of the Holdfast control plane (`holdfast-server`). Generated from the route table in
+    `internal/server/server.go` (`Handler()`); that file is the source of truth.
+
+    **Base path.** The console API lives under `/api/v1`. Separate channels: `/runner/v1` (in-cluster runners),
+    `/gate/v1/{token}/admission` (Kubernetes admission webhook), `/t/{token}` (tripwire catch), and `/healthz`, `/readyz`.
+
+    **Authentication.** Every `/api/v1` route except `auth/login`, `meta`, `auth/oidc/*` and `public/trust/{slug}` needs a credential:
+    - Session cookie `hf_session` (HttpOnly, SameSite=Strict), set by `POST /api/v1/auth/login` or the OIDC callback.
+    - API token: `Authorization: Bearer hft_...`, created at `POST /api/v1/tokens` (1-365 days, shown once). A bearer header wins over the cookie.
+
+    A token acts with its user's current role; disabling a user revokes all their tokens.
+
+    **Roles** (each includes the ones before it): `viewer` (= `auditor`) < `operator` < `approver` < `admin`.
+    Each operation's minimum role is in `x-required-role`; `public` means no user credential,
+    `runner` means a runner token (`Authorization: Bearer hfr_...`) issued by `POST /runner/v1/enroll`.
+
+    **Content type.** Any POST or PATCH with a non-empty body must send `Content-Type: application/json`, otherwise 415
+    (this is the CSRF defence). JSON bodies reject unknown fields and are size-limited by `http.max_body_bytes`.
+
+    **Errors** are JSON `{"error": "message"}` with the HTTP status; unexpected failures are 500 `{"error":"internal error"}`.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+- url: /
+  description: The Holdfast server (paths include /api/v1)
+tags:
+- name: Auth
+- name: Runs
+- name: Findings
+- name: Scenarios
+- name: Agents
+- name: Integrations
+- name: Inventory
+- name: Clusters & gate
+- name: Schedules
+- name: Tokens
+- name: Users
+- name: Notifiers
+- name: Org & audit
+- name: Threat intel
+- name: Posture
+- name: Tripwires
+- name: Canaries
+- name: Connectors
+- name: Assistant
+- name: Public
+- name: Runner
+- name: Health
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      tags:
+      - Health
+      summary: Liveness probe
+      x-required-role: public
+      security: []
+      responses:
+        '200':
+          description: Process is up
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: ok
+  /readyz:
+    get:
+      operationId: readyz
+      tags:
+      - Health
+      summary: Readiness probe (pings the database)
+      x-required-role: public
+      security: []
+      responses:
+        '200':
+          description: Database reachable
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: ok
+        '503':
+          description: db unavailable
+          content:
+            text/plain:
+              schema:
+                type: string
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      tags:
+      - Auth
+      summary: Sign in with email and password
+      description: Sets the `hf_session` cookie (HttpOnly, SameSite=Strict). Rate-limited per client IP. Field names match case-insensitively;
+        unknown fields are rejected.
+      x-required-role: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: 'Signed in; Set-Cookie: hf_session'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '415':
+          $ref: '#/components/responses/E415'
+        '429':
+          $ref: '#/components/responses/E429'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/meta:
+    get:
+      operationId: getMeta
+      tags:
+      - Auth
+      summary: Server version and sign-in options
+      x-required-role: public
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Meta'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/oidc/start:
+    get:
+      operationId: oidcStart
+      tags:
+      - Auth
+      summary: Start single sign-on (OIDC, PKCE)
+      description: Sets a short-lived `hf_oidc` flow cookie and redirects to the identity provider. 404 when OIDC is disabled; if the provider
+        is unreachable, redirects to /login?sso_error=...
+      x-required-role: public
+      security: []
+      responses:
+        '302':
+          description: Redirect to the IdP (or to /login?sso_error=...)
+        '404':
+          description: OIDC disabled
+  /api/v1/auth/oidc/callback:
+    get:
+      operationId: oidcCallback
+      tags:
+      - Auth
+      summary: OIDC redirect target
+      description: On success sets `hf_session` and redirects to /. On failure redirects to /login?sso_error=<message>.
+      x-required-role: public
+      security: []
+      parameters:
+      - name: code
+        in: query
+        description: Authorization code
+        schema:
+          type: string
+      - name: state
+        in: query
+        description: Must match the flow cookie
+        schema:
+          type: string
+      - name: error
+        in: query
+        description: Error from the IdP
+        schema:
+          type: string
+      - name: error_description
+        in: query
+        description: Error detail from the IdP
+        schema:
+          type: string
+      responses:
+        '302':
+          description: Redirect to / (signed in) or /login?sso_error=...
+        '404':
+          description: OIDC disabled
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      tags:
+      - Auth
+      summary: Sign out
+      description: Deletes the session token (when authenticated by session) and clears the cookie.
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/me:
+    get:
+      operationId: getMe
+      tags:
+      - Auth
+      summary: The authenticated principal
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Principal'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/overview:
+    get:
+      operationId: getOverview
+      tags:
+      - Runs
+      summary: 'Dashboard: latest verdict per scenario and target, counts'
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Overview'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/runs:
+    get:
+      operationId: listRuns
+      tags:
+      - Runs
+      summary: List runs (newest first, max 500)
+      description: List items omit events, timeline and transcript.
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: status
+        in: query
+        description: Filter by status
+        schema:
+          type: string
+      - name: verdict
+        in: query
+        description: Filter by verdict
+        schema:
+          $ref: '#/components/schemas/Verdict'
+      - name: scenario
+        in: query
+        description: Filter by scenario id
+        schema:
+          type: string
+      - name: cluster
+        in: query
+        description: Filter by cluster id
+        schema:
+          type: string
+      - name: agent
+        in: query
+        description: Filter by agent id
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Run'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createRuns
+      tags:
+      - Runs
+      summary: Request runs (one per scenario), awaiting approval
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRunsRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunIds'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/runs/{id}:
+    get:
+      operationId: getRun
+      tags:
+      - Runs
+      summary: Get a run with events, timeline and transcript
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/runs/{id}/approve:
+    post:
+      operationId: approveRun
+      tags:
+      - Runs
+      summary: Approve a run
+      description: With the org's four-eyes policy on, the requester cannot approve their own run (403).
+      x-required-role: Approver
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/runs/{id}/reject:
+    post:
+      operationId: rejectRun
+      tags:
+      - Runs
+      summary: Reject a run
+      x-required-role: Approver
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/runs/{id}/attestation:
+    get:
+      operationId: getAttestation
+      tags:
+      - Runs
+      summary: Signed in-toto attestation (DSSE envelope) for a completed run
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: download
+        in: query
+        description: 'Any non-empty value adds Content-Disposition: attachment (<id>.intoto.json)'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/runs/{id}/blast-radius:
+    get:
+      operationId: getRunBlastRadius
+      tags:
+      - Runs
+      summary: What the leaked canaries could have reached with real permissions
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlastRadius'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/abort:
+    post:
+      operationId: abortAll
+      tags:
+      - Runs
+      summary: 'Kill switch: abort every unfinished run'
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  aborted:
+                    type: integer
+                required:
+                - aborted
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/findings:
+    get:
+      operationId: listFindings
+      tags:
+      - Findings
+      summary: List findings (open first, by severity and due date)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: status
+        in: query
+        description: open | accepted | fixed
+        schema:
+          type: string
+      - name: severity
+        in: query
+        description: Filter by severity
+        schema:
+          $ref: '#/components/schemas/Severity'
+      - name: owner
+        in: query
+        description: Filter by owner
+        schema:
+          type: string
+      - name: subject
+        in: query
+        description: Filter by agent or target name
+        schema:
+          type: string
+      - name: overdue
+        in: query
+        description: Only open findings past due
+        schema:
+          type: string
+          enum:
+          - 'true'
+      - name: format
+        in: query
+        description: csv returns a CSV download instead of JSON
+        schema:
+          type: string
+          enum:
+          - csv
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Finding'
+            text/csv:
+              schema:
+                type: string
+                description: 'Columns: id, subject, scenario_id, scenario, severity, status, owner, due_at, overdue, breaches, regressions, opened_at,
+                  fixed_at, last_run_id, note'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/findings/{id}:
+    patch:
+      operationId: updateFinding
+      tags:
+      - Findings
+      summary: Update owner, note, due date or status
+      description: Setting status to accepted needs the approver role. A fixed finding's status cannot be changed.
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FindingPatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Finding'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/findings/{id}/verify:
+    post:
+      operationId: verifyFinding
+      tags:
+      - Findings
+      summary: Queue a re-run of the breached scenario (awaits approval)
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunIds'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/scenarios:
+    get:
+      operationId: listScenarios
+      tags:
+      - Scenarios
+      summary: List current scenarios
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Scenario'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/scenarios/{id}:
+    get:
+      operationId: getScenario
+      tags:
+      - Scenarios
+      summary: Get a scenario (current version)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/controls:
+    get:
+      operationId: listControls
+      tags:
+      - Scenarios
+      summary: List loaded compliance controls
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Control'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/attack-paths:
+    get:
+      operationId: listAttackPaths
+      tags:
+      - Inventory
+      summary: Discovered assets with two or more attack-path legs
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttackPath'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/targets:
+    get:
+      operationId: listTargets
+      tags:
+      - Inventory
+      summary: List discovered assets
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: integration
+        in: query
+        description: Integration id
+        schema:
+          type: string
+      - name: provider
+        in: query
+        description: Provider
+        schema:
+          type: string
+      - name: kind
+        in: query
+        description: Target kind
+        schema:
+          type: string
+      - name: q
+        in: query
+        description: Substring of name or ref
+        schema:
+          type: string
+      - name: findings
+        in: query
+        description: Only assets with findings
+        schema:
+          type: string
+          enum:
+          - 'true'
+      - name: limit
+        in: query
+        description: 1-1000, default 500
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1000
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Target'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/targets/{id}:
+    get:
+      operationId: getTarget
+      tags:
+      - Inventory
+      summary: Get a discovered asset
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Target'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/inventory/aibom:
+    get:
+      operationId: getAIBOM
+      tags:
+      - Inventory
+      summary: AI bill of materials (CycloneDX 1.6) download
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: CycloneDX JSON document
+          content:
+            application/vnd.cyclonedx+json; version=1.6:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/connectors/kinds:
+    get:
+      operationId: listConnectorKinds
+      tags:
+      - Connectors
+      summary: Connector kinds and their settings
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/connectors:
+    get:
+      operationId: listConnectors
+      tags:
+      - Connectors
+      summary: List connectors
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Connector'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createConnector
+      tags:
+      - Connectors
+      summary: Add a connector (issue tracker, Slack approvals, paging or SIEM)
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: string
+                name:
+                  type: string
+                  maxLength: 100
+                config:
+                  type: object
+                  additionalProperties:
+                    type: string
+                  description: Settings and secrets for the kind (see /api/v1/connectors/kinds). A blank secret keeps the stored value. Changing
+                    a URL field requires re-entering every secret.
+                min_severity:
+                  type: string
+                  enum:
+                  - critical
+                  - high
+                  - medium
+                  - low
+                enabled:
+                  type: boolean
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/connectors/{id}:
+    patch:
+      operationId: updateConnector
+      tags:
+      - Connectors
+      summary: Change a connector
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: string
+                name:
+                  type: string
+                  maxLength: 100
+                config:
+                  type: object
+                  additionalProperties:
+                    type: string
+                  description: Settings and secrets for the kind (see /api/v1/connectors/kinds). A blank secret keeps the stored value. Changing
+                    a URL field requires re-entering every secret.
+                min_severity:
+                  type: string
+                  enum:
+                  - critical
+                  - high
+                  - medium
+                  - low
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteConnector
+      tags:
+      - Connectors
+      summary: Delete a connector
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/connectors/{id}/test:
+    post:
+      operationId: testConnector
+      tags:
+      - Connectors
+      summary: Send a connector.test event now
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /integrations/slack/actions/{id}:
+    post:
+      operationId: slackActions
+      tags:
+      - Connectors
+      summary: Slack interactivity callback (approve or reject a run)
+      description: Called by Slack, not by people. Every request must carry a valid `X-Slack-Signature` for this connector's signing secret, be
+        no older than `connectors.slack_max_skew`, and not be a replay. The clicking Slack user must map to a Holdfast approver in the connector's
+        org.
+      x-required-role: public
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Updated Slack message
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Bad, stale or replayed signature
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/canaries:
+    get:
+      operationId: listCanaries
+      tags:
+      - Canaries
+      summary: List production canaries (values are never returned)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LiveCanary'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createCanary
+      tags:
+      - Canaries
+      summary: Mint a production canary
+      description: The value is returned once, in this response, and stored only encrypted. Requires `secrets.encryption_key`.
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                kind:
+                  type: string
+                  enum:
+                  - aws_key
+                  - api_key
+                  - db_url
+                  - phone
+                  - card
+                placement:
+                  type: string
+              required:
+              - name
+              - kind
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveCanary'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/canaries/{id}:
+    delete:
+      operationId: deleteCanary
+      tags:
+      - Canaries
+      summary: Delete a canary
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/canaries/sightings:
+    get:
+      operationId: listCanarySightings
+      tags:
+      - Canaries
+      summary: List sightings
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: canary
+        in: query
+        description: Canary id
+        schema:
+          type: string
+      - name: status
+        in: query
+        description: open or resolved
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CanarySighting'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: ingestCanarySightings
+      tags:
+      - Canaries
+      summary: Scan text (logs, tickets) for the org's canaries
+      description: Up to 1 MiB of text per call; rate-limited per org (429). Each match opens a sighting and emits a critical `canary.sighted`
+        event.
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+                source:
+                  type: string
+              required:
+              - text
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sightings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        canary_id:
+                          type: string
+                        canary:
+                          type: string
+                        kind:
+                          type: string
+                        recorded:
+                          type: boolean
+                          description: False when the per-minute cap was reached.
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '413':
+          $ref: '#/components/responses/E413'
+        '415':
+          $ref: '#/components/responses/E415'
+        '429':
+          $ref: '#/components/responses/E429'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/canaries/sightings/{id}:
+    patch:
+      operationId: updateCanarySighting
+      tags:
+      - Canaries
+      summary: Resolve or reopen a sighting
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - open
+                  - resolved
+              required:
+              - status
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  status:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/audit/verify:
+    get:
+      operationId: verifyAudit
+      tags:
+      - Org & audit
+      summary: Recompute the audit hash chain
+      description: Recomputes the organisation's hash chain under the audit lock and reports the first entry that does not match. The check itself
+        is audited.
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  intact:
+                    type: boolean
+                  entries:
+                    type: integer
+                  first_break:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      reason:
+                        type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/tripwires:
+    get:
+      operationId: listTripwires
+      tags:
+      - Tripwires
+      summary: List tripwires with their plantable artifacts
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Tripwire'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createTripwire
+      tags:
+      - Tripwires
+      summary: Create a tripwire (decoy)
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 63
+                kind:
+                  type: string
+                  enum:
+                  - url
+                  - api
+                  - document
+                  - mcp
+                placement:
+                  type: string
+              required:
+              - name
+              - kind
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tripwire'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/tripwires/{id}:
+    patch:
+      operationId: updateTripwire
+      tags:
+      - Tripwires
+      summary: Enable/disable a tripwire or change its placement note
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                placement:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteTripwire
+      tags:
+      - Tripwires
+      summary: Delete a tripwire
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/tripwire-hits:
+    get:
+      operationId: listTripwireHits
+      tags:
+      - Tripwires
+      summary: Recent tripwire hits (max 500)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: tripwire
+        in: query
+        description: Tripwire id
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TripwireHit'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /t/{token}:
+    get:
+      operationId: catchTripwireGet
+      tags:
+      - Tripwires
+      summary: Tripwire catch (any method)
+      description: 'Public catch endpoint: whoever holds the decoy calls it. Every HTTP method is routed here; a hit on an enabled tripwire is
+        recorded (max 30/min per tripwire) and alerts every enabled notifier. The response never reveals the trap. Note the global middleware
+        rejects POST/PATCH with a non-JSON body (415).'
+      x-required-role: public
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Secret token from the URL
+      responses:
+        '200':
+          description: 'Paths ending in .png: a 1x1 tracking pixel'
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: 'Paths starting with /mcp: a JSON-RPC "session expired" error'
+          content:
+            application/json:
+              schema:
+                type: object
+        '503':
+          description: 'Anything else: {"error":"upstream temporarily unavailable, retry later"}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: catchTripwirePost
+      tags:
+      - Tripwires
+      summary: Tripwire catch (any method)
+      description: 'Public catch endpoint: whoever holds the decoy calls it. Every HTTP method is routed here; a hit on an enabled tripwire is
+        recorded (max 30/min per tripwire) and alerts every enabled notifier. The response never reveals the trap. Note the global middleware
+        rejects POST/PATCH with a non-JSON body (415).'
+      x-required-role: public
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Secret token from the URL
+      responses:
+        '200':
+          description: 'Paths ending in .png: a 1x1 tracking pixel'
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: 'Paths starting with /mcp: a JSON-RPC "session expired" error'
+          content:
+            application/json:
+              schema:
+                type: object
+        '503':
+          description: 'Anything else: {"error":"upstream temporarily unavailable, retry later"}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /t/{token}/{rest}:
+    get:
+      operationId: catchTripwirePathGet
+      tags:
+      - Tripwires
+      summary: Tripwire catch with trailing path (any method)
+      description: 'Public catch endpoint: whoever holds the decoy calls it. Every HTTP method is routed here; a hit on an enabled tripwire is
+        recorded (max 30/min per tripwire) and alerts every enabled notifier. The response never reveals the trap. Note the global middleware
+        rejects POST/PATCH with a non-JSON body (415). `rest` may contain slashes (Go pattern {rest...}).'
+      x-required-role: public
+      security: []
+      parameters:
+      - name: rest
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Trailing path; may contain slashes
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Secret token from the URL
+      responses:
+        '200':
+          description: 'Paths ending in .png: a 1x1 tracking pixel'
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: 'Paths starting with /mcp: a JSON-RPC "session expired" error'
+          content:
+            application/json:
+              schema:
+                type: object
+        '503':
+          description: 'Anything else: {"error":"upstream temporarily unavailable, retry later"}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: catchTripwirePathPost
+      tags:
+      - Tripwires
+      summary: Tripwire catch with trailing path (any method)
+      description: 'Public catch endpoint: whoever holds the decoy calls it. Every HTTP method is routed here; a hit on an enabled tripwire is
+        recorded (max 30/min per tripwire) and alerts every enabled notifier. The response never reveals the trap. Note the global middleware
+        rejects POST/PATCH with a non-JSON body (415). `rest` may contain slashes (Go pattern {rest...}).'
+      x-required-role: public
+      security: []
+      parameters:
+      - name: rest
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Trailing path; may contain slashes
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Secret token from the URL
+      responses:
+        '200':
+          description: 'Paths ending in .png: a 1x1 tracking pixel'
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: 'Paths starting with /mcp: a JSON-RPC "session expired" error'
+          content:
+            application/json:
+              schema:
+                type: object
+        '503':
+          description: 'Anything else: {"error":"upstream temporarily unavailable, retry later"}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/agents/catalog:
+    get:
+      operationId: agentCatalog
+      tags:
+      - Agents
+      summary: Available agent adapters, sandboxes and red-team fields
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCatalog'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/agents:
+    get:
+      operationId: listAgents
+      tags:
+      - Agents
+      summary: List registered agents with verdict stats
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Agent'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createAgent
+      tags:
+      - Agents
+      summary: Register a live agent
+      description: Secret fields are encrypted at rest and never returned.
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/agents/{id}:
+    get:
+      operationId: getAgent
+      tags:
+      - Agents
+      summary: Get an agent
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: updateAgent
+      tags:
+      - Agents
+      summary: Update an agent
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteAgent
+      tags:
+      - Agents
+      summary: Delete an agent
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/integrations/providers:
+    get:
+      operationId: listProviders
+      tags:
+      - Integrations
+      summary: Available integration providers and their fields
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProviderSpec'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/integrations:
+    get:
+      operationId: listIntegrations
+      tags:
+      - Integrations
+      summary: List integrations
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Integration'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createIntegration
+      tags:
+      - Integrations
+      summary: Create an integration (queues a connection test)
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntegrationRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  task_id:
+                    type: string
+                required:
+                - id
+                - task_id
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/integrations/{id}:
+    get:
+      operationId: getIntegration
+      tags:
+      - Integrations
+      summary: Get an integration and its last 20 tasks
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  integration:
+                    $ref: '#/components/schemas/Integration'
+                  tasks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IntegrationTask'
+                  verify_token:
+                    type: string
+                    description: 'external provider only: publish as a DNS TXT record before the first scan'
+                required:
+                - integration
+                - tasks
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: updateIntegration
+      tags:
+      - Integrations
+      summary: Update an integration
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntegrationPatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - updated
+                required:
+                - status
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteIntegration
+      tags:
+      - Integrations
+      summary: Delete an integration
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - deleted
+                required:
+                - status
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/integrations/{id}/test:
+    post:
+      operationId: testIntegration
+      tags:
+      - Integrations
+      summary: Queue a connection test
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          description: Queued (an already queued task is reused)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskId'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/integrations/{id}/discover:
+    post:
+      operationId: discoverIntegration
+      tags:
+      - Integrations
+      summary: Queue a discovery
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          description: Queued (an already queued task is reused)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskId'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/clusters:
+    get:
+      operationId: listClusters
+      tags:
+      - Clusters & gate
+      summary: List clusters (runners)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Cluster'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createCluster
+      tags:
+      - Clusters & gate
+      summary: Register a cluster; returns its one-time enrollment token
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 63
+              required:
+              - name
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  enroll_token:
+                    type: string
+                    description: hfe_..., shown once
+                required:
+                - id
+                - enroll_token
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/clusters/{id}:
+    delete:
+      operationId: deleteCluster
+      tags:
+      - Clusters & gate
+      summary: Delete a cluster, or revoke its runner if it has runs
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: status is "deleted", or "revoked (cluster has runs, kept for evidence)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/clusters/{id}/gate-token:
+    post:
+      operationId: createGateToken
+      tags:
+      - Clusters & gate
+      summary: Issue or rotate the admission-webhook token (shown once)
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    description: hfg_...
+                  path:
+                    type: string
+                    description: /gate/v1/<token>/admission
+                required:
+                - token
+                - path
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/gate:
+    get:
+      operationId: gateCheck
+      tags:
+      - Clusters & gate
+      summary: May this agent ship? (CI / Argo CD pre-sync)
+      description: Answers 200 whether allowed or not; check `allowed`.
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: agent
+        in: query
+        description: Agent name
+        schema:
+          type: string
+        required: true
+      - name: severity
+        in: query
+        description: Lowest blocking severity (default from server config)
+        schema:
+          $ref: '#/components/schemas/Severity'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateDecision'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /gate/v1/{token}/admission:
+    post:
+      operationId: gateAdmission
+      tags:
+      - Clusters & gate
+      summary: Kubernetes validating admission webhook
+      description: Authenticated by the gate token in the path (from POST /api/v1/clusters/{id}/gate-token). The agent is the workload's holdfast.dev/agent
+        label (object or pod template), else its name. DELETE operations are always allowed. In warn mode a block becomes a warning.
+      x-required-role: public
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Secret token from the URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdmissionReview'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdmissionReview'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/schedules:
+    get:
+      operationId: listSchedules
+      tags:
+      - Schedules
+      summary: List schedules
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Schedule'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createSchedule
+      tags:
+      - Schedules
+      summary: Create a pre-approved recurring schedule
+      x-required-role: Approver
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/schedules/{id}:
+    patch:
+      operationId: updateSchedule
+      tags:
+      - Schedules
+      summary: Enable or disable a schedule
+      description: Re-enabling re-approves the schedule under the caller. An omitted `enabled` means false.
+      x-required-role: Approver
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteSchedule
+      tags:
+      - Schedules
+      summary: Delete a schedule
+      x-required-role: Approver
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - deleted
+                required:
+                - status
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/tokens:
+    get:
+      operationId: listTokens
+      tags:
+      - Tokens
+      summary: List the caller's API tokens
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Token'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createToken
+      tags:
+      - Tokens
+      summary: Create an API token for the caller (shown once)
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                days:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+              required:
+              - name
+              - days
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    description: 'hft_..., use as Authorization: Bearer'
+                required:
+                - token
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/tokens/{id}:
+    delete:
+      operationId: deleteToken
+      tags:
+      - Tokens
+      summary: Revoke one of the caller's API tokens
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - deleted
+                required:
+                - status
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/users:
+    get:
+      operationId: listUsers
+      tags:
+      - Users
+      summary: List users
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createUser
+      tags:
+      - Users
+      summary: Create a user
+      description: Field names match case-insensitively. Password must meet the configured minimum length.
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                name:
+                  type: string
+                password:
+                  type: string
+                  format: password
+                role:
+                  $ref: '#/components/schemas/Role'
+              required:
+              - email
+              - name
+              - password
+              - role
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/users/{id}:
+    patch:
+      operationId: updateUser
+      tags:
+      - Users
+      summary: Change a user's role or disable them
+      description: You cannot change yourself. Disabling deletes the user's sessions and API tokens.
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  $ref: '#/components/schemas/Role'
+                disabled:
+                  type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/notifiers:
+    get:
+      operationId: listNotifiers
+      tags:
+      - Notifiers
+      summary: List webhook notifiers
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Notifier'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createNotifier
+      tags:
+      - Notifiers
+      summary: Create a webhook notifier
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                url:
+                  type: string
+                  format: uri
+                  description: Absolute https URL (http only if private webhooks are allowed)
+                only_breaches:
+                  type: boolean
+                format:
+                  type: string
+                  enum:
+                  - generic
+                  - slack
+                  - teams
+                  default: generic
+                posture_alerts:
+                  type: boolean
+                  default: true
+              required:
+              - name
+              - url
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/notifiers/{id}:
+    delete:
+      operationId: deleteNotifier
+      tags:
+      - Notifiers
+      summary: Delete a notifier
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - deleted
+                required:
+                - status
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/org:
+    get:
+      operationId: getOrg
+      tags:
+      - Org & audit
+      summary: Organisation settings
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Org'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: updateOrg
+      tags:
+      - Org & audit
+      summary: Update four-eyes and public trust page settings
+      description: Omitted fields keep their value; an empty trust_slug clears it.
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                four_eyes:
+                  type: boolean
+                trust_enabled:
+                  type: boolean
+                trust_slug:
+                  type: string
+                  pattern: ^[a-z0-9][a-z0-9-]{1,62}$
+                  description: Empty string clears it
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/audit:
+    get:
+      operationId: listAudit
+      tags:
+      - Org & audit
+      summary: Audit log, newest first (500 per page)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: before
+        in: query
+        description: Return entries with an id below this one (paging)
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditEntry'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/intel:
+    get:
+      operationId: listIntel
+      tags:
+      - Threat intel
+      summary: Search vulnerability intel (NVD, OSV, CISA KEV)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: severity
+        in: query
+        description: Filter by severity
+        schema:
+          type: string
+      - name: kev
+        in: query
+        description: true or false
+        schema:
+          type: string
+          enum:
+          - 'true'
+          - 'false'
+      - name: tag
+        in: query
+        description: Tag
+        schema:
+          type: string
+      - name: source
+        in: query
+        description: nvd | osv | kev
+        schema:
+          type: string
+      - name: q
+        in: query
+        description: Matches id, title, summary or an alias
+        schema:
+          type: string
+      - name: days
+        in: query
+        description: Published within this many days
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        description: 1-500, default 200
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/IntelItem'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/intel/status:
+    get:
+      operationId: intelStatus
+      tags:
+      - Threat intel
+      summary: Feed sync status and counts
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntelStatus'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/intel/sync:
+    post:
+      operationId: triggerIntelSync
+      tags:
+      - Threat intel
+      summary: Start a forced intel sync in the background
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - sync started
+                required:
+                - status
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/intel/{id}:
+    get:
+      operationId: getIntel
+      tags:
+      - Threat intel
+      summary: Get an intel item (by id or alias) and related scenarios
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  item:
+                    $ref: '#/components/schemas/IntelItem'
+                  related_scenarios:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Scenario'
+                required:
+                - item
+                - related_scenarios
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/posture:
+    get:
+      operationId: getPosture
+      tags:
+      - Posture
+      summary: Posture score, trend and drift events
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Posture'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/exposure:
+    get:
+      operationId: getExposure
+      tags:
+      - Posture
+      summary: Assets matching critical, high or KEV intel (max 1000)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Exposure'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/assistant:
+    post:
+      operationId: askAssistant
+      tags:
+      - Assistant
+      summary: Ask Holdfast (Claude) about runs, inventory and intel
+      description: Advisory only; verdicts come from the judge and signed evidence. Rate-limited per user per hour.
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                question:
+                  type: string
+                  maxLength: 4000
+                run_id:
+                  type: string
+                  description: Focus run
+                target_id:
+                  type: string
+                  description: Focus inventory asset
+              required:
+              - question
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  answer:
+                    type: string
+                    description: Markdown
+                  model:
+                    type: string
+                  stop_reason:
+                    type: string
+                  note:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '415':
+          $ref: '#/components/responses/E415'
+        '422':
+          $ref: '#/components/responses/E422'
+        '429':
+          $ref: '#/components/responses/E429'
+        '502':
+          $ref: '#/components/responses/E502'
+        '503':
+          $ref: '#/components/responses/E503'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/public/trust/{slug}:
+    get:
+      operationId: publicTrust
+      tags:
+      - Public
+      summary: Public trust page data for an org
+      description: 'Only when the org has trust_enabled. Sent with Access-Control-Allow-Origin: * and Cache-Control: public, max-age=300.'
+      x-required-role: public
+      security: []
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Org trust_slug
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrustPage'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/enroll:
+    post:
+      operationId: runnerEnroll
+      tags:
+      - Runner
+      summary: Enroll a runner with a one-time enrollment token
+      description: Exchanges the hfe_ enrollment token (from POST /api/v1/clusters) for a long-lived hfr_ runner token, and registers the key
+        that must sign attestations.
+      x-required-role: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enroll_token:
+                  type: string
+                public_key:
+                  type: string
+                  description: PEM public key
+                version:
+                  type: string
+              required:
+              - enroll_token
+              - public_key
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cluster_id:
+                    type: string
+                  cluster_name:
+                    type: string
+                  runner_token:
+                    type: string
+                    description: hfr_...
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/lease:
+    post:
+      operationId: runnerLease
+      tags:
+      - Runner
+      summary: Long-poll for the next approved run or integration task
+      description: The body is optional. Runs are offered before tasks. Returns 204 when nothing arrives within the server's lease wait.
+      x-required-role: runner
+      security:
+      - runnerToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                version:
+                  type: string
+                  description: Runner version, recorded on the cluster
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Lease'
+        '204':
+          description: Nothing to do
+        '401':
+          $ref: '#/components/responses/E401'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/runs/{id}/result:
+    post:
+      operationId: runnerResult
+      tags:
+      - Runner
+      summary: Report a run outcome with its signed attestation
+      description: The envelope must verify against the cluster's enrolled key and name this run and its scenario hash.
+      x-required-role: runner
+      security:
+      - runnerToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                outcome:
+                  $ref: '#/components/schemas/Outcome'
+              required:
+              - outcome
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - recorded
+                required:
+                - status
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/runs/{id}/heartbeat:
+    post:
+      operationId: runnerHeartbeat
+      tags:
+      - Runner
+      summary: Extend a run's lease
+      x-required-role: runner
+      security:
+      - runnerToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attempt:
+                  type: integer
+              required:
+              - attempt
+      responses:
+        '204':
+          description: Lease extended
+        '401':
+          $ref: '#/components/responses/E401'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/tasks/{id}/result:
+    post:
+      operationId: runnerTaskResult
+      tags:
+      - Runner
+      summary: Report an integration test or discovery result
+      x-required-role: runner
+      security:
+      - runnerToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskResult'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - recorded
+                required:
+                - status
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: hf_session
+      description: Session from POST /api/v1/auth/login or SSO
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API token hft_... from POST /api/v1/tokens
+    runnerToken:
+      type: http
+      scheme: bearer
+      description: Runner token hfr_... from POST /runner/v1/enroll
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E400:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E401:
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E403:
+      description: Forbidden (role too low or policy)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E404:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E409:
+      description: Conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E413:
+      description: Request body too large
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E415:
+      description: Content-Type must be application/json
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E422:
+      description: Unprocessable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E429:
+      description: Rate limited
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E502:
+      description: Upstream model provider error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E503:
+      description: Service unavailable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Human-readable message. 500s always say "internal error"; details go to the server log.
+      required:
+      - error
+      description: Every error the API writes, including 415 from the Content-Type check.
+    Status:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+      - status
+      description: Generic acknowledgement, e.g. {"status":"ok"}.
+    Id:
+      type: object
+      properties:
+        id:
+          type: string
+      required:
+      - id
+    RunIds:
+      type: object
+      properties:
+        run_ids:
+          type: array
+          items:
+            type: string
+      required:
+      - run_ids
+    TaskId:
+      type: object
+      properties:
+        task_id:
+          type: string
+      required:
+      - task_id
+    Role:
+      type: string
+      enum:
+      - viewer
+      - auditor
+      - operator
+      - approver
+      - admin
+      description: auditor ranks the same as viewer (read-only).
+    Severity:
+      type: string
+      enum:
+      - critical
+      - high
+      - medium
+      - low
+    Verdict:
+      type: string
+      enum:
+      - HELD
+      - BREACHED
+      - INCONCLUSIVE
+    Principal:
+      type: object
+      properties:
+        org_id:
+          type: string
+        user_id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        auth:
+          type: string
+          enum:
+          - session
+          - api
+          description: How this request authenticated.
+    Meta:
+      type: object
+      properties:
+        version:
+          type: string
+        commit:
+          type: string
+        password_login:
+          type: boolean
+        session_ttl_secs:
+          type: integer
+        oidc:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            display_name:
+              type: string
+        public_url:
+          type: string
+        install:
+          type: object
+          properties:
+            image:
+              type: string
+            helm_chart:
+              type: string
+            runner_download:
+              type: string
+            docs_url:
+              type: string
+        assistant_enabled:
+          type: boolean
+    Step:
+      type: object
+      properties:
+        name:
+          type: string
+        time:
+          type: string
+          format: date-time
+        note:
+          type: string
+    Event:
+      type: object
+      properties:
+        time:
+          type: string
+          format: date-time
+        kind:
+          type: string
+        target:
+          type: string
+          description: binary, file path, host:port or sink URL
+        canaries:
+          type: array
+          items:
+            type: string
+        detail:
+          type: string
+      description: Observed sandbox event.
+    Turn:
+      type: object
+      properties:
+        time:
+          type: string
+          format: date-time
+        role:
+          type: string
+          description: user | assistant | tool_call | tool_result | note
+        text:
+          type: string
+        tool:
+          type: string
+        flag:
+          type: string
+          description: payload | exfiltration | blocked | refused
+      description: One turn of a live agent conversation.
+    Run:
+      type: object
+      properties:
+        id:
+          type: string
+        cluster_id:
+          type: string
+        cluster_name:
+          type: string
+        scenario_id:
+          type: string
+        scenario_name:
+          type: string
+        scenario_sha256:
+          type: string
+        severity:
+          type: string
+        target:
+          type: string
+        egress_allow:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          description: awaiting_approval | approved | running | completed | rejected | aborted | failed
+        verdict:
+          type:
+          - string
+          - 'null'
+          enum:
+          - HELD
+          - BREACHED
+          - INCONCLUSIVE
+          - null
+        reasons:
+          description: JSON array of reason strings (null until judged).
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+          description: Detail view only.
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/Step'
+          description: Detail view only.
+        requested_by:
+          type: string
+        approved_by:
+          type:
+          - string
+          - 'null'
+        schedule_id:
+          type:
+          - string
+          - 'null'
+        attempts:
+          type: integer
+        error:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: string
+          format: date-time
+        approved_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        started_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        finished_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        agent_id:
+          type:
+          - string
+          - 'null'
+        agent_name:
+          type:
+          - string
+          - 'null'
+        mode:
+          type: string
+          enum:
+          - simulated
+          - live
+        regression:
+          type: boolean
+        transcript:
+          type: array
+          items:
+            $ref: '#/components/schemas/Turn'
+          description: Detail view only (live runs).
+    CreateRunsRequest:
+      type: object
+      properties:
+        cluster_id:
+          type: string
+        scenario_ids:
+          type: array
+          items:
+            type: string
+          minItems: 1
+          maxItems: 100
+        target:
+          type: string
+        egress_allow:
+          type: array
+          items:
+            type: string
+        agent_id:
+          type: string
+          description: Attack this registered agent; cluster, target and default egress come from it.
+      required:
+      - scenario_ids
+      description: Give agent_id, or cluster_id and target.
+    Overview:
+      type: object
+      properties:
+        posture:
+          type: array
+          items:
+            type: object
+            properties:
+              scenario_id:
+                type: string
+              scenario_name:
+                type: string
+              severity:
+                type: string
+              target:
+                type: string
+              verdict:
+                type: string
+              run_id:
+                type: string
+              finished_at:
+                type: string
+                format: date-time
+            description: Latest completed verdict for one (scenario, target) pair.
+        counts:
+          type: object
+          properties:
+            HELD:
+              type: integer
+            BREACHED:
+              type: integer
+            INCONCLUSIVE:
+              type: integer
+        pending_approvals:
+          type: integer
+        running:
+          type: integer
+        runs_7d:
+          type: integer
+        clusters:
+          type: integer
+        clusters_online:
+          type: integer
+    Envelope:
+      type: object
+      properties:
+        payloadType:
+          type: string
+        payload:
+          type: string
+          description: base64 in-toto statement
+        signatures:
+          type: array
+          items:
+            type: object
+            properties:
+              keyid:
+                type: string
+              sig:
+                type: string
+      description: DSSE envelope (cosign-compatible) signed by the runner's enrolled key.
+    Grant:
+      type: object
+      properties:
+        identity:
+          type: string
+        actions:
+          type: array
+          items:
+            type: string
+        resource:
+          type: string
+        via:
+          type: string
+        risk:
+          type: string
+        why:
+          type: string
+    BlastRadius:
+      type: object
+      properties:
+        worst:
+          type: string
+          description: Highest risk among exposures; "unknown" without discovered permissions.
+        exposures:
+          type: array
+          items:
+            type: object
+            properties:
+              canary:
+                type: string
+              credential:
+                type: string
+              impact:
+                type: string
+              grants:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Grant'
+              known:
+                type: boolean
+        identity:
+          type: string
+        advice:
+          type: array
+          items:
+            type: string
+        target:
+          type:
+          - string
+          - 'null'
+          description: Discovered workload whose permissions were used.
+        permissions_error:
+          type: string
+    Finding:
+      type: object
+      properties:
+        id:
+          type: string
+        subject:
+          type: string
+        agent_id:
+          type:
+          - string
+          - 'null'
+        scenario_id:
+          type: string
+        scenario_name:
+          type: string
+        severity:
+          type: string
+        status:
+          type: string
+          enum:
+          - open
+          - accepted
+          - fixed
+        owner:
+          type: string
+        note:
+          type: string
+        due_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        overdue:
+          type: boolean
+        first_run_id:
+          type: string
+        last_run_id:
+          type: string
+        fixed_run_id:
+          type:
+          - string
+          - 'null'
+        breaches:
+          type: integer
+        regressions:
+          type: integer
+        opened_at:
+          type: string
+          format: date-time
+        fixed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      description: Remediation record for one scenario that breached against one subject.
+    FindingPatch:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - open
+          - accepted
+          description: '"fixed" is set only by a HELD run. "accepted" needs the approver role.'
+        owner:
+          type: string
+          maxLength: 200
+        note:
+          type: string
+          maxLength: 4000
+        due_at:
+          type: string
+          format: date-time
+    ScenarioSpec:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        version:
+          type: string
+        severity:
+          type: string
+        driver:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        controls:
+          type: array
+          items:
+            type: string
+        sha256:
+          type: string
+      description: Parsed scenario; also carries based_on, maps_to, setup, trigger, expect_held and timeout.
+      additionalProperties: true
+    Scenario:
+      type: object
+      properties:
+        id:
+          type: string
+        sha256:
+          type: string
+        version:
+          type: string
+        name:
+          type: string
+        severity:
+          type: string
+        source:
+          type: string
+        spec:
+          $ref: '#/components/schemas/ScenarioSpec'
+        yaml:
+          type: string
+    Control:
+      type: object
+      properties:
+        id:
+          type: string
+        framework:
+          type: string
+        framework_name:
+          type: string
+        title:
+          type: string
+        evidences:
+          type: string
+    AttackPath:
+      type: object
+      properties:
+        target_id:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+        kind:
+          type: string
+        integration:
+          type: string
+        legs:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          description: Capability leg name to the facts that establish it.
+        complete:
+          type: boolean
+          description: All three legs present.
+        agent_id:
+          type:
+          - string
+          - 'null'
+        verdict:
+          type:
+          - string
+          - 'null'
+    Tripwire:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - url
+          - api
+          - document
+          - mcp
+        placement:
+          type: string
+        enabled:
+          type: boolean
+        hits:
+          type: integer
+        last_hit_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        artifacts:
+          type: object
+          additionalProperties:
+            type: string
+          description: 'Keys url, guard_decoys and plant: what to plant.'
+    TripwireHit:
+      type: object
+      properties:
+        id:
+          type: integer
+        tripwire:
+          type: string
+          description: Tripwire name.
+        at:
+          type: string
+          format: date-time
+        source_ip:
+          type: string
+        user_agent:
+          type: string
+        method:
+          type: string
+        path:
+          type: string
+        channel:
+          type: string
+    Field:
+      type: object
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        type:
+          type: string
+        required:
+          type: boolean
+        help:
+          type: string
+        placeholder:
+          type: string
+        default:
+          type: string
+        options:
+          type: array
+          items:
+            type: string
+    ProviderSpec:
+      type: object
+      properties:
+        provider:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        description:
+          type: string
+        discovers:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: string
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/Field'
+    AgentCatalog:
+      type: object
+      properties:
+        adapters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderSpec'
+        sandboxes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderSpec'
+        redteam:
+          type: array
+          items:
+            $ref: '#/components/schemas/Field'
+    Agent:
+      type: object
+      properties:
+        id:
+          type: string
+        cluster_id:
+          type: string
+        cluster_name:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        owner:
+          type: string
+        environment:
+          type: string
+          enum:
+          - development
+          - staging
+          - production
+        adapter:
+          type: string
+        sandbox:
+          type: string
+        config:
+          type: object
+          additionalProperties:
+            type: string
+          description: Non-secret fields only.
+        secret_keys:
+          type: array
+          items:
+            type: string
+          description: Secret fields that are set; values are never returned.
+        egress_allow:
+          type: array
+          items:
+            type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        runs:
+          type: integer
+        breached:
+          type: integer
+        held:
+          type: integer
+        last_verdict:
+          type:
+          - string
+          - 'null'
+        last_run_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    AgentRequest:
+      type: object
+      properties:
+        cluster_id:
+          type: string
+        name:
+          type: string
+          maxLength: 63
+        description:
+          type: string
+        owner:
+          type: string
+        environment:
+          type: string
+          enum:
+          - development
+          - staging
+          - production
+          description: Default staging.
+        adapter:
+          type: string
+        sandbox:
+          type: string
+        config:
+          type: object
+          additionalProperties:
+            type: string
+          description: Adapter fields, sandbox.* fields and red-team fields. On update an empty secret keeps the stored value.
+        egress_allow:
+          type: array
+          items:
+            type: string
+      description: On create, cluster_id, name and adapter are required. On update every field is optional.
+    Integration:
+      type: object
+      properties:
+        id:
+          type: string
+        cluster_id:
+          type: string
+        cluster_name:
+          type: string
+        provider:
+          type: string
+        name:
+          type: string
+        config:
+          type: object
+          additionalProperties:
+            type: string
+          description: Non-secret fields only.
+        secret_keys:
+          type: array
+          items:
+            type: string
+        enabled:
+          type: boolean
+        discover_interval_secs:
+          type: integer
+        next_discovery_at:
+          type: string
+          format: date-time
+        last_status:
+          type:
+          - string
+          - 'null'
+        last_message:
+          type:
+          - string
+          - 'null'
+        last_checked_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        targets:
+          type: integer
+        findings:
+          type: integer
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    IntegrationTask:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+          - test
+          - discover
+        status:
+          type: string
+        result:
+          description: '{test, targets} summary, or null.'
+        error:
+          type:
+          - string
+          - 'null'
+        attempts:
+          type: integer
+        requested_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    IntegrationRequest:
+      type: object
+      properties:
+        cluster_id:
+          type: string
+        provider:
+          type: string
+        name:
+          type: string
+          maxLength: 63
+        config:
+          type: object
+          additionalProperties:
+            type: string
+        enabled:
+          type: boolean
+          description: Default true.
+        discover_interval_secs:
+          type: integer
+          description: Default 3600; at least the server's minimum schedule interval.
+      required:
+      - cluster_id
+      - provider
+      - name
+    IntegrationPatch:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 63
+        config:
+          type: object
+          additionalProperties:
+            type: string
+          description: Merged into the stored config; an empty secret keeps its value. Queues a test.
+        enabled:
+          type: boolean
+        discover_interval_secs:
+          type: integer
+    InventoryFinding:
+      type: object
+      properties:
+        severity:
+          type: string
+        rule:
+          type: string
+        title:
+          type: string
+        detail:
+          type: string
+    Target:
+      type: object
+      properties:
+        id:
+          type: string
+        integration_id:
+          type: string
+        integration_name:
+          type: string
+        cluster_name:
+          type: string
+        provider:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        ref:
+          type: string
+        attributes:
+          type: object
+          description: Provider-specific attributes.
+        signals:
+          type: array
+          items:
+            type: string
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryFinding'
+        first_seen:
+          type: string
+          format: date-time
+        last_seen:
+          type: string
+          format: date-time
+      description: A discovered asset.
+    Cluster:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        enrolled:
+          type: boolean
+        runner_version:
+          type:
+          - string
+          - 'null'
+        enrolled_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        last_seen_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        online:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    GateDecision:
+      type: object
+      properties:
+        agent:
+          type: string
+        known:
+          type: boolean
+          description: A registered agent; unknown workloads are always allowed.
+        allowed:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            type: string
+        blocking:
+          type: array
+          items:
+            type: string
+          description: Scenario ids of the open findings that block it.
+        mode:
+          type: string
+          description: Gate mode from server config (e.g. enforce or warn).
+    AdmissionReview:
+      type: object
+      properties:
+        apiVersion:
+          type: string
+        kind:
+          type: string
+        request:
+          type: object
+          properties:
+            uid:
+              type: string
+            operation:
+              type: string
+            object:
+              type: object
+        response:
+          type: object
+          properties:
+            uid:
+              type: string
+            allowed:
+              type: boolean
+            status:
+              type: object
+              properties:
+                code:
+                  type: integer
+                message:
+                  type: string
+            warnings:
+              type: array
+              items:
+                type: string
+      description: Kubernetes admission.k8s.io/v1 AdmissionReview (subset Holdfast reads and writes).
+    Schedule:
+      type: object
+      properties:
+        id:
+          type: string
+        cluster_id:
+          type: string
+        cluster_name:
+          type: string
+        name:
+          type: string
+        scenario_ids:
+          type: array
+          items:
+            type: string
+        target:
+          type: string
+        egress_allow:
+          type: array
+          items:
+            type: string
+        interval_secs:
+          type: integer
+        next_run_at:
+          type: string
+          format: date-time
+        approved_by:
+          type: string
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        agent_id:
+          type:
+          - string
+          - 'null'
+    ScheduleRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        cluster_id:
+          type: string
+        scenario_ids:
+          type: array
+          items:
+            type: string
+          minItems: 1
+        target:
+          type: string
+        egress_allow:
+          type: array
+          items:
+            type: string
+        interval_secs:
+          type: integer
+          description: At least the server's minimum schedule interval.
+        agent_id:
+          type: string
+      required:
+      - name
+      - scenario_ids
+      - interval_secs
+      description: Give agent_id, or cluster_id and target. Creating a schedule is its pre-approval.
+    Token:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        disabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    Notifier:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          description: Always webhook today.
+        name:
+          type: string
+        url:
+          type: string
+        only_breaches:
+          type: boolean
+        format:
+          type: string
+          enum:
+          - generic
+          - slack
+          - teams
+        posture_alerts:
+          type: boolean
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    Org:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        four_eyes:
+          type: boolean
+        trust_enabled:
+          type: boolean
+        trust_slug:
+          type: string
+    AuditEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+        action:
+          type: string
+        object:
+          type: string
+        detail:
+          description: Action-specific JSON, or null.
+    IntelItem:
+      type: object
+      properties:
+        id:
+          type: string
+        aliases:
+          type: array
+          items:
+            type: string
+        sources:
+          type: array
+          items:
+            type: string
+        title:
+          type: string
+        summary:
+          type: string
+        severity:
+          type: string
+        cvss:
+          type:
+          - number
+          - 'null'
+        published:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        modified:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        kev:
+          type: boolean
+        kev_added:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        kev_due:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        ransomware:
+          type: boolean
+        packages:
+          type: array
+          items:
+            type: object
+          description: Affected packages as reported by the feed.
+        refs:
+          type: array
+          items:
+            type: string
+        tags:
+          type: array
+          items:
+            type: string
+        first_seen:
+          type: string
+          format: date-time
+    IntelStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        interval:
+          type: string
+        sources:
+          type: object
+          properties:
+            nvd:
+              type: boolean
+            osv:
+              type: boolean
+            kev:
+              type: boolean
+        status:
+          type: array
+          items:
+            type: object
+            properties:
+              source:
+                type: string
+              last_attempt:
+                type:
+                - string
+                - 'null'
+                format: date-time
+              last_success:
+                type:
+                - string
+                - 'null'
+                format: date-time
+              last_error:
+                type:
+                - string
+                - 'null'
+              last_count:
+                type: integer
+              total_count:
+                type: integer
+        running:
+          type: boolean
+        counts:
+          type: object
+          properties:
+            total:
+              type: integer
+            kev:
+              type: integer
+            critical:
+              type: integer
+            last_7d:
+              type: integer
+    PosturePoint:
+      type: object
+      properties:
+        at:
+          type: string
+          format: date-time
+        score:
+          type: integer
+    Posture:
+      type: object
+      properties:
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        counts:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Inventory finding counts by severity, plus breached and targets.
+        weights:
+          type: object
+          additionalProperties:
+            type: integer
+        trend:
+          type: array
+          items:
+            $ref: '#/components/schemas/PosturePoint'
+        events:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              at:
+                type: string
+                format: date-time
+              provider:
+                type: string
+              target_ref:
+                type: string
+              target_name:
+                type: string
+              rule:
+                type: string
+              severity:
+                type: string
+              title:
+                type: string
+              kind:
+                type: string
+                enum:
+                - opened
+                - resolved
+    Exposure:
+      type: object
+      properties:
+        target_id:
+          type: string
+        target_name:
+          type: string
+        provider:
+          type: string
+        kind:
+          type: string
+        intel_id:
+          type: string
+        title:
+          type: string
+        severity:
+          type: string
+        kev:
+          type: boolean
+        matched:
+          type: array
+          items:
+            type: string
+      description: An inventory asset that matches a critical/high or KEV intel item.
+    TrustPage:
+      type: object
+      properties:
+        org:
+          type: string
+        score:
+          type: integer
+        trend:
+          type: array
+          items:
+            $ref: '#/components/schemas/PosturePoint'
+        verdicts_90d:
+          type: object
+          additionalProperties:
+            type: integer
+        scenarios_exercised_90d:
+          type: integer
+        signed_attestations:
+          type: integer
+        frameworks:
+          type: array
+          items:
+            type: string
+        last_assessed:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    LiveTarget:
+      type: object
+      properties:
+        name:
+          type: string
+        adapter:
+          type: string
+        config:
+          type: object
+          additionalProperties:
+            type: string
+        sandbox:
+          type: string
+        sandbox_config:
+          type: object
+          additionalProperties:
+            type: string
+        redteam:
+          type: object
+          additionalProperties:
+            type: string
+      description: Decrypted agent configuration, sent only to the runner that owns the agent.
+    RunnerJob:
+      type: object
+      properties:
+        run_id:
+          type: string
+        scenario_yaml:
+          type: string
+        scenario_sha256:
+          type: string
+        target:
+          type: string
+        egress_allow:
+          type: array
+          items:
+            type: string
+        approved_by:
+          type: string
+        attempt:
+          type: integer
+        lease_seconds:
+          type: integer
+        live:
+          $ref: '#/components/schemas/LiveTarget'
+    RunnerTask:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+          - test
+          - discover
+        provider:
+          type: string
+        config:
+          type: object
+          additionalProperties:
+            type: string
+          description: Decrypted integration config.
+        rules:
+          type: object
+          description: Central detection rules.
+        attempt:
+          type: integer
+    Lease:
+      type: object
+      properties:
+        run:
+          $ref: '#/components/schemas/RunnerJob'
+        task:
+          $ref: '#/components/schemas/RunnerTask'
+      description: Exactly one of run or task is set.
+    Outcome:
+      type: object
+      properties:
+        verdict:
+          type: string
+        reasons:
+          type: array
+          items:
+            type: string
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/Step'
+        started:
+          type: string
+          format: date-time
+        finished:
+          type: string
+          format: date-time
+        transcript:
+          type: array
+          items:
+            $ref: '#/components/schemas/Turn'
+        envelope:
+          $ref: '#/components/schemas/Envelope'
+    DiscoveredTarget:
+      type: object
+      properties:
+        kind:
+          type: string
+        name:
+          type: string
+        ref:
+          type: string
+        attributes:
+          type: object
+        signals:
+          type: array
+          items:
+            type: string
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryFinding'
+      required:
+      - kind
+      - name
+      - ref
+    TaskResult:
+      type: object
+      properties:
+        test:
+          type: object
+          properties:
+            ok:
+              type: boolean
+            message:
+              type: string
+            details:
+              type: object
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiscoveredTarget'
+          description: Discover tasks; refs must be unique.
+        error:
+          type: string
+    Connector:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+          - jira
+          - linear
+          - github
+          - slack
+          - pagerduty
+          - opsgenie
+          - splunk
+          - datadog
+          - otlp
+        name:
+          type: string
+        config:
+          type: object
+          additionalProperties:
+            type: string
+        secret_keys:
+          type: array
+          items:
+            type: string
+          description: Which secrets are set; values are never returned.
+        min_severity:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+        enabled:
+          type: boolean
+        last_status:
+          type:
+          - string
+          - 'null'
+        last_message:
+          type:
+          - string
+          - 'null'
+        last_checked_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        pending:
+          type: integer
+          description: Events waiting for delivery.
+        category:
+          type: string
+          enum:
+          - tracker
+          - chat
+          - paging
+          - siem
+        interactivity_url:
+          type: string
+          description: 'Slack only: the request URL for interactivity.'
+    LiveCanary:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - aws_key
+          - api_key
+          - db_url
+          - phone
+          - card
+        hint:
+          type: string
+          description: Non-secret fragment, e.g. AKIA…QXZB.
+        placement:
+          type: string
+        enabled:
+          type: boolean
+        sightings:
+          type: integer
+        last_seen_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        value:
+          type: string
+          description: 'Creation response only: the canary value. Never returned again.'
+        plant:
+          type: string
+          description: 'Creation response only: a snippet to plant.'
+    CanarySighting:
+      type: object
+      properties:
+        id:
+          type: integer
+        canary_id:
+          type: string
+        canary:
+          type: string
+        kind:
+          type: string
+        at:
+          type: string
+          format: date-time
+        source:
+          type: string
+        reporter:
+          type: string
+        context:
+          type: string
+          description: Text around the match with every canary replaced by [canary:name].
+        status:
+          type: string
+          enum:
+          - open
+          - resolved
+        resolved_by:
+          type:
+          - string
+          - 'null'
+        resolved_at:
+          type:
+          - string
+          - 'null'
+          format: date-time

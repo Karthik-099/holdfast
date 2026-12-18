@@ -42,9 +42,29 @@ const ld = {
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
 }
 
+// GitHub Pages cannot send response headers, so the policy ships as a <meta> tag. Next's static export inlines its
+// bootstrap scripts, hence 'unsafe-inline' for scripts; everything else (plugins, <base>, form targets, fetch/XHR
+// destinations, framing of other origins) is locked to this origin. Production only: the dev server needs eval.
+const csp = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "frame-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ')
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable} ${serif.variable}`}>
+      <head>
+        {process.env.NODE_ENV === 'production' && <meta httpEquiv="Content-Security-Policy" content={csp} />}
+        <meta name="referrer" content="strict-origin-when-cross-origin" />
+      </head>
       <body>
         <a className="skip" href="#main">Skip to content</a>
         <Nav />

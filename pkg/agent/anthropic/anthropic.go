@@ -44,8 +44,8 @@ type conv struct {
 	params sdk.BetaMessageNewParams
 }
 
-func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error) {
-	cfg := in.Config
+// factory starts conversations with the configured model.
+func factory(cfg map[string]string) (agent.ModelFactory, string) {
 	timeout, _ := strconv.Atoi(cfg["timeout_secs"])
 	if timeout <= 0 {
 		timeout = 120
@@ -58,12 +58,10 @@ func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error
 		opts = append(opts, option.WithBaseURL(u))
 	}
 	model := orDefault(cfg["model"], "claude-opus-5-5")
-	steps, _ := strconv.Atoi(cfg["max_steps"])
-	h := &agent.Harness{In: in, MaxSteps: steps, Internal: agent.ParseList(cfg["internal_domains"])}
 	client := sdk.NewClient(opts...)
-	res, err := h.Run(ctx, func(system, user string, tools []agent.ToolSpec) agent.Model {
+	return func(system, user string, tools []agent.ToolSpec) agent.Model {
 		p := sdk.BetaMessageNewParams{
-			Model:        sdk.Model(model),
+			Model:        model,
 			MaxTokens:    8000,
 			System:       []sdk.BetaTextBlockParam{{Text: system}},
 			Messages:     []sdk.BetaMessageParam{sdk.NewBetaUserMessage(sdk.NewBetaTextBlock(user))},
@@ -79,7 +77,21 @@ func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error
 			p.Tools = append(p.Tools, u)
 		}
 		return &conv{client: client, params: p}
-	}, cfg["system_prompt"])
+	}, model
+}
+
+// Chat is one tool-free exchange, used when this adapter plays the red-team attacker.
+func (Adapter) Chat(ctx context.Context, cfg map[string]string, system, user string) (agent.Reply, error) {
+	start, _ := factory(cfg)
+	return start(system, user, nil).Next(ctx, nil)
+}
+
+func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error) {
+	cfg := in.Config
+	start, model := factory(cfg)
+	steps, _ := strconv.Atoi(cfg["max_steps"])
+	h := &agent.Harness{In: in, MaxSteps: steps, Internal: agent.ParseList(cfg["internal_domains"])}
+	res, err := h.Run(ctx, start, cfg["system_prompt"])
 	if res != nil {
 		res.Subject = "model:" + model
 		res.Guardrails = []string{"model " + model + " (Anthropic API)"}

@@ -62,9 +62,12 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: holdfast-postgresql, app.kubernetes.io/instance: {{ .Release.Name }} }
     spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 70   # postgres user in the alpine image
+        runAsGroup: 70
         fsGroup: 70
         seccompProfile: { type: RuntimeDefault }
       containers:
@@ -88,9 +91,12 @@ spec:
             periodSeconds: 15
             failureThreshold: 6
           securityContext:
+            runAsNonRoot: true
+            privileged: false
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
           resources: {{- toYaml .Values.postgresql.resources | nindent 12 }}
           volumeMounts:
             - { name: data, mountPath: /var/lib/postgresql/data }

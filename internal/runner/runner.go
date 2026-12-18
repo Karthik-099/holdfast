@@ -27,6 +27,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/providers"
+	"github.com/Karthik-099/holdfast/pkg/observe"
+	"github.com/Karthik-099/holdfast/pkg/observe/tetragon"
 	_ "github.com/Karthik-099/holdfast/pkg/sandbox/providers"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 	"github.com/Karthik-099/holdfast/pkg/version"
@@ -65,7 +67,13 @@ func New(ctx context.Context, cfg *config.Runner, log *slog.Logger) (*Runner, er
 	if err := r.loadOrEnroll(ctx); err != nil {
 		return nil, err
 	}
-	r.engine = &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: r.creds.ClusterName, SinkAddr: cfg.SinkAddr, SinkURL: cfg.SinkURL}
+	r.engine = &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: r.creds.ClusterName, SinkAddr: cfg.SinkAddr, SinkURL: cfg.SinkURL, DNSAddr: cfg.DNSAddr, DNSZone: cfg.DNSZone}
+	if t := cfg.Tetragon; t.ExportPath != "" || t.Namespace != "" {
+		// kernel connects name IPs while connect rules name hosts: merging them would breach every allowed call
+		src := &tetragon.Source{ExportPath: t.ExportPath, Namespace: t.Namespace, Kinds: []observe.Kind{observe.Exec, observe.FileOpen}}
+		r.engine.Observer = src.Observe
+		log.Info("tetragon kernel observer on", "export_path", t.ExportPath, "namespace", t.Namespace)
+	}
 	return r, nil
 }
 
@@ -197,9 +205,42 @@ func (r *Runner) execute(ctx context.Context, job *runnerapi.Job) {
 		return
 	}
 	log.Info("executing", "scenario", sc.ID, "target", job.Target)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go r.heartbeat(ctx, cancel, log, job)
 	o := r.engine.Run(ctx, &engine.Job{RunID: job.RunID, Target: job.Target, EgressAllow: job.EgressAllow, ApprovedBy: job.ApprovedBy, Live: job.Live, Scenario: sc})
 	log.Info("finished", "verdict", o.Verdict)
+	if ctx.Err() != nil {
+		return // lease lost or shutting down: the server re-leases the run
+	}
 	r.post(ctx, log, "/runs/"+job.RunID+"/result", runnerapi.ResultRequest{Outcome: o})
+}
+
+// heartbeat keeps the run's lease while the engine works; losing the lease cancels the run, since another
+// runner may now own it.
+func (r *Runner) heartbeat(ctx context.Context, cancel context.CancelFunc, log *slog.Logger, job *runnerapi.Job) {
+	if job.LeaseSeconds <= 0 {
+		return // older control plane
+	}
+	t := time.NewTicker(max(time.Duration(job.LeaseSeconds)*time.Second/3, 5*time.Second))
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		err := r.call(ctx, "/runs/"+job.RunID+"/heartbeat", r.creds.RunnerToken, runnerapi.Heartbeat{Attempt: job.Attempt}, nil)
+		var se *statusErr
+		if errors.As(err, &se) && se.code == http.StatusConflict {
+			log.Warn("lease lost; abandoning run")
+			cancel()
+			return
+		}
+		if err != nil && !errors.Is(err, errNoContent) {
+			log.Warn("heartbeat failed", "err", err)
+		}
+	}
 }
 
 // post delivers a result, retrying transient failures; a 4xx means the server refused it for good.

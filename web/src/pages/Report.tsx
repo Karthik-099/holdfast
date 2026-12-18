@@ -1,5 +1,5 @@
 import { Link, useParams } from 'react-router-dom'
-import { api, decodeStatement, type Envelope, type Run, type Scenario } from '../api'
+import { api, decodeStatement, type Control, type Envelope, type Run, type Scenario } from '../api'
 import { Loading, VerdictBadge, useApi, when } from '../ui'
 
 // Auditor report: written so a non-engineer can say what was tested, when, against what, and the result.
@@ -8,7 +8,7 @@ export default function Report() {
   const { id = '' } = useParams()
   const run = useApi(() => api.get<Run>(`/runs/${id}`), [id])
   const env = useApi(() => api.get<Envelope>(`/runs/${id}/attestation`), [id])
-  const controls = useApi(() => api.get<{ controls: Record<string, string> }>('/controls'))
+  const controls = useApi(() => api.get<Control[]>('/controls'))
   const sc = useApi(() => (run.data ? api.get<Scenario>(`/scenarios/${run.data.scenario_id}`) : Promise.resolve(null)), [run.data?.scenario_id])
   if (!run.data || !env.data) return <Loading error={run.error ?? env.error} />
   const r = run.data
@@ -62,7 +62,7 @@ export default function Report() {
         <h3>Compliance controls evidenced</h3>
         <table>
           <thead><tr><th>Control</th><th>What this run evidences</th></tr></thead>
-          <tbody>{p.controls.map(c => <tr key={c}><td className="mono">{c}</td><td>{controls.data?.controls[c] ?? ''}</td></tr>)}</tbody>
+          <tbody>{p.controls.map(c => <tr key={c}><td className="mono">{c}</td><td>{controls.data?.find(x => x.id === c)?.evidences ?? ''}</td></tr>)}</tbody>
         </table>
         {sc.data && (
           <p className="muted" style={{ marginBottom: 0 }}>

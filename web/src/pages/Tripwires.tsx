@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { api, type Tripwire, type TripwireHit } from '../api'
 import { useAuth } from '../auth'
-import { Empty, ErrorBox, Loading, Modal, PageHead, ago, useAction, useApi, when } from '../ui'
+import { Term } from '../components/Term'
+import { Empty, ErrorBox, Loading, Modal, PageHead, ago, useAction, useApi, when, useSort } from '../ui'
 
 const KINDS: { kind: Tripwire['kind']; title: string; where: string }[] = [
   { kind: 'url', title: 'Link', where: 'A runbook link planted in a wiki page, ticket or RAG corpus. Fires when anything follows it.' },
@@ -15,6 +16,7 @@ export default function Tripwires() {
   const { can } = useAuth()
   const list = useApi(() => api.get<Tripwire[]>('/tripwires'), [], () => true)
   const hits = useApi(() => api.get<TripwireHit[]>('/tripwire-hits'), [], () => true)
+  const { sorted, Th } = useSort(list.data, { name: t => t.name, kind: t => t.kind, hits: t => t.hits }, "-hits")
   const [open, setOpen] = useState(false)
   const [show, setShow] = useState<Tripwire | null>(null)
   const act = useAction()
@@ -25,7 +27,7 @@ export default function Tripwires() {
 
   return (
     <>
-      <PageHead title="Tripwires" sub="Plant decoy links, keys, documents and MCP servers where your agents work. A touch alerts your notifiers within seconds, and the MCP guard blocks any tool call that carries one.">
+      <PageHead title="Tripwires" sub={<>Plant decoy links, keys, documents and MCP servers where your agents work: each is a <Term k="tripwire" />. A touch alerts your notifiers within seconds, and the MCP guard blocks any tool call that carries one.</>}>
         {can('operator') && <button className="primary" onClick={() => setOpen(true)}>New tripwire</button>}
       </PageHead>
       {open && <NewTripwire onClose={t => { setOpen(false); list.reload(); if (t) setShow(t) }} />}
@@ -44,8 +46,8 @@ export default function Tripwires() {
           {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>No tripwires yet. Create one, then paste its snippet where an agent will find it.</Empty> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Tripwire</th><th>Kind</th><th>Placement</th><th>Hits</th><th></th></tr></thead>
-                <tbody>{list.data.map(t => (
+                <thead><tr><Th k="name">Tripwire</Th><Th k="kind">Kind</Th><th>Placement</th><Th k="hits">Hits</Th><th></th></tr></thead>
+                <tbody>{sorted.map(t => (
                   <tr key={t.id}>
                     <td><strong>{t.name}</strong>{!t.enabled && <span className="badge" style={{ marginLeft: 6 }}>disarmed</span>}<div className="muted">created {ago(t.created_at)}</div></td>
                     <td>{KINDS.find(k => k.kind === t.kind)?.title ?? t.kind}</td>

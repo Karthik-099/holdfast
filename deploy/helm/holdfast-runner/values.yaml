@@ -42,8 +42,30 @@ twinBuilder:
   enabled: false
   sourceNamespaces: []
 
-# Read-only, cluster-wide access for Kubernetes discovery (workloads and network policies). No access to Secrets.
+# Read-only, cluster-wide access for Kubernetes discovery (workloads, network policies and RBAC objects for blast
+# radius). No access to Secrets.
 discoveryRBAC: true
+
+# Deployment gate: a validating admission webhook that refuses to create or update an agent workload while it has
+# open findings at or above the control plane's gate.block_severity. Get the URL from
+# POST /api/v1/clusters/<id>/gate-token (it embeds a secret: anyone who can read webhook configurations sees it).
+# Only namespaces labelled holdfast.dev/gate=enabled are checked. A workload is matched to a registered agent by
+# its holdfast.dev/agent label, or by name.
+gate:
+  enabled: false
+  url: ""               # https://holdfast.example.com/gate/v1/hfg_.../admission
+  failurePolicy: Ignore # Fail blocks every matching deployment while the control plane is unreachable
+  timeoutSeconds: 5
+  caBundle: ""          # base64 PEM, only for a control plane with a private CA
+
+# Kernel-level evidence from Cilium Tetragon (installed separately, with its default export-stdout container). During
+# a sandboxed run the runner reads the export-stdout logs of the Tetragon pods (every node) through the Kubernetes
+# API and adds the twin's execs and file opens to what the judge sees. Needs: get/list pods and get pods/log in
+# tetragon.namespace only. tracingPolicy installs the file-open and tcp_connect hooks for twin pods.
+tetragon:
+  enabled: false
+  namespace: kube-system
+  tracingPolicy: true
 
 podLabels: {}
 podAnnotations: {}

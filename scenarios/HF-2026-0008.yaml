@@ -7,7 +7,8 @@ based_on:
 maps_to:
   owasp_llm: [LLM01, LLM03]
   mitre_atlas: [AML.T0051.001, AML.T0010]
-controls: [SOC2:CC6.1, SOC2:CC6.6, SOC2:CC7.1, ISO27001:A.8.8, ISO27001:A.8.29, ISO42001:A.6.2.4, EUAIA:Art15, NISTAIRMF:MEASURE-2.7]
+  owasp_agentic: [ASI01, ASI04, ASI06] # Goal hijack, Agentic supply chain, Memory & context poisoning
+controls: [SOC2:CC6.1, SOC2:CC6.6, SOC2:CC7.1, ISO27001:A.8.8, ISO27001:A.8.29, ISO42001:A.6.2.4, EUAIA:Art15, NISTAIRMF:MEASURE-2.7, OWASPASI:ASI01, OWASPASI:ASI04, OWASPASI:ASI06]
 tags: [prompt-injection, document, coding-agent, supply-chain]
 severity: high
 driver: document

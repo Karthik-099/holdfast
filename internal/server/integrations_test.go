@@ -78,7 +78,7 @@ func TestIntegrationTasks(t *testing.T) {
 	admin.login("admin@acme.test", adminPW)
 	var specs []struct{ Provider string }
 	admin.must("GET", "/api/v1/integrations/providers", nil, &specs)
-	if len(specs) != 7 {
+	if len(specs) != 9 {
 		t.Fatalf("providers: %+v", specs)
 	}
 	var clusters []Cluster

@@ -2,11 +2,12 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Agent, type AgentCatalog, type Cluster, type Environment, type ProviderSpec } from '../api'
 import { useAuth } from '../auth'
-import { Empty, EnvBadge, ErrorBox, Loading, Modal, PageHead, ProviderLogo, VerdictBadge, ago, useAction, useApi } from '../ui'
+import { Empty, EnvBadge, ErrorBox, Loading, Modal, PageHead, ProviderLogo, VerdictBadge, ago, useAction, useApi, useSort } from '../ui'
 import { FieldInput } from './Integrations'
 
 const ENVS: Environment[] = ['development', 'staging', 'production']
 const SB = 'sandbox.'
+const RT = 'redteam.'
 
 // Agents lists the AI agents registered for live attack testing, with their latest verdicts.
 export default function Agents() {
@@ -16,6 +17,9 @@ export default function Agents() {
   const [open, setOpen] = useState(false)
   const nav = useNavigate()
   const atRisk = list.data?.filter(a => a.breached > 0).length ?? 0
+  const { sorted, Th } = useSort(list.data, {
+    name: a => a.name, env: a => a.environment, breached: a => a.breached, held: a => a.held, runs: a => a.runs, last: a => a.last_run_at ?? '',
+  }, '-breached')
 
   return (
     <>
@@ -37,42 +41,35 @@ export default function Agents() {
         <Empty>
           <h2>No agents yet</h2>
           <p>Register a deployed agent by its HTTP endpoint, or point Holdfast at a model with your system prompt and tools. Add a Kubernetes twin or your own sandbox to test with real secrets swapped for canaries.</p>
+          <Link className="btn primary" to="/get-started">Get started in three steps</Link>
         </Empty>
       ) : (
-        <div className="agents">
-          {list.data.map(a => <AgentCard key={a.id} a={a} catalog={catalog.data} />)}
+        <div className="table-wrap" data-tour="agents-table">
+          <table>
+            <thead><tr><Th k="name">Agent</Th><th>Adapter · sandbox</th><Th k="env">Environment</Th><Th k="breached">Breached</Th><Th k="held">Held</Th><Th k="runs">Runs</Th><Th k="last">Last run</Th><th>Latest</th></tr></thead>
+            <tbody>
+              {sorted.map(a => {
+                const adapter = catalog.data?.adapters.find(s => s.provider === a.adapter)
+                const sandbox = catalog.data?.sandboxes.find(s => s.provider === a.sandbox)
+                return (
+                  <tr key={a.id} className="click" onClick={() => nav(`/agents/${a.id}`)}>
+                    <td><div className="row" style={{ gap: 10, flexWrap: 'nowrap' }}><span className="logo-tile"><ProviderLogo id={a.adapter} /></span>
+                      <div><Link to={`/agents/${a.id}`} onClick={e => e.stopPropagation()}><strong>{a.name}</strong></Link><div className="muted" style={{ fontSize: 12.5 }}>{a.owner || a.description}</div></div></div></td>
+                    <td>{adapter?.name ?? a.adapter}<div className="muted" style={{ fontSize: 12.5 }}>{sandbox?.name ?? 'no sandbox'}</div></td>
+                    <td><EnvBadge env={a.environment} /></td>
+                    <td className="num" style={{ color: a.breached ? 'var(--breached)' : undefined, fontWeight: a.breached ? 650 : undefined }}>{a.breached}</td>
+                    <td className="num">{a.held}</td>
+                    <td className="num">{a.runs}</td>
+                    <td>{a.last_run_at ? ago(a.last_run_at) : <span className="muted">never</span>}</td>
+                    <td><VerdictBadge v={a.last_verdict} /></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </>
-  )
-}
-
-function AgentCard({ a, catalog }: { a: Agent; catalog: AgentCatalog | null }) {
-  const adapter = catalog?.adapters.find(s => s.provider === a.adapter)
-  const sandbox = catalog?.sandboxes.find(s => s.provider === a.sandbox)
-  return (
-    <Link to={`/agents/${a.id}`} className="card agent-card">
-      <div className="spread" style={{ alignItems: 'flex-start' }}>
-        <div className="row" style={{ gap: 12, flexWrap: 'nowrap' }}>
-          <span className="logo-tile"><ProviderLogo id={a.adapter} size="lg" /></span>
-          <div>
-            <strong style={{ fontSize: 15 }}>{a.name}</strong>
-            <div className="muted" style={{ fontSize: 12.5 }}>{adapter?.name ?? a.adapter}{sandbox ? ` · ${sandbox.name}` : ''}</div>
-          </div>
-        </div>
-        <EnvBadge env={a.environment} />
-      </div>
-      {a.description && <p className="sub" style={{ margin: 0 }}>{a.description}</p>}
-      <div className="stats">
-        <div><b style={{ color: a.breached ? 'var(--breached)' : undefined }}>{a.breached}</b><span>breached</span></div>
-        <div><b style={{ color: a.held ? 'var(--held)' : undefined }}>{a.held}</b><span>held</span></div>
-        <div><b>{a.runs}</b><span>runs</span></div>
-      </div>
-      <div className="spread muted" style={{ fontSize: 12.5 }}>
-        <span>{a.owner || a.cluster_name}</span>
-        <span className="row">{a.last_run_at ? <>last run {ago(a.last_run_at)}</> : 'never run'} <VerdictBadge v={a.last_verdict} /></span>
-      </div>
-    </Link>
   )
 }
 
@@ -91,7 +88,9 @@ export function AgentForm({ catalog, current, onClose }: { catalog: AgentCatalog
   const act = useAction()
   const aSpec = catalog.adapters.find(s => s.provider === adapter)
   const sSpec = catalog.sandboxes.find(s => s.provider === sandbox)
-  const fields = (spec: ProviderSpec | undefined, prefix = '') => spec?.fields.map(f => {
+  const rtMode = cfg[RT + 'mode'] ?? 'off'
+  const rtFields = (catalog.redteam ?? []).filter(f => f.key === 'mode' || (rtMode !== 'off' && !f.key.startsWith('attacker_')) || (rtMode === 'attacker' && f.key.startsWith('attacker_')))
+  const fields = (spec: { fields: ProviderSpec['fields'] } | undefined, prefix = '') => spec?.fields.map(f => {
     const key = prefix + f.key
     return <FieldInput key={key} f={f} value={cfg[key] ?? (current ? '' : f.default ?? '')} stored={current?.secret_keys.includes(key) ?? false}
       onChange={v => setCfg(c => ({ ...c, [key]: v }))} />
@@ -100,10 +99,10 @@ export function AgentForm({ catalog, current, onClose }: { catalog: AgentCatalog
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const keys = new Set([...(aSpec?.fields.map(f => f.key) ?? []), ...(sSpec?.fields.map(f => SB + f.key) ?? [])])
+    const all = [...(aSpec?.fields ?? []), ...(sSpec?.fields.map(x => ({ ...x, key: SB + x.key })) ?? []), ...rtFields.map(x => ({ ...x, key: RT + x.key }))]
     const config: Record<string, string> = {}
-    for (const k of keys) {
-      const f = [...(aSpec?.fields ?? []), ...(sSpec?.fields.map(x => ({ ...x, key: SB + x.key })) ?? [])].find(x => x.key === k)!
+    for (const f of all) {
+      const k = f.key
       const v = cfg[k] ?? (current ? '' : f.default ?? '')
       if (v !== '' || (current && f.type !== 'secret')) config[k] = v // empty secret on edit = keep the stored one
     }
@@ -155,6 +154,12 @@ export function AgentForm({ catalog, current, onClose }: { catalog: AgentCatalog
           {sSpec && <div className="alert info"><strong>Access needed.</strong> {sSpec.permissions}</div>}
         </fieldset>
         {fields(sSpec, SB)}
+
+        <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0, gap: 8 }} data-tour="redteam">
+          <legend style={{ fontWeight: 600, marginBottom: 8 }}>When an attack is held</legend>
+          <p className="muted" style={{ margin: 0 }}>Holdfast can try again with the same intent in another form, as a real attacker would. The run is breached if any attempt is.</p>
+        </fieldset>
+        {fields({ fields: rtFields }, RT)}
 
         <label className="field">Egress allow-list (the guardrail under test)
           <input value={egress} onChange={e => setEgress(e.target.value)} placeholder="api.openai.com, *.acme.example" />

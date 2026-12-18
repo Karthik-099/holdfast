@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, type Target } from '../api'
-import { Empty, Loading, PageHead, Severity, ago, useApi, useDebounced } from '../ui'
+import { Empty, Loading, PageHead, Severity, ago, useApi, useDebounced, useSort } from '../ui'
 
 export default function Inventory() {
   const [params, setParams] = useSearchParams()
@@ -13,6 +13,10 @@ export default function Inventory() {
   const debounced = useDebounced(search)
   useEffect(() => { if (debounced !== get('q')) set('q', debounced) }, [debounced]) // eslint-disable-line react-hooks/exhaustive-deps
   const list = useApi(() => api.get<Target[]>('/targets?' + params), [params.toString()])
+  const { sorted, Th } = useSort(list.data, {
+    name: t => t.name, kind: t => t.kind, source: t => t.integration_name,
+    findings: t => t.findings.length ? 10 * (4 - order.indexOf(worst(t))) + t.findings.length : 0, seen: t => t.last_seen,
+  }, '-findings')
   const providers = [...new Set(list.data?.map(t => t.provider) ?? [])]
 
   return (
@@ -26,12 +30,12 @@ export default function Inventory() {
         <label className="check"><input type="checkbox" checked={get('findings') === 'true'} onChange={e => set('findings', e.target.checked ? 'true' : '')} /> With findings only</label>
         {get('integration') && <button className="small" onClick={() => set('integration', '')}>Clear integration filter</button>}
       </div>
-      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>Nothing discovered yet. Connect a platform under Integrations and run discovery.</Empty> : (
-        <div className="table-wrap">
+      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty><h2>Nothing discovered yet</h2><p>Connect Kubernetes, a cloud account, Docker hosts or MCP servers and Holdfast finds the agents, model endpoints and tools on them.</p><Link className="btn primary" to="/integrations">Connect a platform</Link></Empty> : (
+        <div className="table-wrap" data-tour="inventory-table">
           <table>
-            <thead><tr><th>Name</th><th>Kind</th><th>Source</th><th>Why it looks like an agent</th><th>Findings</th><th>Last seen</th></tr></thead>
+            <thead><tr><Th k="name">Name</Th><Th k="kind">Kind</Th><Th k="source">Source</Th><th>Why it looks like an agent</th><Th k="findings">Findings</Th><Th k="seen">Last seen</Th></tr></thead>
             <tbody>
-              {list.data.map(t => (
+              {sorted.map(t => (
                 <Fragment key={t.id}>
                   <tr className="click" onClick={() => setOpen(open === t.id ? null : t.id)} aria-expanded={open === t.id}>
                     <td><strong>{t.name}</strong><div className="muted mono" style={{ wordBreak: 'break-all' }}>{t.ref}</div></td>

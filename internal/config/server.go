@@ -4,25 +4,30 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
 
 type Server struct {
-	HTTP      HTTP      `yaml:"http"`
-	Database  Database  `yaml:"database"`
-	Auth      Auth      `yaml:"auth"`
-	Runner    RunnerCP  `yaml:"runner"`
-	Workers   Workers   `yaml:"workers"`
-	Intel     Intel     `yaml:"intel"`
-	Content   Content   `yaml:"content"`
-	Secrets   Secrets   `yaml:"secrets"`
-	Install   Install   `yaml:"install"`
-	Assistant Assistant `yaml:"assistant"`
-	Posture   Posture   `yaml:"posture"`
-	Bootstrap Bootstrap `yaml:"bootstrap"`
-	Log       Log       `yaml:"log"`
+	HTTP       HTTP       `yaml:"http"`
+	Database   Database   `yaml:"database"`
+	Auth       Auth       `yaml:"auth"`
+	Runner     RunnerCP   `yaml:"runner"`
+	Workers    Workers    `yaml:"workers"`
+	Intel      Intel      `yaml:"intel"`
+	Content    Content    `yaml:"content"`
+	Secrets    Secrets    `yaml:"secrets"`
+	Install    Install    `yaml:"install"`
+	Assistant  Assistant  `yaml:"assistant"`
+	Posture    Posture    `yaml:"posture"`
+	Findings   Findings   `yaml:"findings"`
+	Gate       Gate       `yaml:"gate"`
+	Connectors Connectors `yaml:"connectors"`
+	Bootstrap  Bootstrap  `yaml:"bootstrap"`
+	Log        Log        `yaml:"log"`
 }
 
 type HTTP struct {
@@ -46,7 +51,10 @@ type Auth struct {
 	LoginRateLimit    int      `yaml:"login_rate_limit" env:"HOLDFAST_LOGIN_RATE_LIMIT"` // attempts per window per client IP
 	LoginRateWindow   Duration `yaml:"login_rate_window" env:"HOLDFAST_LOGIN_RATE_WINDOW"`
 	PasswordLogin     bool     `yaml:"password_login" env:"HOLDFAST_PASSWORD_LOGIN"` // disable to force SSO
-	OIDC              OIDC     `yaml:"oidc"`
+	// Failed password sign-ins per account per window before the account is locked for the rest of the window.
+	LockoutThreshold int      `yaml:"lockout_threshold" env:"HOLDFAST_LOCKOUT_THRESHOLD"`
+	LockoutWindow    Duration `yaml:"lockout_window" env:"HOLDFAST_LOCKOUT_WINDOW"`
+	OIDC             OIDC     `yaml:"oidc"`
 }
 
 // OIDC single sign-on (Okta, Entra ID, Google Workspace, Keycloak, Auth0, ...).
@@ -86,8 +94,11 @@ type Workers struct {
 	RetryBase            Duration `yaml:"retry_base" env:"HOLDFAST_WEBHOOK_RETRY_BASE"`
 	WebhookTimeout       Duration `yaml:"webhook_timeout" env:"HOLDFAST_WEBHOOK_TIMEOUT"`
 	AllowPrivateWebhooks bool     `yaml:"allow_private_webhooks" env:"HOLDFAST_ALLOW_PRIVATE_WEBHOOKS"` // self-hosted only, never multi-tenant SaaS
-	DiscoveryBatch       int      `yaml:"discovery_batch" env:"HOLDFAST_DISCOVERY_BATCH"`               // integrations queued for discovery per tick
-	TaskRetention        Duration `yaml:"task_retention" env:"HOLDFAST_TASK_RETENTION"`                 // finished integration tasks are pruned after this
+	// Narrower than allow_private_webhooks: only these private ranges (e.g. 10.20.0.0/16 for an internal Jira) are
+	// reachable. Cloud metadata (169.254.0.0/16, fd00:ec2::/64) is refused whatever is configured.
+	AllowedPrivateCIDRs []string `yaml:"allowed_private_cidrs" env:"HOLDFAST_ALLOWED_PRIVATE_CIDRS"`
+	DiscoveryBatch      int      `yaml:"discovery_batch" env:"HOLDFAST_DISCOVERY_BATCH"` // integrations queued for discovery per tick
+	TaskRetention       Duration `yaml:"task_retention" env:"HOLDFAST_TASK_RETENTION"`   // finished integration tasks are pruned after this
 }
 
 // Intel configures live vulnerability feeds. Keywords and packages decide what counts as AI-agent relevant.
@@ -134,6 +145,9 @@ type Content struct {
 type Secrets struct {
 	// 32-byte key, base64. Encrypts integration credentials at rest (AES-256-GCM). Required to store secrets.
 	EncryptionKey string `yaml:"encryption_key" env:"HOLDFAST_ENCRYPTION_KEY" secret:"true"`
+	// Retired keys, comma-separated, still used to decrypt. Stored secrets are re-encrypted with encryption_key
+	// at start-up; drop a key from here once that has run.
+	OldEncryptionKeys string `yaml:"old_encryption_keys" env:"HOLDFAST_OLD_ENCRYPTION_KEYS" secret:"true"`
 }
 
 // Install values shown to users in "add cluster" and install guides.
@@ -166,6 +180,46 @@ type Posture struct {
 	AlertSeverity    string   `yaml:"alert_severity" env:"HOLDFAST_POSTURE_ALERT_SEVERITY"`       // new findings at or above this notify webhooks
 }
 
+// Findings sets remediation deadlines: a breached scenario must be fixed within its severity's SLA.
+type Findings struct {
+	SLACritical Duration `yaml:"sla_critical" env:"HOLDFAST_FINDINGS_SLA_CRITICAL"`
+	SLAHigh     Duration `yaml:"sla_high" env:"HOLDFAST_FINDINGS_SLA_HIGH"`
+	SLAMedium   Duration `yaml:"sla_medium" env:"HOLDFAST_FINDINGS_SLA_MEDIUM"`
+	SLALow      Duration `yaml:"sla_low" env:"HOLDFAST_FINDINGS_SLA_LOW"`
+}
+
+// Gate decides whether an agent may be deployed (Kubernetes admission, Argo CD pre-sync, CI).
+type Gate struct {
+	// BlockSeverity: open findings at or above it block a deployment (critical, high, medium, low).
+	BlockSeverity string `yaml:"block_severity" env:"HOLDFAST_GATE_BLOCK_SEVERITY"`
+	// RequireTested also blocks a registered agent that has never completed a run.
+	RequireTested bool `yaml:"require_tested" env:"HOLDFAST_GATE_REQUIRE_TESTED"`
+	// Mode: enforce denies; warn admits with a warning (for rolling the gate out).
+	Mode string `yaml:"mode" env:"HOLDFAST_GATE_MODE"`
+}
+
+// Connectors tunes delivery to issue trackers, Slack, paging and SIEM connectors (configured per org in the console).
+type Connectors struct {
+	Timeout      Duration `yaml:"timeout" env:"HOLDFAST_CONNECTORS_TIMEOUT"`               // per vendor API call
+	Batch        int      `yaml:"batch" env:"HOLDFAST_CONNECTORS_BATCH"`                   // outbox rows claimed per tick
+	SIEMBatch    int      `yaml:"siem_batch" env:"HOLDFAST_CONNECTORS_SIEM_BATCH"`         // events per SIEM request
+	MaxAttempts  int      `yaml:"max_attempts" env:"HOLDFAST_CONNECTORS_MAX_ATTEMPTS"`     // then the event is dropped and the connector shows the error
+	SlackMaxSkew Duration `yaml:"slack_max_skew" env:"HOLDFAST_CONNECTORS_SLACK_MAX_SKEW"` // replay window for signed Slack callbacks
+}
+
+// SLA returns the remediation deadline for a severity; unknown severities use the medium SLA.
+func (f Findings) SLA(severity string) time.Duration {
+	switch severity {
+	case "critical":
+		return f.SLACritical.D()
+	case "high":
+		return f.SLAHigh.D()
+	case "low":
+		return f.SLALow.D()
+	}
+	return f.SLAMedium.D()
+}
+
 type Bootstrap struct {
 	OrgName       string `yaml:"org_name" env:"HOLDFAST_ORG_NAME"`
 	AdminEmail    string `yaml:"admin_email" env:"HOLDFAST_ADMIN_EMAIL"`
@@ -185,6 +239,7 @@ func DefaultServer() *Server {
 		Database: Database{MaxConns: 20},
 		Auth: Auth{
 			SessionTTL: Duration(12 * time.Hour), PasswordMinLength: 12, LoginRateLimit: 10, LoginRateWindow: Duration(time.Minute), PasswordLogin: true,
+			LockoutThreshold: 10, LockoutWindow: Duration(15 * time.Minute),
 			OIDC: OIDC{DisplayName: "SSO", Scopes: []string{"openid", "email", "profile"}, DefaultRole: "viewer", RequireVerifiedEmail: true},
 		},
 		Runner: RunnerCP{LeaseTTL: Duration(5 * time.Minute), MaxAttempts: 3, LeaseWait: Duration(20 * time.Second), PollInterval: Duration(time.Second), OnlineWindow: Duration(2 * time.Minute), MaxResultBytes: 32 << 20},
@@ -200,12 +255,15 @@ func DefaultServer() *Server {
 			KEV: KEV{Enabled: true, URL: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"},
 			OSV: OSV{Enabled: true, BaseURL: "https://api.osv.dev", Concurrency: 4},
 		},
-		Content:   Content{ScenarioDir: "scenarios", ComplianceDir: "content/compliance", IntegrationRules: "content/integrations/rules.yaml"},
-		Install:   Install{Image: "ghcr.io/karthik-099/holdfast", HelmChart: "oci://ghcr.io/karthik-099/charts/holdfast-runner", RunnerDownload: "https://github.com/Karthik-099/holdfast/releases/latest"},
-		Assistant: Assistant{Model: "claude-opus-5-5", Effort: "medium", MaxTokens: 16000, Timeout: Duration(2 * time.Minute), RateLimit: 60, Fallbacks: true},
-		Posture:   Posture{SnapshotInterval: Duration(time.Hour), Retention: Duration(180 * 24 * time.Hour), AlertSeverity: "high"},
-		Bootstrap: Bootstrap{OrgName: "Default"},
-		Log:       Log{Level: "info", Format: "json"},
+		Content:    Content{ScenarioDir: "scenarios", ComplianceDir: "content/compliance", IntegrationRules: "content/integrations/rules.yaml"},
+		Install:    Install{Image: "ghcr.io/karthik-099/holdfast", HelmChart: "oci://ghcr.io/karthik-099/charts/holdfast-runner", RunnerDownload: "https://github.com/Karthik-099/holdfast/releases/latest"},
+		Assistant:  Assistant{Model: "claude-opus-5-5", Effort: "medium", MaxTokens: 16000, Timeout: Duration(2 * time.Minute), RateLimit: 60, Fallbacks: true},
+		Posture:    Posture{SnapshotInterval: Duration(time.Hour), Retention: Duration(180 * 24 * time.Hour), AlertSeverity: "high"},
+		Findings:   Findings{SLACritical: Duration(7 * 24 * time.Hour), SLAHigh: Duration(30 * 24 * time.Hour), SLAMedium: Duration(90 * 24 * time.Hour), SLALow: Duration(180 * 24 * time.Hour)},
+		Gate:       Gate{BlockSeverity: "critical", Mode: "enforce"},
+		Connectors: Connectors{Timeout: Duration(10 * time.Second), Batch: 100, SIEMBatch: 100, MaxAttempts: 10, SlackMaxSkew: Duration(5 * time.Minute)},
+		Bootstrap:  Bootstrap{OrgName: "Default"},
+		Log:        Log{Level: "info", Format: "json"},
 	}
 }
 
@@ -232,6 +290,7 @@ func (c *Server) Validate() error {
 	req(c.Auth.SessionTTL.D() >= time.Minute, "auth.session_ttl must be at least 1m")
 	req(c.Auth.PasswordMinLength >= 8, "auth.password_min_length must be at least 8")
 	req(c.Auth.LoginRateLimit > 0 && c.Auth.LoginRateWindow.D() > 0, "auth login rate limit and window must be > 0")
+	req(c.Auth.LockoutThreshold > 0 && c.Auth.LockoutWindow.D() >= time.Minute, "auth.lockout_threshold must be > 0 and auth.lockout_window at least 1m")
 	req(c.Auth.PasswordLogin || c.Auth.OIDC.Enabled, "at least one of auth.password_login or auth.oidc.enabled must be on")
 	if o := c.Auth.OIDC; o.Enabled {
 		req(o.Issuer != "" && o.ClientID != "" && o.ClientSecret != "", "auth.oidc requires issuer, client_id and client_secret")
@@ -262,6 +321,17 @@ func (c *Server) Validate() error {
 		b, err := base64.StdEncoding.DecodeString(k)
 		req(err == nil && len(b) == 32, "secrets.encryption_key must be 32 bytes, base64 (openssl rand -base64 32)")
 	}
+	for _, k := range strings.Split(c.Secrets.OldEncryptionKeys, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			b, err := base64.StdEncoding.DecodeString(k)
+			req(err == nil && len(b) == 32, "secrets.old_encryption_keys: every key must be 32 bytes, base64")
+		}
+	}
+	req(c.Secrets.OldEncryptionKeys == "" || c.Secrets.EncryptionKey != "", "secrets.old_encryption_keys needs secrets.encryption_key to re-encrypt with")
+	for _, cidr := range c.Workers.AllowedPrivateCIDRs {
+		_, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+		req(err == nil, "workers.allowed_private_cidrs: %q is not a CIDR", cidr)
+	}
 	if a := c.Assistant; a.Enabled {
 		req(a.APIKey != "", "assistant.api_key (HOLDFAST_ASSISTANT_API_KEY) is required when the assistant is enabled")
 		req(a.Model != "", "assistant.model is required")
@@ -277,6 +347,14 @@ func (c *Server) Validate() error {
 	req(c.Posture.SnapshotInterval.D() >= time.Minute, "posture.snapshot_interval must be at least 1m")
 	req(c.Posture.Retention.D() >= 24*time.Hour, "posture.retention must be at least 24h")
 	req(validSeverity[c.Posture.AlertSeverity], "posture.alert_severity must be critical, high, medium, low or none")
+	req(slices.Contains([]string{"critical", "high", "medium", "low"}, c.Gate.BlockSeverity), "gate.block_severity must be critical, high, medium or low")
+	req(c.Gate.Mode == "enforce" || c.Gate.Mode == "warn", "gate.mode must be enforce or warn")
+	req(c.Findings.SLACritical.D() > 0 && c.Findings.SLAHigh.D() > 0 && c.Findings.SLAMedium.D() > 0 && c.Findings.SLALow.D() > 0, "findings SLAs must be positive durations")
+	cn := c.Connectors
+	req(cn.Timeout.D() >= time.Second && cn.Timeout.D() <= 2*time.Minute, "connectors.timeout must be 1s-2m")
+	req(cn.Batch > 0 && cn.SIEMBatch > 0 && cn.SIEMBatch <= 1000, "connectors.batch must be > 0 and connectors.siem_batch 1-1000")
+	req(cn.MaxAttempts >= 1, "connectors.max_attempts must be >= 1")
+	req(cn.SlackMaxSkew.D() >= 30*time.Second && cn.SlackMaxSkew.D() <= 5*time.Minute, "connectors.slack_max_skew must be 30s-5m")
 	req(validLevel(c.Log.Level), "log.level must be debug, info, warn or error")
 	req(c.Log.Format == "json" || c.Log.Format == "text", "log.format must be json or text")
 	return errors.Join(errs...)

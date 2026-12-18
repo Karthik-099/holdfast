@@ -1,51 +1,94 @@
 # Local / self-hosted stack: Postgres + control plane (API and UI) + one simulated runner.
 #   docker compose -f deploy/compose/docker-compose.yml up --build
 #   open http://localhost:8080  (admin@example.com / change-me-please)
+#
+# The defaults are for a laptop only. For anything shared, put real values in deploy/compose/.env
+# (never commit it; use URL-safe characters in HF_APP_PASSWORD, it goes into a connection URL), e.g.:
+#   HOLDFAST_ADMIN_PASSWORD=...           POSTGRES_PASSWORD=...      HF_APP_PASSWORD=...
+#   HOLDFAST_ENCRYPTION_KEY=$(openssl rand -base64 32)                HOLDFAST_ENROLL_TOKEN=hfe_...
+#   HOLDFAST_BIND=0.0.0.0                 HOLDFAST_PUBLIC_URL=https://holdfast.example.com
+#
+# Hardening: every container drops all Linux capabilities (Postgres adds back only what its entrypoint needs
+# to set up the data directory), cannot gain privileges, and Holdfast's own containers run read-only as uid
+# 65532. Postgres is reachable only on the internal network, and the console binds to 127.0.0.1 by default.
 name: holdfast
+
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   postgres:
-    image: postgres:17-alpine
+    <<: *hardened
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID] # entrypoint chowns PGDATA, then drops to the postgres user
     environment:
       POSTGRES_USER: holdfast
-      POSTGRES_PASSWORD: holdfast
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-holdfast}
       POSTGRES_DB: holdfast
     volumes: [pgdata:/var/lib/postgresql/data]
+    tmpfs: [/tmp, /var/run/postgresql]
+    # no ports: Postgres is never published to the host
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U holdfast"]
       interval: 2s
       retries: 30
+    restart: unless-stopped
 
   # The app connects as a non-superuser role so row-level security (tenant isolation) applies.
   db-init:
-    image: postgres:17-alpine
+    <<: *hardened
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    user: "70:70"
+    read_only: true
     depends_on: { postgres: { condition: service_healthy } }
-    environment: { PGPASSWORD: holdfast }
-    entrypoint: ["sh", "-c", "psql -h postgres -U holdfast -d holdfast -v ON_ERROR_STOP=1 -c \"DO \\$\\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='hf_app') THEN CREATE ROLE hf_app LOGIN PASSWORD 'hf_app'; END IF; END \\$\\$; ALTER DATABASE holdfast OWNER TO hf_app; ALTER SCHEMA public OWNER TO hf_app;\""]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-holdfast}
+      HF_APP_PASSWORD: ${HF_APP_PASSWORD:-hf_app}
+    # the password reaches psql as a variable and is quoted by psql (:'pw'), so it is never spliced into SQL text
+    entrypoint:
+      - sh
+      - -c
+      - |
+        psql -h postgres -U holdfast -d holdfast -v ON_ERROR_STOP=1 -v pw="$$HF_APP_PASSWORD" <<'SQL'
+        SELECT 'CREATE ROLE hf_app LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hf_app') \gexec
+        ALTER ROLE hf_app WITH LOGIN NOSUPERUSER PASSWORD :'pw';
+        ALTER DATABASE holdfast OWNER TO hf_app;
+        ALTER SCHEMA public OWNER TO hf_app;
+        SQL
     restart: "no"
 
   server:
+    <<: *hardened
     build: { context: ../.., dockerfile: Dockerfile }
+    user: "65532:65532"
+    read_only: true
+    tmpfs: [/tmp]
     depends_on: { db-init: { condition: service_completed_successfully } }
     environment:
-      HOLDFAST_DATABASE_URL: postgres://hf_app:hf_app@postgres:5432/holdfast
-      HOLDFAST_ADMIN_EMAIL: admin@example.com
-      HOLDFAST_ADMIN_PASSWORD: change-me-please
+      HOLDFAST_DATABASE_URL: postgres://hf_app:${HF_APP_PASSWORD:-hf_app}@postgres:5432/holdfast
+      HOLDFAST_ADMIN_EMAIL: ${HOLDFAST_ADMIN_EMAIL:-admin@example.com}
+      HOLDFAST_ADMIN_PASSWORD: ${HOLDFAST_ADMIN_PASSWORD:-change-me-please}
       HOLDFAST_BOOTSTRAP_CLUSTER: local
-      HOLDFAST_BOOTSTRAP_ENROLL_TOKEN: hfe_compose_local_only
-      HOLDFAST_ALLOW_PRIVATE_WEBHOOKS: "true"
-      # LOCAL ONLY. Encrypts integration credentials; generate your own with: openssl rand -base64 32
-      HOLDFAST_ENCRYPTION_KEY: bG9jYWwtY29tcG9zZS1vbmx5LWRvLW5vdC1yZXVzZSE=  # gitleaks:allow (local-only demo key; decodes to "local-compose-only-do-not-reuse!")
-      HOLDFAST_PUBLIC_URL: http://localhost:8080
-    ports: ["8080:8080"]
+      HOLDFAST_BOOTSTRAP_ENROLL_TOKEN: ${HOLDFAST_ENROLL_TOKEN:-hfe_compose_local_only}
+      HOLDFAST_ALLOW_PRIVATE_WEBHOOKS: ${HOLDFAST_ALLOW_PRIVATE_WEBHOOKS:-true}
+      # The default is a LOCAL ONLY key. Encrypts integration credentials; set your own: openssl rand -base64 32
+      HOLDFAST_ENCRYPTION_KEY: ${HOLDFAST_ENCRYPTION_KEY:-bG9jYWwtY29tcG9zZS1vbmx5LWRvLW5vdC1yZXVzZSE=}  # gitleaks:allow (local-only demo key; decodes to "local-compose-only-do-not-reuse!")
+      HOLDFAST_PUBLIC_URL: ${HOLDFAST_PUBLIC_URL:-http://localhost:8080}
+    ports: ["${HOLDFAST_BIND:-127.0.0.1}:8080:8080"]
     restart: unless-stopped
 
   runner:
+    <<: *hardened
     build: { context: ../.., dockerfile: Dockerfile }
     entrypoint: ["/usr/local/bin/holdfast-runner"]
+    user: "65532:65532"
+    read_only: true
+    tmpfs: [/tmp]
     depends_on: [server]
     environment:
       HOLDFAST_SERVER: http://server:8080
-      HOLDFAST_ENROLL_TOKEN: hfe_compose_local_only
+      HOLDFAST_ENROLL_TOKEN: ${HOLDFAST_ENROLL_TOKEN:-hfe_compose_local_only}
       HOLDFAST_STATE_DIR: /home/nonroot/.holdfast  # volume at the nonroot home inherits its ownership
     volumes: [runner:/home/nonroot]
     restart: unless-stopped

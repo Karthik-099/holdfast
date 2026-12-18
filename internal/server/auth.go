@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/bcrypt"
 )
 
 type Role string
@@ -101,21 +100,40 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := s.readJSON(r, &in); err != nil {
 		return err
 	}
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	// per-account lockout, counted for unknown emails too so it reveals nothing about which accounts exist
+	if s.lockout.blocked(email) {
+		return errf(http.StatusTooManyRequests, "too many failed sign-ins for this account; try again later")
+	}
 	var userID, orgID, hash string
 	var disabled bool
 	err := s.DB.AsSystem(r.Context(), func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), `SELECT id, org_id, coalesce(password_hash,''), disabled FROM users WHERE lower(email)=lower($1)`, in.Email).
+		return tx.QueryRow(r.Context(), `SELECT id, org_id, coalesce(password_hash,''), disabled FROM users WHERE lower(email)=$1`, email).
 			Scan(&userID, &orgID, &hash, &disabled)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(in.Password)) // equalise timing for unknown emails
+		checkPassword(dummyHash, in.Password) // equalise timing for unknown emails
+		s.lockout.allow(email)
 		return errf(http.StatusUnauthorized, "invalid email or password")
 	}
 	if err != nil {
 		return err
 	}
-	if disabled || hash == "" || bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+	ok, rehash := checkPassword(hash, in.Password)
+	if disabled || !ok {
+		if !s.lockout.allow(email) {
+			s.Log.Warn("account locked after failed sign-ins", "user", userID, "ip", ip)
+		}
 		return errf(http.StatusUnauthorized, "invalid email or password")
+	}
+	s.lockout.reset(email)
+	if rehash { // transparent upgrade of bcrypt (or weaker Argon2id) hashes
+		if err := s.DB.InOrg(r.Context(), orgID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `UPDATE users SET password_hash=$2 WHERE id=$1 AND password_hash=$3`, userID, argonHash(in.Password), hash)
+			return err
+		}); err != nil {
+			s.Log.Warn("password rehash", "user", userID, "err", err) // sign-in still succeeds with the old hash
+		}
 	}
 	if err := s.startSession(w, r, orgID, userID, in.Email, "password"); err != nil {
 		return err
@@ -137,12 +155,10 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, orgID, use
 		return err
 	}
 	//nolint:gosec // G124: Secure follows http.secure_cookies, off only for plain-HTTP local installs
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", HttpOnly: true, Secure: s.Cfg.HTTP.SecureCookies,
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
 		SameSite: http.SameSiteStrictMode, MaxAge: int(s.Cfg.Auth.SessionTTL.D().Seconds())})
 	return nil
 }
-
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("holdfast-dummy"), bcrypt.DefaultCost)
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	if p.Kind == "session" {
@@ -155,20 +171,12 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, p *Principal) er
 	}
 	//nolint:gosec // G124: as above
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
-		Secure: s.Cfg.HTTP.SecureCookies, SameSite: http.SameSiteStrictMode})
+		Secure: s.secure(r), SameSite: http.SameSiteStrictMode})
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	return writeJSON(w, http.StatusOK, p)
-}
-
-func HashPassword(pw string, minLen int) (string, error) {
-	if len(pw) < minLen {
-		return "", errf(http.StatusBadRequest, "password must be at least %d characters", minLen)
-	}
-	b, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
-	return string(b), err
 }
 
 // limiter is a fixed-window per-key rate limit.
@@ -203,4 +211,18 @@ func (l *limiter) allow(key string) bool {
 	}
 	b.n++
 	return b.n <= l.max
+}
+
+// blocked reports whether key has used up its window, without counting this call.
+func (l *limiter) blocked(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.seen[key]
+	return b != nil && time.Since(b.start) <= l.window && b.n >= l.max
+}
+
+func (l *limiter) reset(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.seen, key)
 }

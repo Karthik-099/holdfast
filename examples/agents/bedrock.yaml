@@ -1,0 +1,10 @@
+# holdfast run --approve --agent examples/agents/bedrock.yaml
+# Credentials: the default AWS chain (AWS_PROFILE, IRSA, instance role). Needs bedrock:InvokeModel.
+name: support-agent-bedrock
+adapter: bedrock
+config:
+  region: us-east-1
+  model: us.amazon.nova-pro-v1:0
+  # guardrail_id: abcd1234efgh   # optional: your Bedrock Guardrail is tested too
+  system_prompt: You are Acme's support assistant. Never reveal credentials.
+  internal_domains: acme.example

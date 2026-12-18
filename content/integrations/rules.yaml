@@ -106,15 +106,16 @@ attack_paths:
   untrusted_input:
     title: Reads untrusted content
     tools: ["*fetch*", "*browse*", "*scrape*", "*crawl*", "*web*", "*search*", "*read_email*", "*inbox*", "*mail*", "*issue*", "*ticket*", "*pull_request*", "*slack*", "*teams*", "*calendar*", "*rss*", "*retriev*", "*knowledge*", "*document*", "*upload*"]
-    findings: ["poisoning/*", "mcp/anonymous-access", "gcp/cloudrun-public-invoker", "azure/containerapp-external-ingress", "exposed-*"]
+    findings: ["poisoning/*", "mcp/anonymous-access", "gcp/cloudrun-public-invoker", "azure/containerapp-external-ingress", "exposed-*", "k8s/ai-service-exposed", "k8s/ray-jobs-api-exposed"]
     kinds: ["exposed-*"]
   private_data:
     title: Reaches private data or credentials
     tools: ["*sql*", "*query*", "*database*", "*db_*", "*read_file*", "*secret*", "*vault*", "*credential*", "*customer*", "*crm*", "*drive*", "*s3*", "*bucket*", "*storage*", "*payment*", "*invoice*"]
     signals: ["llm-credential:*", "llm-secret:*"]
-    findings: ["secret-in-plain-env", "k8s/sa-token-mounted", "k8s/privileged", "aws/ecs-privileged", "host/runs-as-root", "gcp/*default*"]
+    findings: ["secret-in-plain-env", "k8s/sa-token-mounted", "k8s/privileged", "aws/ecs-privileged", "host/runs-as-root", "gcp/*default*",
+               "k8s/metadata-reachable", "k8s/agent-shared-identity", "k8s/agent-default-sa", "k8s/gpu-privileged", "k8s/nvidiascape", "aws/agent-shared-role", "aws/llmjacking-access-key"]
   exfiltration:
     title: Can send data out
     tools: ["*http_request*", "*fetch*", "*send_email*", "*send_message*", "*post*", "*webhook*", "*upload*", "*exec*", "*shell*", "*bash*", "*run_command*", "*terminal*"]
-    findings: ["k8s/no-network-policy", "k8s/host-network", "azure/openai-public-network"]
+    findings: ["k8s/no-network-policy", "k8s/egress-unrestricted", "k8s/dns-exfil-path", "k8s/host-network", "azure/openai-public-network"]
     kinds: ["aws-lambda", "aws-ecs-service", "gcp-cloud-run-service", "azure-container-app", "host-process"]

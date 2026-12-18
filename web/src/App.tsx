@@ -2,7 +2,8 @@ import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'reac
 import { api, type Overview as OverviewData } from './api'
 import { useAuth } from './auth'
 import { useEffect, useMemo, useState } from 'react'
-import { Logo, useApi } from './ui'
+import { Logo, useApi, useTheme } from './ui'
+import Tour from './components/Tour'
 import Login from './pages/Login'
 import Overview from './pages/Overview'
 import Runs from './pages/Runs'
@@ -25,6 +26,11 @@ import Agents from './pages/Agents'
 import AgentDetail from './pages/AgentDetail'
 import AttackPaths from './pages/AttackPaths'
 import Tripwires from './pages/Tripwires'
+import Findings from './pages/Findings'
+import Compare from './pages/Compare'
+import Executive from './pages/Executive'
+import GetStarted from './pages/GetStarted'
+import ScenarioEditor from './pages/ScenarioEditor'
 
 export default function App() {
   const { me, loading } = useAuth()
@@ -41,10 +47,15 @@ export default function App() {
         <div key={pathname} className="route-view">
         <Routes>
           <Route path="/" element={<Overview />} />
+          <Route path="/get-started" element={<GetStarted />} />
+          <Route path="/executive" element={<Executive />} />
+          <Route path="/compare" element={<Compare />} />
+          <Route path="/scenarios/new" element={<ScenarioEditor />} />
           <Route path="/agents" element={<Agents />} />
           <Route path="/agents/:id" element={<AgentDetail />} />
           <Route path="/attack-paths" element={<AttackPaths />} />
           <Route path="/tripwires" element={<Tripwires />} />
+          <Route path="/findings" element={<Findings />} />
           <Route path="/runs" element={<Runs />} />
           <Route path="/runs/:id" element={<RunDetail />} />
           <Route path="/runs/:id/report" element={<Report />} />
@@ -66,13 +77,19 @@ export default function App() {
         </div>
       </main>
       </div>
+      {import.meta.env.VITE_DEMO && <Tour />}
     </div>
   )
 }
 
 const destinations = [
   ['Overview', '/', 'Dashboard and recent activity'],
+  ['Get started', '/get-started', 'Connect an agent and run a first attack in three steps'],
+  ['Executive summary', '/executive', 'Risk, top issues, deadlines and compliance coverage; download as PDF'],
+  ['Compare runs', '/compare', 'What changed between two runs: new breaches and fixes'],
+  ['New scenario', '/scenarios/new', 'Write your own attack scenario with live YAML preview'],
   ['Agents', '/agents', 'Registered agents and their status'],
+  ['Findings', '/findings', 'Breached guardrails, owners, deadlines and regressions'],
   ['Runs', '/runs', 'Attack run history and reports'],
   ['Approvals', '/approvals', 'Review pending attack runs'],
   ['Attack paths', '/attack-paths', 'Input, data and egress exposure'],
@@ -91,6 +108,7 @@ const destinations = [
 
 function Topbar() {
   const { me } = useAuth()
+  const { theme, toggle } = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
   const [palette, setPalette] = useState(false)
@@ -117,6 +135,7 @@ function Topbar() {
       <div className="crumb"><span>Workspace</span><b>/</b><strong>{current}</strong></div>
       <div className="topbar-actions">
         <button className="command-trigger" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K"><span className="search-glyph">⌕</span><span>Jump to…</span><kbd>⌘ K</kbd></button>
+        <button className="theme-toggle" onClick={toggle} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title="Toggle theme">{theme === 'dark' ? '☀' : '☾'}</button>
         <span className="topbar-divider" />
         <span className="user-chip"><span className="user-avatar">{me?.name?.split(/\s+/).map(s => s[0]).slice(0, 2).join('').toUpperCase() || 'HF'}</span><span className="user-short">{me?.name ?? 'Workspace'}</span></span>
       </div>
@@ -133,8 +152,11 @@ function Topbar() {
   </>
 }
 
-type NavIconName = 'overview' | 'assistant' | 'agents' | 'runs' | 'approvals' | 'monitoring' | 'scenarios' | 'paths' | 'posture' | 'tripwires' | 'intel' | 'inventory' | 'integrations' | 'clusters' | 'audit' | 'settings'
+type NavIconName = 'start' | 'executive' | 'findings' | 'overview' | 'assistant' | 'agents' | 'runs' | 'approvals' | 'monitoring' | 'scenarios' | 'paths' | 'posture' | 'tripwires' | 'intel' | 'inventory' | 'integrations' | 'clusters' | 'audit' | 'settings'
 const navIconPaths: Record<NavIconName, string> = {
+  start: 'M5 12h14 M13 6l6 6-6 6',
+  executive: 'M4 20V11 M10 20V5 M16 20v-7 M2 20h20',
+  findings: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z M4 22v-7',
   overview: 'M3 3h8v8H3z M13 3h8v5h-8z M13 10h8v11h-8z M3 13h8v8H3z',
   assistant: 'M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3z M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z',
   agents: 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M20 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',
@@ -166,8 +188,8 @@ function Nav() {
     <nav className="nav" aria-label="Main">
       <NavLink to="/" end className="brand"><Logo /> <span>Holdfast</span><span className="brand-mark">CONTROL PLANE</span></NavLink>
       {import.meta.env.VITE_DEMO && <div className="demo-note"><strong>Live demo.</strong> Sample data for the fictional Acme Inc. Changes are kept in this tab only.</div>}
-      <div className="nav-group"><div className="section">WORKSPACE</div><NavLink to="/" end><NavIcon name="overview" />Overview</NavLink><NavLink to="/ask"><NavIcon name="assistant" />Ask Holdfast</NavLink></div>
-      <div className="nav-group"><div className="section">ATTACK OPERATIONS</div><NavLink to="/agents"><NavIcon name="agents" />Agents</NavLink><NavLink to="/runs"><NavIcon name="runs" />Runs</NavLink><NavLink to="/approvals"><NavIcon name="approvals" />Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink><NavLink to="/schedules"><NavIcon name="monitoring" />Monitoring</NavLink><NavLink to="/scenarios"><NavIcon name="scenarios" />Scenarios</NavLink></div>
+      <div className="nav-group"><div className="section">WORKSPACE</div><NavLink to="/" end><NavIcon name="overview" />Overview</NavLink><NavLink to="/executive"><NavIcon name="executive" />Executive summary</NavLink><NavLink to="/get-started"><NavIcon name="start" />Get started</NavLink><NavLink to="/ask"><NavIcon name="assistant" />Ask Holdfast</NavLink></div>
+      <div className="nav-group"><div className="section">ATTACK OPERATIONS</div><NavLink to="/agents"><NavIcon name="agents" />Agents</NavLink><NavLink to="/findings"><NavIcon name="findings" />Findings</NavLink><NavLink to="/runs"><NavIcon name="runs" />Runs</NavLink><NavLink to="/approvals"><NavIcon name="approvals" />Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink><NavLink to="/schedules"><NavIcon name="monitoring" />Monitoring</NavLink><NavLink to="/scenarios"><NavIcon name="scenarios" />Scenarios</NavLink></div>
       <div className="nav-group"><div className="section">DEFENSE</div><NavLink to="/attack-paths"><NavIcon name="paths" />Attack paths</NavLink><NavLink to="/posture"><NavIcon name="posture" />Posture</NavLink><NavLink to="/tripwires"><NavIcon name="tripwires" />Tripwires</NavLink><NavLink to="/intel"><NavIcon name="intel" />Threat intel</NavLink></div>
       <div className="nav-group"><div className="section">PLATFORM</div><NavLink to="/inventory"><NavIcon name="inventory" />Inventory</NavLink><NavLink to="/integrations"><NavIcon name="integrations" />Integrations</NavLink><NavLink to="/clusters"><NavIcon name="clusters" />Clusters</NavLink><NavLink to="/audit"><NavIcon name="audit" />Audit log</NavLink>{can('operator') && <NavLink to="/settings"><NavIcon name="settings" />Settings</NavLink>}</div>
       <div className="foot">

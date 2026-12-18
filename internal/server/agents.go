@@ -13,6 +13,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/agent"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/integration"
+	"github.com/Karthik-099/holdfast/pkg/redteam"
 	"github.com/Karthik-099/holdfast/pkg/sandbox"
 )
 
@@ -38,23 +39,42 @@ func agentSpec(adapter, sb string) (*integration.Spec, error) {
 			spec.Fields = append(spec.Fields, f)
 		}
 	}
+	for _, f := range redteam.Fields() {
+		f.Key = redteam.Prefix + f.Key
+		spec.Fields = append(spec.Fields, f)
+	}
 	return &spec, nil
 }
 
-func splitConfig(cfg map[string]string) (adapter, sb map[string]string) {
-	adapter, sb = map[string]string{}, map[string]string{}
+// validateAgentConfig checks the fields, then the red-team settings, which have rules beyond field types.
+func validateAgentConfig(spec *integration.Spec, cfg map[string]string) error {
+	if err := spec.Validate(cfg); err != nil {
+		return errf(http.StatusBadRequest, "%v", err)
+	}
+	if _, _, rt := splitConfig(cfg); len(rt) > 0 {
+		if _, err := redteam.Parse(rt); err != nil {
+			return errf(http.StatusBadRequest, "%v", err)
+		}
+	}
+	return nil
+}
+
+func splitConfig(cfg map[string]string) (adapter, sb, rt map[string]string) {
+	adapter, sb, rt = map[string]string{}, map[string]string{}, map[string]string{}
 	for k, v := range cfg {
 		if rest, ok := strings.CutPrefix(k, sandboxPrefix); ok {
 			sb[rest] = v
+		} else if rest, ok := strings.CutPrefix(k, redteam.Prefix); ok {
+			rt[rest] = v
 		} else {
 			adapter[k] = v
 		}
 	}
-	return adapter, sb
+	return adapter, sb, rt
 }
 
 func (s *Server) agentCatalog(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	return writeJSON(w, http.StatusOK, map[string]any{"adapters": agent.Specs(), "sandboxes": sandbox.Specs()})
+	return writeJSON(w, http.StatusOK, map[string]any{"adapters": agent.Specs(), "sandboxes": sandbox.Specs(), "redteam": redteam.Fields()})
 }
 
 type Agent struct {
@@ -155,8 +175,8 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request, p *Principa
 	if in.Config == nil {
 		in.Config = map[string]string{}
 	}
-	if err := spec.Validate(in.Config); err != nil {
-		return errf(http.StatusBadRequest, "%v", err)
+	if err := validateAgentConfig(spec, in.Config); err != nil {
+		return err
 	}
 	if in.EgressAllow == nil {
 		in.EgressAllow = []string{}
@@ -248,8 +268,8 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request, p *Principa
 			}
 			cfg[k] = v
 		}
-		if err := spec.Validate(cfg); err != nil {
-			return errf(http.StatusBadRequest, "%v", err)
+		if err := validateAgentConfig(spec, cfg); err != nil {
+			return err
 		}
 		plain, blob, keys, err := s.seal(spec, id, cfg)
 		if err != nil {
@@ -298,6 +318,6 @@ func (s *Server) liveJob(ctx context.Context, tx pgx.Tx, agentID string) (*engin
 	if err != nil {
 		return nil, err
 	}
-	a, sc := splitConfig(all)
-	return &engine.Live{Name: name, Adapter: adapter, Config: a, Sandbox: sb, SandboxConfig: sc}, nil
+	a, sc, rt := splitConfig(all)
+	return &engine.Live{Name: name, Adapter: adapter, Config: a, Sandbox: sb, SandboxConfig: sc, RedTeam: rt}, nil
 }

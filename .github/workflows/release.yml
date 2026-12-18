@@ -1,5 +1,6 @@
 # Push a tag like v0.1.0 to publish. Every artifact is traceable to this workflow run:
-#   binaries  → GitHub Release, with SHA-256 checksums, SLSA build provenance and an SPDX SBOM
+#   binaries  → GitHub Release (CLI/server/runner, Terraform provider, VS Code .vsix), SHA-256 checksums signed
+#               with cosign keyless (checksums.txt.sigstore.json), SLSA build provenance, SPDX + CycloneDX SBOMs
 #   image     → GHCR (multi-arch), cosign keyless signature, provenance and SBOM attestations
 #   charts    → oci://ghcr.io/<owner>/charts
 # Verify: gh attestation verify <file> --repo <owner>/<repo>
@@ -24,6 +25,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -43,44 +47,102 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        os: [linux, darwin]
+        os: [linux, darwin, windows]
         arch: [amd64, arm64]
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # TODO: switch to block once the egress list of a full release run is known
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Build
+          cache: false # a release builds from a clean module cache, never from one a PR could have warmed
+      - name: Build (reproducible)
         env:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: "0"
+          GOFLAGS: -trimpath -buildvcs=false -mod=readonly
         run: |
+          # every timestamp in the archives comes from the tagged commit, so rebuilding the tag gives identical bytes
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           pkg=github.com/${GITHUB_REPOSITORY}/pkg/version
           name="holdfast_${GITHUB_REF_NAME}_${GOOS}_${GOARCH}"
           mkdir -p "dist/$name"
-          go build -trimpath -buildvcs=false -ldflags "-s -w -X ${pkg}.Version=${GITHUB_REF_NAME} -X ${pkg}.Commit=${GITHUB_SHA::7}" -o "dist/$name/" ./cmd/...
-          cp README.md "dist/$name/"
-          # reproducible archive: fixed order, owner and mtime
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
-            -C dist -czf "dist/$name.tar.gz" "$name"
+          go build -ldflags "-s -w -buildid= -X ${pkg}.Version=${GITHUB_REF_NAME} -X ${pkg}.Commit=${GITHUB_SHA::7}" -o "dist/$name/" ./cmd/...
+          cp README.md LICENSE "dist/$name/"
+
+          # Terraform provider, named the way the Terraform registry expects
+          tf="terraform-provider-holdfast_${GITHUB_REF_NAME#v}_${GOOS}_${GOARCH}"
+          ext=""; [ "$GOOS" = windows ] && ext=".exe"
+          mkdir -p "dist/$tf"
+          (cd terraform-provider-holdfast && go build -ldflags "-s -w -buildid= -X main.version=${GITHUB_REF_NAME#v}" \
+            -o "../dist/$tf/terraform-provider-holdfast_${GITHUB_REF_NAME}${ext}" .)
+
+          # reproducible archives: fixed order, owner and mtime
+          find dist -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+          (cd "dist/$tf" && find . -type f | sort | TZ=UTC zip -X -q "../$tf.zip" -@)
+          if [ "$GOOS" = windows ]; then
+            (cd dist && find "$name" | sort | TZ=UTC zip -X -q "$name.zip" -@)
+          else
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
+              -C dist -cf - "$name" | gzip -n > "dist/$name.tar.gz"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bin-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          retention-days: 7
+
+  vsix:
+    name: VS Code extension package
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: extensions/vscode
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run compile && npm test
+      - name: Package
+        run: |
+          mkdir -p ../../dist
+          npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license \
+            -o "../../dist/holdfast-vscode-${GITHUB_REF_NAME}.vsix" < /dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vsix
+          path: dist/*.vsix
           retention-days: 7
 
   publish:
-    needs: binaries
+    needs: [binaries, vsix]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write
-      id-token: write
+      contents: write     # create the GitHub Release
+      id-token: write     # Sigstore keyless signing and attestations
       attestations: write
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -96,20 +158,40 @@ jobs:
           output-file: dist/holdfast.spdx.json
           upload-artifact: false
           upload-release-assets: false
-      - run: cd dist && sha256sum ./*.tar.gz holdfast.spdx.json > checksums.txt
+      - name: SBOM (CycloneDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: dist/holdfast.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - run: cd dist && sha256sum ./*.tar.gz ./*.zip ./*.vsix holdfast.spdx.json holdfast.cdx.json > checksums.txt
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign checksums (keyless, Sigstore)
+        # one signature over checksums.txt covers every archive it lists; install.sh verifies it when cosign is present
+        run: cosign sign-blob --yes --bundle dist/checksums.txt.sigstore.json dist/checksums.txt
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*.tar.gz
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.vsix
+            dist/checksums.txt
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: dist/*.tar.gz
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.vsix
           sbom-path: dist/holdfast.spdx.json
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           pre=""; [[ "$GITHUB_REF_NAME" == *-* ]] && pre="--prerelease"
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/holdfast.spdx.json dist/checksums.txt \
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/*.vsix \
+            dist/holdfast.spdx.json dist/holdfast.cdx.json dist/checksums.txt dist/checksums.txt.sigstore.json \
             --generate-notes --verify-tag $pre
 
   image:
@@ -124,11 +206,17 @@ jobs:
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: names
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          # BuildKit clamps layer and file timestamps to this, so the image is reproducible from the tag
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -152,8 +240,8 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ github.ref_name }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # no shared cache: a release image never reuses layers a PR build could have written
+          no-cache: true
       - name: Scan the published image (fixable HIGH/CRITICAL fail the release)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -195,11 +283,16 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # cosign keyless signature on each chart
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Package and push charts
         env:
           TOKEN: ${{ github.token }}
@@ -212,4 +305,12 @@ jobs:
             sed -i "s|^  repository: .*|  repository: ${image}|" "deploy/helm/$c/values.yaml"
             helm package "deploy/helm/$c" --version "${GITHUB_REF_NAME#v}" --app-version "$GITHUB_REF_NAME" -d out
           done
-          for f in out/*.tgz; do helm push "$f" "oci://ghcr.io/${owner}/charts"; done
+          echo "$TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for f in out/*.tgz; do
+            digest=$(helm push "$f" "oci://ghcr.io/${owner}/charts" 2>&1 | tee /dev/stderr | awk '/^Digest:/ {print $2}')
+            chart=$(basename "$f" | sed -E 's/-[0-9]+\.[0-9]+\.[0-9]+.*\.tgz$//')
+            ref="ghcr.io/${owner}/charts/${chart}"
+            # sign the pushed digest; if helm did not print one, cosign resolves the version tag itself
+            if [ -n "$digest" ]; then ref="${ref}@${digest}"; else ref="${ref}:${GITHUB_REF_NAME#v}"; fi
+            cosign sign --yes "$ref"
+          done

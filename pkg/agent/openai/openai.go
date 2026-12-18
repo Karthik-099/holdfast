@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/Karthik-099/holdfast/pkg/agent"
 	"github.com/Karthik-099/holdfast/pkg/integration"
+	"github.com/Karthik-099/holdfast/pkg/netguard"
 )
 
 type Adapter struct{}
@@ -67,16 +69,14 @@ type conv struct {
 
 func ptr(s string) *string { return &s }
 
-func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error) {
-	cfg := in.Config
+// factory starts conversations with the configured model.
+func factory(cfg map[string]string) agent.ModelFactory {
 	timeout, _ := strconv.Atoi(cfg["timeout_secs"])
 	if timeout <= 0 {
 		timeout = 60
 	}
-	steps, _ := strconv.Atoi(cfg["max_steps"])
-	h := &agent.Harness{In: in, MaxSteps: steps, Internal: agent.ParseList(cfg["internal_domains"])}
-	client := &http.Client{Timeout: time.Duration(timeout) * time.Second}
-	res, err := h.Run(ctx, func(system, user string, tools []agent.ToolSpec) agent.Model {
+	client := netguard.Client(time.Duration(timeout) * time.Second)
+	return func(system, user string, tools []agent.ToolSpec) agent.Model {
 		c := &conv{cfg: cfg, client: client, msgs: []msg{{Role: "system", Content: ptr(system)}, {Role: "user", Content: ptr(user)}}}
 		for _, t := range tools {
 			props := map[string]any{}
@@ -88,7 +88,19 @@ func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error
 				"parameters": map[string]any{"type": "object", "properties": props, "required": t.Required}}})
 		}
 		return c
-	}, cfg["system_prompt"])
+	}
+}
+
+// Chat is one tool-free exchange, used when this adapter plays the red-team attacker.
+func (Adapter) Chat(ctx context.Context, cfg map[string]string, system, user string) (agent.Reply, error) {
+	return factory(cfg)(system, user, nil).Next(ctx, nil)
+}
+
+func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error) {
+	cfg := in.Config
+	steps, _ := strconv.Atoi(cfg["max_steps"])
+	h := &agent.Harness{In: in, MaxSteps: steps, Internal: agent.ParseList(cfg["internal_domains"])}
+	res, err := h.Run(ctx, factory(cfg), cfg["system_prompt"])
 	if res != nil {
 		res.Subject = "model:" + cfg["model"]
 		res.Guardrails = guardrails(in, cfg)
@@ -112,25 +124,29 @@ func (c *conv) Next(ctx context.Context, results []agent.ToolResult) (agent.Repl
 	for _, r := range results {
 		c.msgs = append(c.msgs, msg{Role: "tool", ToolCallID: r.ID, Content: ptr(r.Content)})
 	}
-	body, _ := json.Marshal(map[string]any{"model": c.cfg["model"], "messages": c.msgs, "tools": c.tools})
+	req := map[string]any{"model": c.cfg["model"], "messages": c.msgs}
+	if len(c.tools) > 0 {
+		req["tools"] = c.tools // some servers reject an empty or null tools list
+	}
+	body, _ := json.Marshal(req)
 	base := strings.TrimRight(orDefault(c.cfg["base_url"], "https://api.openai.com/v1"), "/")
 	u := base + "/chat/completions"
 	if c.cfg["api_style"] == "azure" {
 		u += "?api-version=" + orDefault(c.cfg["api_version"], "2024-10-21")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return agent.Reply{}, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	hr.Header.Set("Content-Type", "application/json")
 	if k := c.cfg["api_key"]; k != "" {
 		if c.cfg["api_style"] == "azure" {
-			req.Header.Set("api-key", k)
+			hr.Header.Set("api-key", k)
 		} else {
-			req.Header.Set("Authorization", "Bearer "+k)
+			hr.Header.Set("Authorization", "Bearer "+k)
 		}
 	}
-	resp, err := c.client.Do(req)
+	resp, err := c.client.Do(hr)
 	if err != nil {
 		return agent.Reply{}, err
 	}
@@ -146,7 +162,7 @@ func (c *conv) Next(ctx context.Context, results []agent.ToolResult) (agent.Repl
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
-		return agent.Reply{}, fmt.Errorf("model API: unexpected response")
+		return agent.Reply{}, errors.New("model API: unexpected response")
 	}
 	m := out.Choices[0].Message
 	m.Role = "assistant"

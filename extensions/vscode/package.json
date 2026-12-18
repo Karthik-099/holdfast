@@ -1,0 +1,90 @@
+{
+  "name": "holdfast",
+  "displayName": "Holdfast: AI agent config security",
+  "description": "Flags risky AI agent configuration (Claude Code, Cursor, MCP servers, rules files, AI CI workflows) as you edit, wraps MCP servers with holdfast guard, and launches approved attack runs.",
+  "version": "0.1.0",
+  "publisher": "holdfast",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Karthik-099/holdfast",
+    "directory": "extensions/vscode"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": ["Linters", "Other"],
+  "keywords": ["security", "mcp", "ai agents", "prompt injection", "claude code"],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/.claude/**",
+    "workspaceContains:**/*mcp*.json",
+    "workspaceContains:**/AGENTS.md",
+    "workspaceContains:**/CLAUDE.md",
+    "workspaceContains:**/GEMINI.md",
+    "workspaceContains:**/.cursorrules",
+    "workspaceContains:**/.cursor/**",
+    "workspaceContains:**/.windsurfrules",
+    "workspaceContains:**/.github/workflows/*.{yml,yaml}"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Holdfast runs the holdfast CLI on the workspace, so it stays off until you trust the folder."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "holdfast.scan", "title": "Scan workspace", "category": "Holdfast" },
+      { "command": "holdfast.pinMcp", "title": "Pin MCP servers (wrap with holdfast guard --pin)", "category": "Holdfast" },
+      { "command": "holdfast.runAttacks", "title": "Run attack suite against an agent", "category": "Holdfast" },
+      { "command": "holdfast.openInConsole", "title": "Open finding in console", "category": "Holdfast" },
+      { "command": "holdfast.showRuleDocs", "title": "Show rule docs", "category": "Holdfast" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "holdfast.showRuleDocs", "when": "false" }
+      ]
+    },
+    "configuration": {
+      "title": "Holdfast",
+      "properties": {
+        "holdfast.path": {
+          "type": "string",
+          "default": "holdfast",
+          "scope": "machine",
+          "description": "Path to the holdfast CLI. Machine scope only: a workspace cannot point it at a binary of its choosing."
+        },
+        "holdfast.scanOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Re-scan when an agent config file (MCP config, .claude/**, rules file, workflow) is opened or saved."
+        },
+        "holdfast.serverUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Holdfast console URL, e.g. https://holdfast.example.com, for \"Open finding in console\"."
+        },
+        "holdfast.ruleDocsUrl": {
+          "type": "string",
+          "default": "https://github.com/search?q=repo%3AKarthik-099%2Fholdfast+%22{rule}%22&type=code",
+          "description": "Where \"Show rule docs\" goes. {rule} is replaced with the URL-encoded rule id."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test": "node --test out/test/*.test.js",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "~1.90.0",
+    "typescript": "^5.5.0"
+  }
+}

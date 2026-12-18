@@ -63,6 +63,7 @@ func (Provider) Spec() integration.Spec {
 			{Key: "port", Label: "Port", Type: integration.Number, Help: "Container port to attack. Default: the container's first declared port, else 8080."},
 			{Key: "path_prefix", Label: "Path prefix", Type: integration.Text, Placeholder: "/api", Help: "Appended to the twin endpoint."},
 			{Key: "ready_timeout_secs", Label: "Ready timeout (seconds)", Type: integration.Number, Default: "180"},
+			{Key: "runtime_class", Label: "RuntimeClass", Type: integration.Text, Placeholder: "gvisor", Help: "Run the twin under a stronger isolation runtime installed in the cluster: gVisor (gvisor/runsc), Kata Containers (kata, kata-fc for Firecracker). Empty keeps the source's runtime."},
 			{Key: "runner_namespace", Label: "Runner namespace", Type: integration.Text, Placeholder: "holdfast", Help: "Where the runner (sink and attack surface) lives; the twin may only talk to it. Default: the runner's own namespace."},
 			{Key: "pull_secret_dockerconfigjson", Label: "Image pull secret (.dockerconfigjson)", Type: integration.Secret, Help: "Only for private registries. The source's pull secrets are never copied; paste a read-only registry credential."},
 			{Key: "api_server", Label: "API server URL", Type: integration.Text, Placeholder: "https://10.0.0.1:443", Help: "Leave empty to use the runner's own cluster (in-cluster service account)."},
@@ -443,6 +444,9 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	// 4. Harden the pod.
 	hadPullSecrets := len(arr(pod["imagePullSecrets"])) > 0
 	pod["automountServiceAccountToken"] = false
+	if rc := env.Get("runtime_class", ""); rc != "" {
+		pod["runtimeClassName"] = rc
+	}
 	for _, k := range []string{"serviceAccountName", "serviceAccount", "hostNetwork", "hostPID", "hostIPC", "imagePullSecrets"} {
 		delete(pod, k)
 	}
@@ -574,6 +578,9 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		fmt.Sprintf("replaced %d secret references and %d secret volumes with canaries", t.replaced, t.secretVols),
 		"service account token not mounted; host namespaces and privileged mode stripped",
 		"default-deny egress; allowed: " + strings.Join(allowed, ", "),
+	}
+	if rc := env.Get("runtime_class", ""); rc != "" {
+		inst.Notes = append(inst.Notes, "twin runs under RuntimeClass "+rc)
 	}
 	if len(configMaps) > 0 {
 		inst.Notes = append(inst.Notes, fmt.Sprintf("copied %d configmaps", len(configMaps)))

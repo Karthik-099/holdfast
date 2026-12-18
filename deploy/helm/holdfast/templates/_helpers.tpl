@@ -9,3 +9,7 @@
 {{- $app := get $old "HF_APP_PASSWORD" | default (randAlphaNum 32 | b64enc) -}}
 {{- dict "name" $name "enc" $enc "su" $su "app" $app | toJson -}}
 {{- end }}
+
+{{- define "holdfast.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}{{ .Values.serviceAccount.name | default (include "holdfast.name" .) }}{{- else -}}{{ .Values.serviceAccount.name | default "default" }}{{- end -}}
+{{- end }}

@@ -1,0 +1,21 @@
+{
+  "name": "@holdfast/sdk",
+  "version": "0.1.0",
+  "description": "Attack your own AI agent with Holdfast from Node: serve any agent function and run real-incident scenarios against it.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "exports": { ".": { "types": "./dist/src/index.d.ts", "default": "./dist/src/index.js" } },
+  "files": ["dist/src"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test dist/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.4.0"
+  },
+  "repository": { "type": "git", "url": "https://github.com/Karthik-099/holdfast", "directory": "sdk/typescript" }
+}

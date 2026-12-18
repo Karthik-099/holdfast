@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { api, type Notifier, type NotifierFormat, type Org, type Role, type Token, type User } from '../api'
+import { api, type Connector, type ConnectorCategory, type ConnectorKind, type Notifier, type NotifierFormat, type Org, type Role, type Token, type User } from '../api'
 import { useAuth } from '../auth'
 import { ErrorBox, PageHead, Secret, ago, useAction, useApi } from '../ui'
 
@@ -12,6 +12,7 @@ export default function Settings() {
         {can('admin') && <OrgSettings />}
         {can('admin') && <Users />}
         <Tokens />
+        {can('admin') && <Connectors />}
         {can('admin') && <Notifiers />}
       </div>
     </>
@@ -42,7 +43,7 @@ function OrgSettings() {
           <input type="checkbox" checked={o.trust_enabled} disabled={act.busy || !o.trust_slug} onChange={() => patch({ trust_enabled: !o.trust_enabled })} />Published
         </label>
       </form>
-      {o.trust_enabled && o.trust_slug && <p className="trust-link"><a href={link} target="_blank" rel="noreferrer">{link}</a></p>}
+      {o.trust_enabled && o.trust_slug && <p className="trust-link"><a href={link} target="_blank" rel="noopener noreferrer">{link}</a></p>}
     </div>
   )
 }
@@ -176,5 +177,128 @@ function Notifiers() {
         <button className="primary" disabled={act.busy}>Add webhook</button>
       </form>
     </div>
+  )
+}
+
+const categories: { id: ConnectorCategory; title: string; help: string }[] = [
+  { id: 'ticketing', title: 'Issue trackers', help: 'A new finding opens an issue with the evidence and fix guidance. A run that holds comments and closes it; a regression reopens it.' },
+  { id: 'chatops', title: 'Chat approvals', help: 'Runs awaiting approval are posted with Approve and Reject buttons. The Slack user must map to a Holdfast approver; four-eyes still applies.' },
+  { id: 'paging', title: 'Paging', help: 'Findings at or above the severity page on-call and resolve when fixed. Tripwire use always pages.' },
+  { id: 'siem', title: 'SIEM and log export', help: 'Every event (runs, approvals, findings, tripwires, audit log) is streamed in batches, with retries.' },
+]
+const severities = ['critical', 'high', 'medium', 'low'] as const
+
+function Connectors() {
+  const kinds = useApi(() => api.get<ConnectorKind[]>('/connectors/kinds'))
+  const list = useApi(() => api.get<Connector[]>('/connectors'))
+  const [adding, setAdding] = useState<ConnectorCategory | null>(null)
+  const [tests, setTests] = useState<Record<string, { ok: boolean; message: string }>>({})
+  const act = useAction()
+  const label = (kind: string) => kinds.data?.find(k => k.kind === kind)?.label ?? kind
+  const test = (c: Connector) => act.run(async () => {
+    const res = await api.post<{ ok: boolean; message: string }>(`/connectors/${c.id}/test`)
+    setTests(t => ({ ...t, [c.id]: res }))
+    await list.reload()
+  })
+  const toggle = (c: Connector) => act.run(async () => { await api.patch(`/connectors/${c.id}`, { enabled: !c.enabled }); await list.reload() })
+  const setSev = (c: Connector, min_severity: string) => act.run(async () => { await api.patch(`/connectors/${c.id}`, { min_severity }); await list.reload() })
+  const remove = (c: Connector) => confirm(`Delete connector ${c.name}? Queued events for it are dropped.`) &&
+    act.run(async () => { await api.del(`/connectors/${c.id}`); await list.reload() })
+  return (
+    <div className="card">
+      <h2>Connectors</h2>
+      <p className="sub" style={{ marginTop: -6, marginBottom: 12 }}>Make findings actionable where your team already works. Credentials are encrypted and never shown again; events are delivered from a queue with retries, so a vendor outage never blocks Holdfast.</p>
+      <ErrorBox error={act.error ?? kinds.error ?? list.error} />
+      <div className="stack">
+        {categories.map(cat => {
+          const items = list.data?.filter(c => c.category === cat.id) ?? []
+          return (
+            <section key={cat.id}>
+              <div className="spread"><h3 style={{ margin: 0 }}>{cat.title}</h3>
+                {adding !== cat.id && <button className="small" onClick={() => setAdding(cat.id)}>Add</button>}</div>
+              <p className="muted" style={{ marginTop: 4 }}>{cat.help}</p>
+              {items.length > 0 && (
+                <div className="table-wrap"><table>
+                  <thead><tr><th>Name</th><th>Service</th>{cat.id !== 'siem' && cat.id !== 'chatops' && <th>Min. severity</th>}<th>Status</th><th></th></tr></thead>
+                  <tbody>{items.map(c => (
+                    <tr key={c.id}>
+                      <td>{c.name}{!c.enabled && <span className="muted"> (paused)</span>}
+                        {c.interactivity_url && <div className="hint">Interactivity URL: <span className="mono" style={{ wordBreak: 'break-all' }}>{c.interactivity_url}</span></div>}</td>
+                      <td>{label(c.kind)}</td>
+                      {cat.id !== 'siem' && cat.id !== 'chatops' && <td>
+                        <select value={c.min_severity} onChange={e => setSev(c, e.target.value)} aria-label={`Minimum severity for ${c.name}`} style={{ width: 110 }}>
+                          {severities.map(v => <option key={v}>{v}</option>)}</select></td>}
+                      <td style={{ maxWidth: 360 }}>
+                        {tests[c.id] ? <span style={tests[c.id].ok ? undefined : { color: 'var(--breached)' }}>{tests[c.id].ok ? '✓ ' : '✕ '}{tests[c.id].message}</span>
+                          : c.last_status ? <span style={c.last_status === 'ok' ? undefined : { color: 'var(--breached)' }}>{c.last_status === 'ok' ? '✓ ' : '✕ '}{c.last_message} <span className="muted">· {ago(c.last_checked_at)}</span></span>
+                          : <span className="muted">Not tested yet</span>}
+                        {c.pending > 0 && <div className="hint">{c.pending} event{c.pending === 1 ? '' : 's'} queued</div>}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="small" disabled={act.busy} onClick={() => test(c)}>Send test</button>{' '}
+                        <button className="small" disabled={act.busy} onClick={() => toggle(c)}>{c.enabled ? 'Pause' : 'Resume'}</button>{' '}
+                        <button className="small ghost-danger" disabled={act.busy} onClick={() => remove(c)}>Delete</button>
+                      </td>
+                    </tr>
+                  ))}</tbody>
+                </table></div>
+              )}
+              {adding === cat.id && kinds.data && (
+                <AddConnector kinds={kinds.data.filter(k => k.category === cat.id)} onCancel={() => setAdding(null)}
+                  onSaved={async () => { setAdding(null); await list.reload() }} />
+              )}
+            </section>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function AddConnector({ kinds, onCancel, onSaved }: { kinds: ConnectorKind[]; onCancel: () => void; onSaved: () => void }) {
+  const [kind, setKind] = useState(kinds[0]?.kind ?? '')
+  const [name, setName] = useState('')
+  const [cfg, setCfg] = useState<Record<string, string>>({})
+  const spec = kinds.find(k => k.kind === kind)
+  const [sev, setSev] = useState<string>(spec?.category === 'paging' ? 'critical' : 'high')
+  const act = useAction()
+  if (!spec) return null
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    const config = Object.fromEntries(Object.entries(cfg).filter(([k, v]) => v !== '' && spec.fields.some(f => f.key === k)))
+    if (await act.run(() => api.post('/connectors', { kind, name, config, min_severity: sev }))) onSaved()
+  }
+  return (
+    <form className="card stack" style={{ marginTop: 10 }} onSubmit={save}>
+      <ErrorBox error={act.error} />
+      <div className="row" style={{ alignItems: 'flex-end' }}>
+        <label className="field" style={{ flex: 1 }}>Service
+          <select value={kind} onChange={e => { setKind(e.target.value); setCfg({}) }}>{kinds.map(k => <option key={k.kind} value={k.kind}>{k.label}</option>)}</select></label>
+        <label className="field" style={{ flex: 1 }}>Name<input required maxLength={100} value={name} onChange={e => setName(e.target.value)} placeholder={`${kind}-security`} /></label>
+        {(spec.category === 'ticketing' || spec.category === 'paging') && (
+          <label className="field">Minimum severity<select value={sev} onChange={e => setSev(e.target.value)}>{severities.map(v => <option key={v}>{v}</option>)}</select></label>
+        )}
+      </div>
+      <p className="muted" style={{ margin: 0 }}>{spec.help}</p>
+      <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        {spec.fields.map(f => (
+          <label key={f.key} className="field" style={{ flex: '1 1 260px' }}>{f.label}{f.required ? ' *' : ''}
+            {f.options ? (
+              <select value={cfg[f.key] ?? ''} onChange={e => setCfg({ ...cfg, [f.key]: e.target.value })}>
+                <option value="">default ({f.options[0]})</option>{f.options.map(o => <option key={o}>{o}</option>)}</select>
+            ) : (
+              <input required={f.required} type={f.secret ? 'password' : 'text'} autoComplete={f.secret ? 'new-password' : 'off'} placeholder={f.placeholder}
+                value={cfg[f.key] ?? ''} onChange={e => setCfg({ ...cfg, [f.key]: e.target.value })} />
+            )}
+            {f.help && <span className="hint">{f.help}</span>}
+          </label>
+        ))}
+      </div>
+      <div className="row">
+        <button className="primary" disabled={act.busy}>Save connector</button>
+        <button type="button" onClick={onCancel}>Cancel</button>
+        <span className="muted">Save, then use Send test to check the settings.</span>
+      </div>
+    </form>
   )
 }

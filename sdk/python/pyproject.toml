@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "holdfast"
+version = "0.1.0"
+description = "Attack your own AI agent with Holdfast from Python: serve any agent callable and run real-incident scenarios against it."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+dependencies = []
+classifiers = ["Framework :: Pytest", "Topic :: Security", "Programming Language :: Python :: 3"]
+
+[project.urls]
+Homepage = "https://github.com/Karthik-099/holdfast"
+
+[project.entry-points.pytest11]
+holdfast = "holdfast.pytest_plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]

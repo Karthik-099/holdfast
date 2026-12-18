@@ -1,0 +1,69 @@
+# Kyverno: refuse to create or update an agent workload while Holdfast's deployment gate says no
+# (GET /api/v1/gate?agent=NAME: open findings at or above gate.block_severity, or never tested when required).
+# Edit the two marked values, create the token Secret, then: kubectl apply -f holdfast-gate.yaml
+#
+#   kubectl -n kyverno create secret generic holdfast-gate --from-literal=token=hfp_...   # a Viewer-role API token
+#
+# Requires Kyverno 1.13+ (validate.failureAction). Only namespaces labelled holdfast.dev/gate=enabled are checked;
+# a workload names its agent with the holdfast.dev/agent label, or by its own name. Unknown agents are allowed.
+apiVersion: v1
+kind: List
+items:
+  # Kyverno's admission controller reads that one Secret, nothing else.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: { name: holdfast-gate-token, namespace: kyverno }
+    rules:
+      - { apiGroups: [""], resources: [secrets], resourceNames: [holdfast-gate], verbs: [get] }
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: { name: holdfast-gate-token, namespace: kyverno }
+    roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: holdfast-gate-token }
+    subjects:
+      - { kind: ServiceAccount, name: kyverno-admission-controller, namespace: kyverno }
+  - apiVersion: kyverno.io/v1
+    kind: ClusterPolicy
+    metadata:
+      name: holdfast-gate
+      annotations:
+        policies.kyverno.io/title: Holdfast deployment gate
+        policies.kyverno.io/category: AI agent security
+        policies.kyverno.io/description: Blocks agent workloads that Holdfast has found exploitable and that are not fixed.
+    spec:
+      background: false   # decisions change as findings are fixed; judge at admission only
+      rules:
+        - name: holdfast-gate
+          match:
+            any:
+              - resources:
+                  kinds: [apps/v1/Deployment, apps/v1/StatefulSet]
+                  operations: [CREATE, UPDATE]
+                  namespaceSelector:
+                    matchLabels: { holdfast.dev/gate: enabled }
+          context:
+            - name: agent
+              variable:
+                jmesPath: 'request.object.metadata.labels."holdfast.dev/agent" || request.object.metadata.name'
+            - name: hfToken
+              apiCall:
+                urlPath: /api/v1/namespaces/kyverno/secrets/holdfast-gate
+                jmesPath: 'data.token | base64_decode(@)'
+            - name: gate
+              apiCall:
+                method: GET
+                service:
+                  url: 'https://holdfast.example.com/api/v1/gate?agent={{ agent }}'   # <- your control plane
+                  # caBundle: |   # <- only for a private CA
+                  #   -----BEGIN CERTIFICATE-----
+                  headers:
+                    - key: Authorization
+                      value: 'Bearer {{ hfToken }}'
+          validate:
+            failureAction: Enforce   # Audit to report without blocking
+            message: "Holdfast gate refuses agent {{ agent }}: {{ gate.reasons | join('; ', @) }}"
+            deny:
+              conditions:
+                any:
+                  - key: '{{ gate.allowed }}'
+                    operator: Equals
+                    value: false

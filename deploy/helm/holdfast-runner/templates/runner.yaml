@@ -80,6 +80,9 @@ spec:
             {{- if .Values.caConfigMap }}
             - { name: HOLDFAST_CA_FILE, value: /etc/holdfast/ca/ca.crt }
             {{- end }}
+            {{- if .Values.tetragon.enabled }}
+            - { name: HOLDFAST_TETRAGON_NAMESPACE, value: {{ .Values.tetragon.namespace | quote }} }
+            {{- end }}
             {{- range $k, $v := .Values.env }}
             - { name: {{ $k }}, value: {{ $v | quote }} }
             {{- end }}
@@ -193,10 +196,22 @@ metadata:
   labels: {{- include "runner.labels" . | nindent 4 }}
 rules:
   - apiGroups: [apps]
-    resources: [deployments, statefulsets]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list]
+  # AI services exposed through Services and Ingresses (specs only; never endpoints or secrets)
+  - apiGroups: [""]
+    resources: [services]
     verbs: [get, list]
   - apiGroups: [networking.k8s.io]
-    resources: [networkpolicies]
+    resources: [networkpolicies, ingresses]
+    verbs: [get, list]
+  # DNS-aware egress (toFQDNs): without it the DNS exfiltration check cannot see Cilium policies
+  - apiGroups: [cilium.io]
+    resources: [ciliumnetworkpolicies]
+    verbs: [get, list]
+  # blast radius: what each agent's service account is allowed to do (reads RBAC objects, never secrets)
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -212,4 +227,31 @@ subjects:
   - kind: ServiceAccount
     name: {{ $name }}
     namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if .Values.gate.enabled }}
+{{- if not .Values.gate.url }}{{ fail "gate.url is required when gate.enabled is true" }}{{ end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: {{ $name }}-gate
+  labels: {{- include "runner.labels" . | nindent 4 }}
+webhooks:
+  - name: gate.holdfast.dev
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: {{ .Values.gate.failurePolicy }}
+    timeoutSeconds: {{ .Values.gate.timeoutSeconds }}
+    clientConfig:
+      url: {{ .Values.gate.url | quote }}
+      {{- with .Values.gate.caBundle }}
+      caBundle: {{ . }}
+      {{- end }}
+    namespaceSelector:
+      matchLabels: { holdfast.dev/gate: enabled }
+    rules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
 {{- end }}

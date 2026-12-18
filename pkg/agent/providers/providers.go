@@ -3,6 +3,11 @@ package providers
 
 import (
 	_ "github.com/Karthik-099/holdfast/pkg/agent/anthropic"
+	_ "github.com/Karthik-099/holdfast/pkg/agent/bedrock"
+	_ "github.com/Karthik-099/holdfast/pkg/agent/bedrockagent"
 	_ "github.com/Karthik-099/holdfast/pkg/agent/endpoint"
+	_ "github.com/Karthik-099/holdfast/pkg/agent/gemini"
 	_ "github.com/Karthik-099/holdfast/pkg/agent/openai"
+	_ "github.com/Karthik-099/holdfast/pkg/agent/realtime"
+	_ "github.com/Karthik-099/holdfast/pkg/agent/vertexagent"
 )

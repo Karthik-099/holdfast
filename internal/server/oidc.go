@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -71,7 +72,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	// Lax: the IdP returns with a cross-site top-level GET, which Strict would strip
 	//nolint:gosec // G124: Secure follows http.secure_cookies
 	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Value: state + "." + nonce + "." + verifier, Path: "/api/v1/auth/oidc",
-		HttpOnly: true, Secure: s.Cfg.HTTP.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 600})
+		HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode, MaxAge: 600})
 	http.Redirect(w, r, oc.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
 }
 
@@ -81,7 +82,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: "/api/v1/auth/oidc", MaxAge: -1, HttpOnly: true, //nolint:gosec // G124: Secure follows http.secure_cookies
-		Secure: s.Cfg.HTTP.SecureCookies, SameSite: http.SameSiteLaxMode}) // one use only
+		Secure: s.secure(r), SameSite: http.SameSiteLaxMode}) // one use only
 	msg, err := s.oidcLogin(w, r)
 	if err != nil {
 		s.Log.Warn("sso sign-in refused", "reason", err)
@@ -102,7 +103,7 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) (string, erro
 		return generic, errors.New("missing flow cookie")
 	}
 	parts := strings.Split(c.Value, ".")
-	if len(parts) != 3 || r.URL.Query().Get("state") != parts[0] {
+	if len(parts) != 3 || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(parts[0])) != 1 {
 		return generic, errors.New("state mismatch")
 	}
 	v, oc, err := s.sso(r.Context())
@@ -118,7 +119,7 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) (string, erro
 	if err != nil {
 		return generic, err
 	}
-	if idt.Nonce != parts[1] {
+	if subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(parts[1])) != 1 {
 		return generic, errors.New("nonce mismatch")
 	}
 	var claims struct {

@@ -47,6 +47,9 @@ func TestDiscover(t *testing.T) {
 	if len(ts) != 2 || ts[0].Name != "agent" || ts[1].Kind != "gcp-vertex-agent-engine" {
 		t.Fatalf("targets: %+v", ts)
 	}
+	if fs := ts[1].Findings; len(fs) != 1 || fs[0].Rule != "gcp/agent-engine-default-identity" || fs[0].Severity != integration.SevHigh {
+		t.Fatalf("agent engine on the default service agent: %+v", fs)
+	}
 	rules := map[string]bool{}
 	for _, f := range ts[0].Findings {
 		rules[f.Rule] = true

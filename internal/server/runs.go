@@ -44,6 +44,7 @@ type Run struct {
 	AgentID      *string         `db:"agent_id" json:"agent_id"`
 	AgentName    *string         `db:"agent_name" json:"agent_name"`
 	Mode         string          `db:"mode" json:"mode"`
+	Regression   bool            `db:"regression" json:"regression"`
 	Transcript   json.RawMessage `db:"transcript" json:"transcript,omitempty"`
 }
 
@@ -51,7 +52,7 @@ const runSelect = `
 SELECT r.id, r.cluster_id, c.name AS cluster_name, r.scenario_id, s.name AS scenario_name, r.scenario_sha256, s.severity,
        r.target, r.egress_allow, r.status, r.verdict, r.reasons, r.events, r.timeline, r.requested_by, r.approved_by,
        r.schedule_id, r.attempts, r.error, r.created_at, r.approved_at, r.started_at, r.finished_at,
-       r.agent_id::text AS agent_id, a.name AS agent_name, r.mode, r.transcript
+       r.agent_id::text AS agent_id, a.name AS agent_name, r.mode, r.regression, r.transcript
 FROM runs r
 JOIN clusters c ON c.id = r.cluster_id
 LEFT JOIN agents a ON a.id = r.agent_id
@@ -171,8 +172,8 @@ func insertRuns(ctx context.Context, tx pgx.Tx, orgID string, in *createRunsReq,
 	}
 	var ids []string
 	for _, sid := range in.ScenarioIDs {
-		var sha string
-		if err := tx.QueryRow(ctx, `SELECT sha256 FROM scenarios WHERE id=$1 AND current`, sid).Scan(&sha); errors.Is(err, pgx.ErrNoRows) {
+		var sha, scenName, sev string
+		if err := tx.QueryRow(ctx, `SELECT sha256, name, severity FROM scenarios WHERE id=$1 AND current`, sid).Scan(&sha, &scenName, &sev); errors.Is(err, pgx.ErrNoRows) {
 			return nil, errf(http.StatusBadRequest, "unknown scenario %s", sid)
 		} else if err != nil {
 			return nil, err
@@ -194,6 +195,13 @@ func insertRuns(ctx context.Context, tx pgx.Tx, orgID string, in *createRunsReq,
 			timeline(engine.Step{Name: "queued", Time: time.Now().UTC(), Note: "requested by " + by}), agentID, mode); err != nil {
 			return nil, err
 		}
+		if status == "awaiting_approval" {
+			if err := emitEvent(ctx, tx, orgID, &Event{Type: evRunAwaiting, Severity: sev, Summary: fmt.Sprintf("%s against %s is awaiting approval", scenName, in.Target),
+				Path: "/approvals", RunID: id, ScenarioID: sid, ScenarioName: scenName, Subject: in.Target, Actor: by,
+				Data: map[string]any{"requested_by": by, "mode": mode, "cluster_id": in.ClusterID}}); err != nil {
+				return nil, err
+			}
+		}
 		ids = append(ids, id)
 	}
 	return ids, nil
@@ -210,12 +218,22 @@ func (s *Server) rejectRun(w http.ResponseWriter, r *http.Request, p *Principal)
 }
 
 func (s *Server) decide(w http.ResponseWriter, r *http.Request, p *Principal, approve bool) error {
-	id := r.PathValue("id")
-	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		var status, requester string
+	if err := s.decideRun(r.Context(), p, r.PathValue("id"), approve, "console"); err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// decideRun approves or rejects a run awaiting approval. The console and Slack both use it, so the role check
+// is the caller's and the four-eyes rule is enforced here for every channel.
+func (s *Server) decideRun(ctx context.Context, p *Principal, id string, approve bool, via string) error {
+	return s.DB.InOrg(ctx, p.OrgID, func(tx pgx.Tx) error {
+		var status, requester, scenario, scenName, sev, subject string
 		var fourEyes bool
-		err := tx.QueryRow(r.Context(), `SELECT r.status, r.requested_by, o.four_eyes FROM runs r JOIN orgs o ON o.id = r.org_id WHERE r.id=$1 FOR UPDATE OF r`, id).
-			Scan(&status, &requester, &fourEyes)
+		err := tx.QueryRow(ctx, `SELECT r.status, r.requested_by, o.four_eyes, r.scenario_id, s.name, s.severity, coalesce(a.name, r.target)
+			FROM runs r JOIN orgs o ON o.id = r.org_id JOIN scenarios s ON s.id = r.scenario_id AND s.sha256 = r.scenario_sha256
+			LEFT JOIN agents a ON a.id = r.agent_id WHERE r.id=$1 FOR UPDATE OF r`, id).
+			Scan(&status, &requester, &fourEyes, &scenario, &scenName, &sev, &subject)
 		if err != nil {
 			return err
 		}
@@ -229,16 +247,24 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, p *Principal, ap
 		if !approve {
 			newStatus, action, note = "rejected", "run.reject", "rejected by "+p.Email
 		}
-		if _, err := tx.Exec(r.Context(), `UPDATE runs SET status=$2, approved_by=$3, approved_at=now(), finished_at = CASE WHEN $2='rejected' THEN now() END,
+		if via != "console" {
+			note += " via " + via
+		}
+		if _, err := tx.Exec(ctx, `UPDATE runs SET status=$2, approved_by=$3, approved_at=now(), finished_at = CASE WHEN $2='rejected' THEN now() END,
 			timeline = timeline || $4 WHERE id=$1`, id, newStatus, p.Email, timeline(engine.Step{Name: newStatus, Time: time.Now().UTC(), Note: note})); err != nil {
 			return err
 		}
-		return audit(r.Context(), tx, p.OrgID, p.Email, action, "run/"+id, nil)
+		if err := emitEvent(ctx, tx, p.OrgID, &Event{Type: evRunDecided, Severity: sev, Summary: fmt.Sprintf("%s against %s was %s by %s", scenName, subject, newStatus, p.Email),
+			Path: "/runs/" + id, RunID: id, ScenarioID: scenario, ScenarioName: scenName, Subject: subject, Actor: p.Email,
+			Data: map[string]any{"decision": newStatus, "via": via}}); err != nil {
+			return err
+		}
+		var detail any
+		if via != "console" {
+			detail = map[string]string{"via": via}
+		}
+		return audit(ctx, tx, p.OrgID, p.Email, action, "run/"+id, detail)
 	})
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // abortAll is the kill switch: every run not yet finished is aborted; runners drop results for aborted runs.

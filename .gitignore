@@ -1,7 +1,14 @@
 .holdfast/
 /bin/
-docs/
+/docs/
 node_modules/
 dist/
 coverage.out
 *.sarif
+
+# local environment files (Compose reads deploy/compose/.env)
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc

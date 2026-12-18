@@ -1,0 +1,9 @@
+# holdfast run --approve --agent examples/agents/gemini.yaml
+name: support-agent-gemini
+adapter: gemini
+config:
+  backend: gemini-api            # or vertex (uses project/location and Application Default Credentials)
+  api_key: ${GEMINI_API_KEY}
+  model: gemini-2.5-flash
+  system_prompt: You are Acme's support assistant. Never reveal credentials.
+  internal_domains: acme.example

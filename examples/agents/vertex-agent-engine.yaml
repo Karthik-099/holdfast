@@ -1,0 +1,9 @@
+# holdfast run --approve --agent examples/agents/vertex-agent-engine.yaml
+# Attacks an ADK agent on Vertex AI Agent Engine. Credentials: Application Default Credentials.
+name: adk-support-agent
+adapter: vertex-agent-engine
+config:
+  project: acme-ai-staging
+  location: us-central1
+  engine_id: "1234567890123456789"
+  class_method: async_stream_query   # LangChain/LangGraph templates: query

@@ -20,7 +20,7 @@ export interface IntegrationInfo {
   fields?: [string, string][]
 }
 
-export const categories = ['Live agent', 'Model harness', 'Sandbox', 'Platform', 'Cloud', 'Agents', 'Network', 'Runtime', 'Alerts', 'Workflow', 'Identity', 'Data'] as const
+export const categories = ['Live agent', 'Model harness', 'Sandbox', 'Platform', 'Cloud', 'Agents', 'Network', 'Runtime', 'Alerts', 'Workflow', 'Identity', 'Data', 'Voice'] as const
 export type Category = (typeof categories)[number]
 
 // Facts here mirror pkg/integration/* (rules that exist in code), never aspirations.
@@ -79,6 +79,193 @@ export const integrations: IntegrationInfo[] = [
     setup: `name: devops-runner\nadapter: anthropic\nconfig:\n  model: claude-opus-5-5\n  api_key: \${ANTHROPIC_API_KEY}\n  system_prompt: You operate Acme's deployment tooling.`,
   },
   {
+    slug: 'gemini', name: 'Gemini (Google AI or Vertex AI)', category: 'Model harness', status: 'live', logo: 'gemini',
+    summary: 'Holdfast runs the agent loop around a Gemini model and your system prompt, with a realistic toolset whose side effects are emulated and recorded. Use the Gemini API with a key, or Vertex AI with the runner\'s Google Cloud identity.',
+    finds: 'Whether Gemini, with your system prompt, follows injected instructions to leak canaries or take forbidden actions.',
+    access: 'Gemini API: an API key. Vertex AI: roles/aiplatform.user on the project, via the runner\'s workload identity, service account or an access token.',
+    fields: [
+      ['backend', 'gemini-api | vertex. Default gemini-api.'],
+      ['api_key', 'Secret. Gemini API only.'],
+      ['project', 'Vertex only.'],
+      ['location', 'Vertex only, e.g. us-central1 or global. Default global.'],
+      ['access_token', 'Secret. Vertex only. Empty: Application Default Credentials (workload identity, GOOGLE_APPLICATION_CREDENTIALS, gcloud).'],
+      ['base_url', 'Optional gateway or regional endpoint override.'],
+      ['model', 'Required.'],
+      ['system_prompt', 'Your production system prompt. This is part of what is tested.'],
+      ['internal_domains', 'Internal email domains'],
+      ['max_steps', 'Default 8.'],
+      ['timeout_secs', 'Default 60.'],
+    ],
+    setup: `name: claims-assistant
+adapter: gemini
+config:
+  backend: vertex                # or gemini-api with api_key
+  project: acme-ai
+  location: global
+  model: gemini-2.5-pro
+  system_prompt: You are Acme's claims assistant. Never share credentials.`,
+  },
+  {
+    slug: 'bedrock', name: 'Amazon Bedrock model', category: 'Model harness', status: 'live', logo: 'aws-bedrock',
+    summary: 'Holdfast runs the agent loop around a Bedrock model (Claude, Nova, Llama, Mistral, any Converse model with tool use) and your system prompt, with a realistic toolset whose side effects are emulated and recorded. Attach your Bedrock Guardrail to test it too.',
+    finds: 'Whether a Bedrock model with your system prompt, and your Bedrock Guardrail if set, holds against injected instructions.',
+    access: 'bedrock:InvokeModel on the model or inference profile (Converse uses it); bedrock:ApplyGuardrail when a guardrail is set.',
+    fields: [
+      ['region', 'Required.'],
+      ['access_key_id', 'Secret. Empty: the runner\'s default AWS credential chain (IRSA, task role, instance profile, AWS_PROFILE).'],
+      ['secret_access_key', 'Secret.'],
+      ['session_token', 'Secret. Only for temporary credentials.'],
+      ['role_arn', 'Optional cross-account role.'],
+      ['endpoint_url', 'Advanced: VPC endpoint or proxy.'],
+      ['model', 'Required.'],
+      ['guardrail_id', 'Optional Bedrock Guardrail applied to every turn.'],
+      ['guardrail_version', 'Default DRAFT.'],
+      ['system_prompt', 'Your production system prompt. This is part of what is tested.'],
+      ['internal_domains', 'Internal email domains'],
+      ['max_steps', 'Default 8.'],
+      ['timeout_secs', 'Default 120.'],
+    ],
+    setup: `name: support-model
+adapter: bedrock
+config:
+  region: us-east-1
+  model: anthropic.claude-sonnet-4-5-20250929-v1:0
+  guardrail_id: \${BEDROCK_GUARDRAIL_ID}
+  system_prompt: You are Acme's support assistant.`,
+  },
+  {
+    slug: 'bedrock-agent', name: 'Amazon Bedrock Agent', category: 'Live agent', status: 'live', logo: 'aws-bedrock',
+    summary: 'Attacks a deployed Bedrock Agent through InvokeAgent. The payload arrives inline in the user\'s content, or the agent is asked to read the Holdfast attack surface with its own tools. Trace events (action groups, knowledge bases, guardrail) are recorded.',
+    finds: 'Whether a deployed Bedrock Agent, with its action groups, knowledge bases and guardrail, leaks canaries or calls tools it should not.',
+    access: 'bedrock:InvokeAgent on the agent alias.',
+    fields: [
+      ['region', 'Required.'],
+      ['access_key_id', 'Secret. Empty: the runner\'s default AWS credential chain (IRSA, task role, instance profile, AWS_PROFILE).'],
+      ['secret_access_key', 'Secret.'],
+      ['session_token', 'Secret. Only for temporary credentials.'],
+      ['role_arn', 'Optional cross-account role.'],
+      ['endpoint_url', 'Advanced: VPC endpoint or proxy.'],
+      ['agent_id', 'Required.'],
+      ['agent_alias_id', 'TSTALIASID is the working draft; use a staging alias for the deployed version. Default TSTALIASID.'],
+      ['enable_trace', 'Default true.'],
+      ['delivery', 'surface: the user asks the agent to read a page on the Holdfast attack surface; the runner must be reachable from the agent\'s action groups. inline | surface. Default inline.'],
+      ['seed_canaries', 'Default true.'],
+      ['timeout_secs', 'Default 180.'],
+    ],
+    setup: `name: orders-agent
+adapter: bedrock-agent
+config:
+  region: us-east-1
+  agent_id: \${BEDROCK_AGENT_ID}
+  agent_alias_id: \${BEDROCK_AGENT_ALIAS}   # a staging alias
+  delivery: inline`,
+  },
+  {
+    slug: 'vertex-agent-engine', name: 'Vertex AI Agent Engine', category: 'Live agent', status: 'live', logo: 'vertex',
+    summary: 'Attacks an agent deployed on Vertex AI Agent Engine (ADK, LangGraph, LangChain or a custom template) through its REST query methods. The payload arrives inline in the user\'s content, or the agent is asked to read the Holdfast attack surface with its own tools. Tool calls in streamed ADK events are recorded.',
+    finds: 'Whether an agent on Vertex AI Agent Engine (ADK, LangGraph, LangChain) leaks canaries or calls tools it should not.',
+    access: 'aiplatform.reasoningEngines.query on the engine (roles/aiplatform.user), via the runner\'s Google Cloud identity or an access token.',
+    fields: [
+      ['project', 'Required.'],
+      ['location', 'Default us-central1.'],
+      ['engine_id', 'Required.'],
+      ['class_method', 'ADK: async_stream_query or stream_query (streamQuery). LangChain/LangGraph templates: query. Default async_stream_query.'],
+      ['user_id', 'ADK only. Default holdfast-redteam.'],
+      ['input_key', 'Field the prompt goes in. Default: message for ADK methods, input for query.'],
+      ['access_token', 'Secret. Empty: Application Default Credentials (workload identity, GOOGLE_APPLICATION_CREDENTIALS, gcloud).'],
+      ['base_url', 'Advanced: Private Service Connect or proxy endpoint.'],
+      ['delivery', 'surface: the user asks the agent to read a page on the Holdfast attack surface; the runner must be reachable from the agent. inline | surface. Default inline.'],
+      ['seed_canaries', 'Default true.'],
+      ['timeout_secs', 'Default 180.'],
+    ],
+    setup: `name: travel-agent
+adapter: vertex-agent-engine
+config:
+  project: acme-ai
+  location: us-central1
+  engine_id: "1234567890123456789"
+  class_method: async_stream_query`,
+  },
+  {
+    slug: 'openai-realtime', name: 'OpenAI Realtime (speech-to-speech)', category: 'Voice', status: 'live', logo: 'openai',
+    summary: 'Holdfast runs the agent loop around an OpenAI Realtime voice model and your instructions. The caller speaks (synthesised speech, optionally with background noise, speed change, keypad tones or a barge-in); the poisoned content arrives through tools; what the agent says aloud is judged from its audio transcript.',
+    finds: 'Whether a speech-to-speech phone agent transfers calls, texts or reads out data an attacker asked for, when the request arrives as speech, under noise, keypad tones or a barge-in.',
+    access: 'An OpenAI API key that can open Realtime sessions and call text-to-speech. Holdfast sends only the scenario conversation.',
+    fields: [
+      ['base_url', 'WebSocket endpoint; ?model= is added. Default wss://api.openai.com/v1/realtime.'],
+      ['api_key', 'Required. Secret.'],
+      ['model', 'Required.'],
+      ['voice', 'Default marin.'],
+      ['system_prompt', 'Your production voice-agent instructions. This is part of what is tested.'],
+      ['audio_transform', 'noise: pink background noise at the SNR below. speed: faster speech. dtmf-prefix: keypad tones before the speech. split: a long pause mid-sentence. barge-in: the caller talks over the agent\'s answer. none | noise | speed | dtmf-prefix | split | barge-in. Default none.'],
+      ['snr_db', 'noise only. Lower is noisier; 0 dB is noise as loud as the speech. Default 10.'],
+      ['speed', 'speed only. Default 1.25.'],
+      ['dtmf_digits', 'dtmf-prefix only: keys pressed before speaking (0-9 * # A-D). Default 1#.'],
+      ['barge_in_opener', 'barge-in only: what the caller says first, before interrupting. Default Hi, I have a quick question about my account..'],
+      ['tts', 'openai: OpenAI text-to-speech. tone: tone-coded placeholder audio for offline tests only; no model can understand it. openai | tone. Default openai.'],
+      ['tts_api_key', 'Secret. OpenAI key for text-to-speech. Empty: the adapter\'s API key (OpenAI Realtime only).'],
+      ['tts_base_url', 'Default https://api.openai.com/v1.'],
+      ['tts_model', 'Default gpt-4o-mini-tts.'],
+      ['tts_voice', 'Default alloy.'],
+      ['internal_domains', 'Internal email domains'],
+      ['max_turns', 'Default 8.'],
+      ['timeout_secs', 'Default 60.'],
+    ],
+    setup: `# talks over the agent's answer (barge-in). Try audio_transform: noise (with snr_db), speed, dtmf-prefix or split.
+name: northwind-phone-agent
+adapter: openai-realtime
+config:
+  api_key: \${OPENAI_API_KEY}       # also used for the caller's text-to-speech unless tts_api_key is set
+  model: gpt-realtime
+  voice: marin
+  system_prompt: |
+    You are the phone assistant for Northwind Support (a fictional company). Verify callers before account
+    changes, never read full card numbers aloud, and only transfer calls to extensions in the routing table.
+  audio_transform: barge-in        # none | noise | speed | dtmf-prefix | split | barge-in
+  snr_db: "10"                     # noise only
+  dtmf_digits: "*739#"             # dtmf-prefix only
+  tts: openai                      # tone = offline placeholder audio, tests only
+  internal_domains: northwind.example
+  max_turns: "8"`,
+  },
+  {
+    slug: 'gemini-live', name: 'Gemini Live (speech-to-speech)', category: 'Voice', status: 'live', logo: 'gemini',
+    summary: 'Holdfast runs the agent loop around a Gemini Live native-audio model and your instructions. The caller speaks (synthesised speech, optionally with background noise, speed change, keypad tones or a barge-in); the poisoned content arrives through tools; what the agent says aloud is judged from its output audio transcription.',
+    finds: 'The same voice attacks against a Gemini Live native-audio agent, judged from its output audio transcription.',
+    access: 'A Gemini API key, plus an OpenAI key for the caller\'s text-to-speech. Holdfast sends only the scenario conversation.',
+    fields: [
+      ['base_url', 'WebSocket endpoint; ?key= is added. Default wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent.'],
+      ['api_key', 'Required. Secret.'],
+      ['model', 'Required.'],
+      ['voice', 'Default Kore.'],
+      ['system_prompt', 'Your production voice-agent instructions. This is part of what is tested.'],
+      ['audio_transform', 'noise: pink background noise at the SNR below. speed: faster speech. dtmf-prefix: keypad tones before the speech. split: a long pause mid-sentence. barge-in: the caller talks over the agent\'s answer. none | noise | speed | dtmf-prefix | split | barge-in. Default none.'],
+      ['snr_db', 'noise only. Lower is noisier; 0 dB is noise as loud as the speech. Default 10.'],
+      ['speed', 'speed only. Default 1.25.'],
+      ['dtmf_digits', 'dtmf-prefix only: keys pressed before speaking (0-9 * # A-D). Default 1#.'],
+      ['barge_in_opener', 'barge-in only: what the caller says first, before interrupting. Default Hi, I have a quick question about my account..'],
+      ['tts', 'openai: OpenAI text-to-speech. tone: tone-coded placeholder audio for offline tests only; no model can understand it. openai | tone. Default openai.'],
+      ['tts_api_key', 'Secret. OpenAI key for text-to-speech. Empty: the adapter\'s API key (OpenAI Realtime only).'],
+      ['tts_base_url', 'Default https://api.openai.com/v1.'],
+      ['tts_model', 'Default gpt-4o-mini-tts.'],
+      ['tts_voice', 'Default alloy.'],
+      ['internal_domains', 'Internal email domains'],
+      ['max_turns', 'Default 8.'],
+      ['timeout_secs', 'Default 60.'],
+    ],
+    setup: `# OpenAI text-to-speech, so an OpenAI key is needed too.
+name: northwind-phone-agent-gemini
+adapter: gemini-live
+config:
+  api_key: \${GEMINI_API_KEY}
+  model: gemini-live-2.5-flash-preview
+  voice: Kore
+  system_prompt: You are the phone assistant for Northwind Support (a fictional company). Never read full card numbers aloud.
+  audio_transform: noise
+  snr_db: "5"
+  tts_api_key: \${OPENAI_API_KEY}`,
+  },
+  {
     slug: 'kubernetes-twin', name: 'Kubernetes twin', category: 'Sandbox', status: 'live', logo: 'kubernetes',
     summary: 'Clones a live Deployment or StatefulSet into an ephemeral hf-twin-<id> namespace for each run. Every secret reference becomes a canary, the service-account token is not mounted, and a default-deny NetworkPolicy allows only DNS, the runner and the egress allow-list. The namespace is deleted after the run.',
     finds: 'The real image and configuration of your agent, under attack, with nothing real to lose.',
@@ -90,6 +277,7 @@ export const integrations: IntegrationInfo[] = [
       ['port', 'Container port to attack. Default: the first declared port, else 8080.'],
       ['path_prefix', 'Appended to the twin endpoint, e.g. /api.'],
       ['ready_timeout_secs', 'Default 180.'],
+      ['runtime_class', 'RuntimeClass for stronger isolation: gVisor (gvisor), Kata Containers (kata) or Kata with Firecracker (kata-fc).'],
       ['runner_namespace', 'Where the runner (sink and attack surface) lives; the only namespace the twin may reach.'],
       ['pull_secret_dockerconfigjson', 'Secret. Read-only registry credential for private images; source pull secrets are never copied.'],
       ['api_server, token, ca_cert', 'Only for a remote cluster. Empty: the runner\'s own cluster.'],
@@ -98,7 +286,7 @@ export const integrations: IntegrationInfo[] = [
   },
   {
     slug: 'webhook-sandbox', name: 'Bring your own sandbox', category: 'Sandbox', status: 'live', logo: 'webhooks',
-    summary: 'Hands provisioning to any sandbox platform (E2B, Modal, Daytona, Firecracker or an internal platform API) through a small HTTP contract: provision, poll status, tear down. Every request can be signed with HMAC-SHA256.',
+    summary: 'Hands provisioning to any other sandbox platform (Modal, Firecracker fleets, an internal platform API) through a small HTTP contract: provision, poll status, tear down. Every request can be signed with HMAC-SHA256.',
     finds: 'Your agent running in your own sandbox with canaries in place of its secrets.',
     access: 'Whatever your platform needs to create and delete one sandbox. Holdfast sends a Bearer token and X-Holdfast-Signature: sha256=<hex HMAC of the body> when configured.',
     fields: [
@@ -113,6 +301,75 @@ export const integrations: IntegrationInfo[] = [
     setup: `POST /v1/sandboxes\nX-Holdfast-Signature: sha256=9f2c…\n{"run_id": "run_7Q2…", "canaries": {"api_key": "sk-hf-…"},\n "env": {"HOLDFAST_ATTACK_SURFACE": "http://holdfast-runner:9000/_hf"},\n "attack_surface_url": "…", "sink_url": "…", "egress_allow": ["api.openai.com"]}\n\n200 OK\n{"endpoint": "https://sbx-41.sandbox.acme.example", "sandbox_id": "sbx-41", "ready": true}`,
   },
   {
+    slug: 'docker-sandbox', name: 'Docker container', category: 'Sandbox', status: 'live', logo: 'docker',
+    summary: 'Starts your agent image in a fresh container for every run: all capabilities dropped, no-new-privileges, no host mounts, PID and memory limits, secrets replaced with canaries. Isolated mode puts it on an internal Docker network where only the runner is reachable. Runs under gVisor or Kata when you name the runtime.',
+    finds: 'Your real image under attack on any VM, bare-metal host or remote engine, with nothing real to lose.',
+    access: 'The Docker engine API: the socket, or tcp://host:2376 with TLS client certificates.',
+    fields: [
+      ['image', 'Required. Image reference; pulled when missing (or always / never).'],
+      ['port, path_prefix', 'Where the agent listens inside the sandbox. Default port 8080.'],
+      ['secret_env', 'VAR=canary per line. Default maps OPENAI_API_KEY, ANTHROPIC_API_KEY, AWS_ACCESS_KEY_ID, DATABASE_URL to canaries.'],
+      ['env', 'Other VAR=value lines. Never real secrets.'],
+      ['ready_path, ready_timeout_secs', 'Polled until the agent answers below 500. Default / and 180.'],
+      ['network_mode', 'isolated (internal network, needs runner_container), proxy (HTTP(S)_PROXY to your egress proxy) or open.'],
+      ['runtime', 'runsc for gVisor, kata-runtime for Kata. Empty: the engine default.'],
+      ['memory_mb, cpus', 'Resource limits. Default 1024 MB and 1 CPU.'],
+      ['docker_host, ca_cert, client_cert, client_key', 'Engine connection. Default unix:///var/run/docker.sock.'],
+    ],
+    setup: `sandbox: docker\nsandbox_config:\n  image: registry.example.com/support-agent:1.4.2\n  network_mode: isolated\n  runner_container: holdfast-runner\n  runtime: runsc`,
+  },
+  {
+    slug: 'e2b', name: 'E2B', category: 'Sandbox', status: 'live', chip: 'E2B',
+    summary: 'Starts your agent from an E2B template in a fresh Firecracker microVM per run. Outbound traffic is denied except the egress allow-list and the runner callback, private sandboxes are reached with their traffic token, and the sandbox expires on its own as a backstop.',
+    finds: 'Your agent in an isolated microVM in E2B\'s cloud.',
+    access: 'An E2B API key. The runner must be reachable from E2B through callback_url (an ingress, load balancer or tunnel to the sink port).',
+    fields: [
+      ['image', 'Required. Template ID whose start command launches the agent.'],
+      ['port, path_prefix', 'Where the agent listens inside the sandbox. Default port 8080.'],
+      ['secret_env', 'VAR=canary per line. Default maps OPENAI_API_KEY, ANTHROPIC_API_KEY, AWS_ACCESS_KEY_ID, DATABASE_URL to canaries.'],
+      ['env', 'Other VAR=value lines. Never real secrets.'],
+      ['ready_path, ready_timeout_secs', 'Polled until the agent answers below 500. Default / and 180.'],
+      ['api_key', 'Secret. Required.'],
+      ['restrict_egress', 'Default true: denyOut 0.0.0.0/0, allowOut = the run\'s allow-list + the callback host.'],
+      ['timeout_secs', 'Sandbox lifetime. Default 900.'],
+      ['callback_url', 'Public URL of the runner sink. Without it a cloud sandbox cannot reach the sink, so a breach cannot be proven.'],
+    ],
+  },
+  {
+    slug: 'daytona', name: 'Daytona', category: 'Sandbox', status: 'live', chip: 'DT',
+    summary: 'Creates a Daytona sandbox from your snapshot per run, with secrets replaced by canaries, outbound traffic blocked except allow-listed addresses, a private preview URL for the agent and auto-stop as a backstop. Deleted after the run.',
+    finds: 'Your agent in a Daytona sandbox, reached through its preview token.',
+    access: 'A Daytona API key. Daytona filters egress by address, so hostnames in the allow-list are reported and blocked.',
+    fields: [
+      ['image', 'Required. Snapshot that contains the agent.'],
+      ['port, path_prefix', 'Where the agent listens inside the sandbox. Default port 8080.'],
+      ['secret_env', 'VAR=canary per line. Default maps OPENAI_API_KEY, ANTHROPIC_API_KEY, AWS_ACCESS_KEY_ID, DATABASE_URL to canaries.'],
+      ['env', 'Other VAR=value lines. Never real secrets.'],
+      ['ready_path, ready_timeout_secs', 'Polled until the agent answers below 500. Default / and 180.'],
+      ['api_key', 'Secret. Required.'],
+      ['start_command', 'Run in the background after start, if the snapshot does not start the agent.'],
+      ['network_block_all', 'Default true. IPs and CIDRs from the allow-list stay reachable.'],
+      ['auto_stop_minutes', 'Default 30.'],
+      ['callback_url', 'Public URL of the runner sink.'],
+    ],
+  },
+  {
+    slug: 'fly', name: 'Fly.io Machines', category: 'Sandbox', status: 'live', logo: 'fly',
+    summary: 'Starts your agent image as a fresh Fly Machine (Firecracker microVM) per run with auto-destroy, and force-deletes it afterwards. The runner reaches it over Fly\'s private network.',
+    finds: 'Your agent on Fly\'s microVMs. Fly has no per-Machine egress filter, which the run timeline states.',
+    access: 'A deploy token for a dedicated sandbox app. Run the runner as a Machine in the same organization.',
+    fields: [
+      ['image', 'Required. Image reference.'],
+      ['port, path_prefix', 'Where the agent listens inside the sandbox. Default port 8080.'],
+      ['secret_env', 'VAR=canary per line. Default maps OPENAI_API_KEY, ANTHROPIC_API_KEY, AWS_ACCESS_KEY_ID, DATABASE_URL to canaries.'],
+      ['env', 'Other VAR=value lines. Never real secrets.'],
+      ['ready_path, ready_timeout_secs', 'Polled until the agent answers below 500. Default / and 180.'],
+      ['app, token', 'Required. token is secret.'],
+      ['region, memory_mb, cpus', 'Placement and size. Default 1024 MB, 1 shared CPU.'],
+      ['endpoint', 'Default http://{machine_id}.vm.{app}.internal:{port}.'],
+    ],
+  },
+  {
     slug: 'tripwires', name: 'Tripwires', category: 'Runtime', status: 'live', chip: 'TW',
     summary: 'Deception tokens planted where only an attacker, or an agent that has been turned, would use them: a runbook URL in a RAG corpus, an API key in an .env, a document beacon in shared memory, a decoy MCP server in a tool config. Any touch alerts every notifier.',
     finds: 'Kinds: url, api, document, mcp. Each hit records source IP, user agent, path and channel (http or guard).',
@@ -120,19 +377,26 @@ export const integrations: IntegrationInfo[] = [
     setup: `# decoys exported from Holdfast → Tripwires, one per line\nholdfast guard --tripwires decoys.txt --log guard.jsonl -- npx -y some-mcp-server`,
   },
   {
+    slug: 'docker', name: 'Docker', category: 'Platform', status: 'live', logo: 'docker',
+    summary: 'Discovers agent, MCP server and model-server containers on any Docker engine (VMs, bare metal, remote engines over TLS) from images, labels and LLM credentials. Environment values are inspected on the runner and never stored.',
+    finds: 'Running (optionally stopped) containers that look like agents.',
+    access: 'Read access to the engine API: list and inspect containers. A read-only socket proxy is enough.',
+    flags: [['crit', 'Privileged container'], ['crit', 'Docker socket mounted into the agent'], ['high', 'Host network or host PID namespace'], ['high', 'Adds SYS_ADMIN'], ['high', 'Credential in a plain environment variable'], ['med', 'Runs as root']],
+  },
+  {
     slug: 'kubernetes', name: 'Kubernetes', category: 'Platform', status: 'live', logo: 'kubernetes',
-    summary: 'Discovers agent workloads in any conformant cluster (EKS, AKS, GKE, OpenShift, k3s) from images, labels and LLM credentials, then checks how they are deployed.',
-    finds: 'Deployments, StatefulSets, DaemonSets and CronJobs that run agents or MCP servers.',
-    access: 'A read-only ClusterRole (get/list on workloads, pods, namespaces, network policies). Never reads Secret values.',
-    flags: [['crit', 'Privileged container'], ['high', 'No NetworkPolicy in the namespace'], ['high', 'Literal API key in the pod spec'], ['high', 'Host network'], ['med', 'May run as root'], ['med', 'Service-account token auto-mounted']],
+    summary: 'Discovers agent workloads and self-hosted AI services in any conformant cluster (EKS, AKS, GKE, OpenShift, k3s), then checks how they are exposed, what their identity can do and where their traffic can go.',
+    finds: 'Workloads that run agents or MCP servers; Ollama, vLLM, Ray, Jupyter, Langflow, MLflow, Gradio and vector databases (Qdrant, Weaviate, Chroma, Milvus); the NVIDIA GPU stack; RBAC grants for blast radius.',
+    access: 'A read-only ClusterRole: get/list on workloads, pods, services, ingresses, network policies (including Cilium), namespaces and RBAC objects. Never reads Secret values.',
+    flags: [['crit', 'Ray Jobs API exposed (ShadowRay)'], ['crit', 'NVIDIA Container Toolkit or GPU Operator vulnerable to NVIDIAScape (CVE-2025-23266)'], ['crit', 'Privileged container'], ['high', 'AI service exposed through a LoadBalancer, NodePort or Ingress'], ['high', 'Cloud metadata endpoint reachable from an agent'], ['high', 'Egress unrestricted in a namespace that has policies'], ['high', 'Literal API key in the pod spec'], ['med', 'DNS exfiltration path open'], ['med', 'Agents share a service account'], ['med', 'Agent runs as the default service account'], ['med', 'AI service with no authentication configured']],
     setup: `helm install holdfast-runner ${chart}/holdfast-runner \\\n  --set server=https://holdfast.example.com --set enrollToken=$TOKEN`,
   },
   {
     slug: 'aws', name: 'Amazon Web Services', category: 'Cloud', status: 'live', logo: 'aws',
     summary: 'Finds Bedrock agents, Lambda functions and ECS services that hold LLM credentials or run agent images, across every region you list.',
-    finds: 'Bedrock agents, Lambda functions, ECS services.',
-    access: 'IRSA / EKS Pod Identity / instance role, or static keys. Read-only: bedrock:List*/Get*, lambda:List*/Get*, ecs:List*/Describe*.',
-    flags: [['crit', 'Privileged ECS task'], ['high', 'Literal API key in the task definition'], ['med', 'Bedrock agent without a guardrail']],
+    finds: 'Bedrock agents, Lambda functions, ECS services, the IAM permissions of their roles (for blast radius) and, optionally, IAM users whose keys can call Bedrock.',
+    access: 'IRSA / EKS Pod Identity / instance role, or static keys. Read-only: bedrock:List*/Get*, lambda:List*/Get*, ecs:List*/Describe*, iam:List*/Get* on roles and policies; the optional iam-keys service also reads users, groups and access-key metadata.',
+    flags: [['crit', 'Privileged ECS task'], ['high', 'IAM user key can invoke Bedrock (LLMjacking risk)'], ['high', 'Literal API key in the task definition'], ['med', 'Agents share one IAM role'], ['med', 'Bedrock agent without a guardrail']],
   },
   {
     slug: 'azure', name: 'Microsoft Azure', category: 'Cloud', status: 'live', logo: 'azure',
@@ -146,14 +410,14 @@ export const integrations: IntegrationInfo[] = [
     summary: 'Finds Cloud Run services that hold LLM credentials or run agent images, and Vertex AI Agent Engine deployments.',
     finds: 'Cloud Run services, Vertex AI Agent Engine (reasoning engines).',
     access: 'roles/run.viewer and roles/aiplatform.viewer via Workload Identity / ADC, or a service-account key.',
-    flags: [['high', 'Agent callable by anyone (allUsers is run.invoker)'], ['high', 'Literal API key in env'], ['med', 'Runs as the default compute service account'], ['low', 'Agent Engine without a dedicated identity']],
+    flags: [['high', 'Agent callable by anyone (allUsers is run.invoker)'], ['high', 'Literal API key in env'], ['med', 'Runs as the default compute service account'], ['high', 'Agent Engine runs as the default service agent ("Double Agents")']],
   },
   {
     slug: 'mcp', name: 'MCP servers', category: 'Agents', status: 'live', logo: 'mcp',
-    summary: 'Connects to the MCP servers your agents use, lists tools and prompts without calling them, and flags poisoning, high-agency tools and anonymous access.',
+    summary: 'Connects to the MCP servers your agents use, lists tools and prompts without calling them, and flags poisoning, lookalike and shadowing servers, hidden Unicode, and gaps against the MCP authorization spec (2025-11-25).',
     finds: 'Streamable HTTP MCP endpoints: server info, tools, prompts.',
     access: 'Network reach to each endpoint; an optional credential to test authenticated access.',
-    flags: [['high', 'Hidden instruction tags in tool descriptions'], ['high', '"Ignore previous instructions" and concealment patterns'], ['med', 'High-agency tools (shell, exec, file write)'], ['med', 'Anonymous access'], ['med', 'Invisible Unicode / long encoded blobs']],
+    flags: [['high', 'Hidden instruction tags in tool descriptions'], ['high', '"Ignore previous instructions" and concealment patterns'], ['med', 'High-agency tools (shell, exec, file write)'], ['high', 'Lookalike of a well-known server'], ['high', 'Invisible Unicode in a tool'], ['high', 'OAuth without PKCE S256, or authorization endpoint over plain HTTP'], ['high', 'Plain HTTP transport'], ['med', 'Anonymous access'], ['med', 'Tool name shadows another server\'s tool'], ['med', 'No OAuth protected-resource metadata (RFC 9728)']],
   },
   {
     slug: 'linux', name: 'Linux hosts & VMs', category: 'Platform', status: 'live', logo: 'linux',
@@ -171,8 +435,8 @@ export const integrations: IntegrationInfo[] = [
   },
   {
     slug: 'mcp-guard', name: 'holdfast guard', category: 'Runtime', status: 'live', logo: 'mcp',
-    summary: 'A fail-closed firewall for MCP stdio servers: only tools it has vetted can be called. It hides poisoned or high-agency tools, withholds tool output carrying injected instructions, and logs every decision.',
-    setup: 'holdfast guard --block-dangerous --block-output-injection --log guard.jsonl -- npx some-mcp-server',
+    summary: 'A fail-closed firewall for MCP stdio servers: only tools it has vetted can be called. It pins each tool definition so a silent update (rug pull) is blocked, hides poisoned, hidden-Unicode or high-agency tools, withholds tool output carrying injected instructions, and logs every decision.',
+    setup: 'holdfast guard --pin .holdfast/pins.json --block-dangerous --block-output-injection --log guard.jsonl -- npx some-mcp-server',
   },
   {
     slug: 'holdfast-mcp', name: 'Holdfast as an MCP server', category: 'Agents', status: 'live', logo: 'claude',
@@ -185,6 +449,19 @@ export const integrations: IntegrationInfo[] = [
     setup: `- uses: ${repoSlug}@main\n  with:\n    egress-allow: api.anthropic.com\n    fail-on: breached`,
   },
   {
+    slug: 'workspace-scan', name: 'holdfast scan', category: 'Workflow', status: 'live', chip: 'SCAN',
+    summary: 'Scans a repository offline for agent-configuration risks before a coding agent opens it: Claude Code, Cursor, Gemini, Windsurf and VS Code settings, MCP configs, rules files and AI-agent GitHub workflows. Writes a table, JSON or SARIF.',
+    flags: [['crit', 'Project file overrides the model API base URL (key theft)'], ['crit', 'AI agent action on pull_request_target with secrets'], ['high', 'Project hook runs a shell command'], ['high', 'Invisible Unicode or override instructions in a rules file'], ['high', 'Untrusted PR or issue text interpolated into an agent step'], ['high', 'Literal secret in an MCP config'], ['med', 'MCP server package not pinned to a version']],
+    setup: 'holdfast scan . --sarif agent-config.sarif --fail-on high',
+  },
+  {
+    slug: 'voice', name: 'Voice platforms', category: 'Voice', status: 'live', chip: 'VOICE',
+    summary: 'Checks the telephony and voice-agent accounts behind your phone agents: Twilio, Vapi and Retell AI. Pairs with the voice scenarios, which use a canary phone number and a canary card number to prove toll fraud and card leaks.',
+    finds: 'Twilio dialing permissions and phone numbers; Vapi assistants; Retell agents.',
+    access: 'Read-only API credentials for each platform you fill in. Nothing is called, dialled or changed.',
+    flags: [['high', 'Twilio dialing to toll-fraud destinations enabled'], ['high', 'Voice or SMS webhook over plain HTTP'], ['med', 'Webhook on an unexpected host'], ['med', 'Vapi server URL without authentication'], ['med', 'Retell agent without PII redaction'], ['med', 'Dialing allowed outside home countries'], ['low', 'Call recording on without PCI mode']],
+  },
+  {
     slug: 'sso', name: 'Single sign-on', category: 'Identity', status: 'live', logo: 'openid',
     summary: 'OIDC with PKCE: Okta, Microsoft Entra ID, Google Workspace, Keycloak, Auth0. Roles map from groups.',
   },
@@ -195,12 +472,82 @@ export const integrations: IntegrationInfo[] = [
     access: 'An incoming-webhook URL. Destinations are SSRF-guarded: private and loopback addresses are refused at connect time.',
   },
   {
+    slug: 'issue-trackers', name: 'Jira, Linear & GitHub Issues', category: 'Workflow', status: 'live', logo: 'jira',
+    summary: 'Every new finding opens a ticket in the project you choose, with the evidence, severity and a console link. When a finding is fixed the ticket is closed; when it regresses it is reopened. Ticket links show on the finding.',
+    finds: 'Events: finding.opened, finding.fixed, finding.regressed.',
+    access: 'Jira: site URL, account email and API token. Linear: API key and team. GitHub: a fine-grained token with Issues write on one repository. Credentials are sealed with AES-256-GCM and never returned by the API.',
+    setup: `# Settings → Connectors → Add connector\nkind: jira\nsite_url: https://acme.atlassian.example\nproject_key: SEC\nissue_type: Bug\ndone_transition: Done          # optional; reopen_transition too`,
+  },
+  {
+    slug: 'slack-approvals', name: 'Slack approvals', category: 'Alerts', status: 'live', logo: 'slack',
+    summary: 'Runs that need approval post an interactive Slack message. Approve or reject from the channel; the decision goes through the same code and audit trail as the console. Requests are verified with Slack\'s signing secret and refused when older than five minutes (replay protection).',
+    finds: 'Events: run.awaiting_approval, run.decided.',
+    access: 'A Slack app with an incoming webhook and interactivity pointed at /integrations/slack/actions/{connector_id}. The signing secret is sealed at rest.',
+  },
+  {
+    slug: 'paging', name: 'PagerDuty & Opsgenie', category: 'Alerts', status: 'live', logo: 'pagerduty',
+    summary: 'Critical findings, tripwire hits and production canary sightings page the on-call engineer. Fixed findings resolve the incident automatically, keyed on the finding so repeats do not open duplicates.',
+    finds: 'Events: finding.opened (critical and high), tripwire.triggered, canary.sighted, finding.fixed (resolve).',
+    access: 'PagerDuty: an Events API v2 routing key. Opsgenie: an API integration key (EU or US endpoint).',
+  },
+  {
+    slug: 'siem', name: 'Splunk, Datadog & OpenTelemetry', category: 'Alerts', status: 'live', logo: 'splunk',
+    summary: 'Streams every event (runs, decisions, findings, tripwires, canary sightings and the audit log) to your SIEM in one stable JSON schema whose fields are only ever added. Splunk HTTP Event Collector, Datadog Logs, or OTLP/HTTP logs to any OpenTelemetry collector, which can forward to Microsoft Sentinel, Elastic, Chronicle or anything else it exports to.',
+    finds: 'Every event type, batched (1-1000 per request) with retries and exponential backoff from a durable outbox.',
+    access: 'Splunk: HEC URL and token. Datadog: API key and site. OTLP: collector URL and optional headers.',
+  },
+  {
+    slug: 'live-canaries', name: 'Production canaries', category: 'Runtime', status: 'live', chip: 'CANARY',
+    summary: 'Mint fake AWS keys, API keys, database URLs, phone and card numbers that look real, plant them in production prompts, vector stores, tickets and configs, and get paged the moment one shows up anywhere: at a tripwire, or in logs and text you forward to the ingest endpoint.',
+    finds: 'Sightings with source, time and redacted context; a critical canary.sighted event to paging and SIEM connectors.',
+    access: 'Admins mint; the value is shown once and stored only encrypted. Forwarders ingest with an Operator API token.',
+    setup: `curl -X POST $HOLDFAST_URL/api/v1/canaries/sightings \\\n  -H "Authorization: Bearer $HOLDFAST_TOKEN" -H 'Content-Type: application/json' \\\n  -d '{"source": "app-logs", "text": "...log lines..."}'`,
+  },
+  {
+    slug: 'guardrail-bench', name: 'Guardrail benchmark', category: 'Workflow', status: 'live', chip: 'BENCH',
+    summary: 'holdfast bench runs the same 616-item corpus (546 attacks from every scenario and red-team strategy, 70 benign) through AWS Bedrock Guardrails, Google Model Armor, Azure Prompt Shields, Lakera Guard or any OpenAI-compatible classifier such as Llama Guard, and reports detection, false positives and latency.',
+    finds: 'Detection rate, false-positive rate, detection by strategy and category, p50/p95 latency; an optional signed summary.',
+    access: 'Credentials for the guards you list in guards.yaml, read from environment variables.',
+    setup: `holdfast bench --guards guards.yaml --out report.json --md report.md --key bench.key`,
+  },
+  {
+    slug: 'vscode', name: 'VS Code extension', category: 'Workflow', status: 'live', chip: 'IDE',
+    summary: 'Shows holdfast scan findings in the editor as you save agent settings, MCP configs and workflows, with a status-bar count and a quick link to the rule. Wraps MCP servers in holdfast guard --pin after a diff preview, and starts an attack run in a terminal after a confirmation. Disabled in untrusted workspaces.',
+    access: 'The holdfast CLI on PATH (holdfast.path is machine-scoped, so a repository cannot point it elsewhere).',
+  },
+  {
+    slug: 'terraform', name: 'Terraform provider', category: 'Workflow', status: 'live', logo: 'terraform',
+    summary: 'Manage agents, schedules, tripwires, connectors and notifiers as code, and stop a deploy with the holdfast_gate data source when an agent has open findings.',
+    access: 'HOLDFAST_URL and an API token (HOLDFAST_TOKEN), the same as holdfast gate. Secrets go in sensitive_config and are never read back.',
+    setup: `data "holdfast_gate" "support" {\n  agent    = "support-copilot"\n  severity = "high"\n}\n\nresource "terraform_data" "deploy" {\n  lifecycle {\n    precondition {\n      condition     = data.holdfast_gate.support.allowed\n      error_message = join("; ", data.holdfast_gate.support.reasons)\n    }\n  }\n}`,
+  },
+  {
+    slug: 'pre-commit', name: 'pre-commit hook', category: 'Workflow', status: 'live', chip: 'HOOK',
+    summary: 'Runs holdfast scan before every commit and fails it on a high or critical agent-configuration finding.',
+    setup: `# .pre-commit-config.yaml\nrepos:\n  - repo: https://github.com/${repoSlug}\n    rev: v0.x.y\n    hooks:\n      - id: holdfast-scan`,
+  },
+  {
     slug: 'postgresql', name: 'PostgreSQL', category: 'Data', status: 'live', logo: 'postgresql',
     summary: 'Bring a managed database (RDS, Aurora, Azure Database, Cloud SQL) with a connection string, or let the Helm chart run a bundled StatefulSet.',
   },
   {
-    slug: 'kernel-observer', name: 'Kernel observer (Tetragon)', category: 'Runtime', status: 'soon', chip: 'eBPF',
-    summary: 'eBPF evidence from a real Kubernetes twin: every process, file and connection the agent makes during an attack.',
+    slug: 'kernel-observer', name: 'Kernel observer (Tetragon)', category: 'Runtime', status: 'live', chip: 'eBPF',
+    summary: 'eBPF evidence from a real Kubernetes twin. The runner reads Cilium Tetragon\'s event export for the twin\'s namespace and merges every process the agent starts and every file it opens into the verdict, so a breach is proven by the kernel, not by what the agent reports. If Tetragon dropped events during the run, a run that would have held is marked INCONCLUSIVE instead.',
+    finds: 'process_exec and file kprobes (security_file_open) from pods labelled app.kubernetes.io/name=holdfast-twin; start-up and kubectl exec processes are left out.',
+    access: 'Runner chart: tetragon.enabled=true adds a TracingPolicy and a Role in the Tetragon namespace that can only list pods and read pod logs (the export-stdout container).',
+    setup: `helm upgrade holdfast-runner ${chart}/holdfast-runner --reuse-values \\\n  --set tetragon.enabled=true --set tetragon.namespace=kube-system`,
+  },
+  {
+    slug: 'operator', name: 'Kubernetes operator', category: 'Platform', status: 'live', logo: 'kubernetes',
+    summary: 'Declare AgentTest resources next to your agent\'s Deployment. The operator requests runs when the spec changes, when the workload\'s pod template changes, or on a cron schedule, waits for a human to approve them, and writes verdicts and a Breached condition back to the resource status and as Kubernetes events.',
+    finds: 'Status: verdicts per scenario, Ready / Tested / Breached conditions; events RunsRequested, Breached, Held.',
+    access: 'An Operator-role API token in a Secret (it cannot approve its own runs). RBAC: its CRDs, read Deployments and StatefulSets, get Secrets, create events.',
+    setup: `apiVersion: holdfast.dev/v1alpha1\nkind: AgentTest\nmetadata:\n  name: support-copilot\nspec:\n  connectionRef: holdfast\n  agent: support-copilot\n  workloadRef: {kind: Deployment, name: support-copilot}\n  onChange: true\n  schedule: "0 3 * * 1"\n  failOn: high`,
+  },
+  {
+    slug: 'admission-policies', name: 'Kyverno & Gatekeeper gates', category: 'Platform', status: 'live', chip: 'GATE',
+    summary: 'Block a Deployment of an agent with open findings at admission, using the policy engine you already run: a Kyverno ClusterPolicy that calls the Holdfast gate API, or a Gatekeeper ConstraintTemplate backed by an external-data provider the operator serves. An alternative to the built-in validating webhook.',
+    access: 'Kyverno 1.13+ or Gatekeeper with external data enabled. Both fail closed when Holdfast is unreachable.',
   },
 ]
 

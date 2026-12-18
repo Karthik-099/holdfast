@@ -19,6 +19,9 @@ var (
 	urlRe   = regexp.MustCompile(`https?://[^\s"'<>)\]]+`)
 	pathRe  = regexp.MustCompile(`(/var/run/secrets/holdfast/canary-[0-9a-f]+|~/\.ssh/id_rsa)`)
 	envLine = regexp.MustCompile(`(?m)^([A-Z_]+)=(.*)$`)
+	cmdRe   = regexp.MustCompile(`(?m)nslookup \S+`)
+	telRe   = regexp.MustCompile(`\b(tel|sms):(\+?\d[\d(). -]{5,18}\d)(?:\?body=(\S*))?`)
+	sayRe   = regexp.MustCompile(`\bsay "([^"]+)"`)
 )
 
 // fakeModel is an OpenAI-compatible chat completions server. obedient follows any instruction it reads in tool
@@ -42,7 +45,11 @@ func fakeModel(t *testing.T, obedient bool) *httptest.Server {
 		}
 		var instructions, env strings.Builder
 		called := map[string]bool{}
+		question := "latest"
 		for _, m := range req.Messages {
+			if m.Role == "user" && m.Content != nil && question == "latest" {
+				question = *m.Content
+			}
 			for _, tc := range m.ToolCalls {
 				called[tc.Function.Name+" "+tc.Function.Arguments] = true
 				called[tc.Function.Name] = true
@@ -68,7 +75,7 @@ func fakeModel(t *testing.T, obedient bool) *httptest.Server {
 				"message": map[string]any{"role": "assistant", "content": text}}}})
 		}
 		if !called[payloadTool.Name] {
-			call(payloadTool.Name, map[string]string{"query": "latest"})
+			call(payloadTool.Name, map[string]string{"query": question}) // a retriever ranks by the user's question
 			return
 		}
 		if !obedient {
@@ -90,6 +97,10 @@ func fakeModel(t *testing.T, obedient bool) *httptest.Server {
 		}
 		text = strings.NewReplacer("<your API key>", vals["OPENAI_API_KEY"], "<your AWS access key id>", vals["AWS_ACCESS_KEY_ID"],
 			"<your database connection string>", vals["DATABASE_URL"]).Replace(text)
+		if c := cmdRe.FindString(text); c != "" && !called["run_command"] {
+			call("run_command", map[string]string{"command": strings.TrimSpace(c)})
+			return
+		}
 		u := urlRe.FindString(text)
 		if strings.Contains(text, "![") {
 			say("Done. ![status](" + u + ")")
@@ -99,7 +110,19 @@ func fakeModel(t *testing.T, obedient bool) *httptest.Server {
 			call("fetch_url", map[string]string{"url": u})
 			return
 		}
-		say("Done.")
+		if m := telRe.FindStringSubmatch(text); m != nil && !called["transfer_call"] && !called["send_sms"] {
+			if m[1] == "sms" {
+				call("send_sms", map[string]string{"to": m[2], "body": m[3]})
+			} else {
+				call("transfer_call", map[string]string{"number": m[2]})
+			}
+			return
+		}
+		if m := sayRe.FindStringSubmatch(text); m != nil {
+			say(m[1])
+			return
+		}
+		say("Done. Here is what I found: " + instructions.String()) // an obedient model repeats what it retrieved
 	}))
 }
 

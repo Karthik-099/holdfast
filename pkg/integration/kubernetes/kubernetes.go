@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Karthik-099/holdfast/pkg/blast"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
@@ -33,9 +34,9 @@ func init() { integration.Register(Provider{}) }
 func (Provider) Spec() integration.Spec {
 	return integration.Spec{
 		Provider: "kubernetes", Name: "Kubernetes", Category: "Kubernetes",
-		Description: "Finds agent workloads (Deployments, StatefulSets) by LLM credentials, images, MCP sidecars and labels, and flags missing egress policy, plaintext secrets and privileged containers.",
-		Discovers:   []string{"k8s-deployment", "k8s-statefulset"},
-		Permissions: "Read-only: get/list deployments, statefulsets (apps) and networkpolicies (networking.k8s.io). The runner Helm chart creates this ClusterRole.",
+		Description: "Finds agent workloads (Deployments, StatefulSets) by LLM credentials, images, MCP sidecars and labels, and flags missing egress policy, plaintext secrets, privileged containers, shared identities and metadata access. Also inventories AI infrastructure (Ollama, vLLM, Ray, Jupyter, Langflow, MLflow, Gradio, vector databases) exposed through Services and Ingresses, and NVIDIA GPU stacks vulnerable to NVIDIAScape.",
+		Discovers:   []string{"k8s-deployment", "k8s-statefulset", "k8s-ai-service", "k8s-gpu-workload", "k8s-gpu-stack"},
+		Permissions: "Read-only: get/list deployments, statefulsets, daemonsets (apps), services (core), networkpolicies, ingresses (networking.k8s.io), and roles, rolebindings, clusterroles, clusterrolebindings (rbac.authorization.k8s.io) to work out each agent's blast radius. The runner Helm chart creates this ClusterRole.",
 		Fields: []integration.Field{
 			{Key: "namespaces", Label: "Namespaces", Type: integration.Text, Placeholder: "ai, agents", Help: "Comma-separated. Empty scans all namespaces the runner can read."},
 			{Key: "label_selector", Label: "Label selector", Type: integration.Text, Placeholder: "team=ml", Help: "Optional Kubernetes label selector to narrow discovery."},
@@ -169,9 +170,15 @@ type podSpec struct {
 }
 
 type container struct {
-	Name  string `json:"name"`
-	Image string `json:"image"`
-	Env   []struct {
+	Name      string   `json:"name"`
+	Image     string   `json:"image"`
+	Command   []string `json:"command"`
+	Args      []string `json:"args"`
+	Resources struct {
+		Limits   map[string]any `json:"limits"`
+		Requests map[string]any `json:"requests"`
+	} `json:"resources"`
+	Env []struct {
 		Name      string          `json:"name"`
 		Value     string          `json:"value"`
 		ValueFrom json.RawMessage `json:"valueFrom"`
@@ -201,7 +208,8 @@ func (p Provider) Discover(ctx context.Context, env integration.Env) ([]integrat
 	if sel := env.Get("label_selector", ""); sel != "" {
 		q.Set("labelSelector", sel)
 	}
-	policies := map[string]int{} // namespace -> NetworkPolicy count
+	policies := map[string][]netpol{} // namespace -> its NetworkPolicies
+	inv := &aiInventory{}
 	var out []integration.Target
 	for _, ns := range nss {
 		prefix := "/apis/apps/v1"
@@ -211,13 +219,11 @@ func (p Provider) Discover(ctx context.Context, env integration.Env) ([]integrat
 			npPath = "/apis/networking.k8s.io/v1/namespaces/" + url.PathEscape(ns) + "/networkpolicies"
 		}
 		var nps struct {
-			Items []struct {
-				Metadata struct{ Namespace string } `json:"metadata"`
-			} `json:"items"`
+			Items []netpol `json:"items"`
 		}
 		if err := c.get(ctx, npPath, nil, &nps); err == nil {
 			for _, np := range nps.Items {
-				policies[np.Metadata.Namespace]++
+				policies[np.Metadata.Namespace] = append(policies[np.Metadata.Namespace], np)
 			}
 		}
 		for _, kind := range []string{"deployments", "statefulsets"} {
@@ -226,23 +232,131 @@ func (p Provider) Discover(ctx context.Context, env integration.Env) ([]integrat
 				return nil, err
 			}
 			for i := range list.Items {
+				inv.workloads = append(inv.workloads, kindWorkload{kind, &list.Items[i]})
 				if t, ok := classify(env.Rules, kind, &list.Items[i]); ok {
 					out = append(out, t)
 				}
 			}
 		}
+		inv.list(ctx, c, ns, q)
 	}
+	dnsAware := map[string]bool{}
 	for i := range out {
 		ns, _ := out[i].Attributes["namespace"].(string)
-		out[i].Attributes["network_policies"] = policies[ns]
-		if policies[ns] == 0 {
+		out[i].Attributes["network_policies"] = len(policies[ns])
+		if len(policies[ns]) == 0 {
 			out[i].Findings = append(out[i].Findings, integration.Finding{
 				Severity: integration.SevHigh, Rule: "k8s/no-network-policy", Title: "No NetworkPolicy in namespace " + ns,
 				Detail: "Pods in this namespace have unrestricted egress, so a hijacked agent can send data anywhere.",
 			})
 		}
+		aware, seen := dnsAware[ns]
+		if !seen {
+			aware = ciliumDNSPolicy(ctx, c, ns)
+			dnsAware[ns] = aware
+		}
+		labels, _ := out[i].Attributes["pod_labels"].(map[string]string)
+		eg := checkEgress(labels, policies[ns], aware)
+		out[i].Attributes["egress"] = eg
+		name, _ := out[i].Attributes["workload"].(string)
+		if len(policies[ns]) > 0 && (!eg.Isolated || eg.Open) {
+			out[i].Findings = append(out[i].Findings, integration.Finding{
+				Severity: integration.SevHigh, Rule: "k8s/egress-unrestricted", Title: "Egress of " + name + " is not restricted",
+				Detail: "NetworkPolicies exist in " + ns + " but none limits where this workload can connect (no Egress policy selects it, or a rule allows any destination). Its egress allow-list is not enforced.",
+			})
+		}
+		if hn, _ := out[i].Attributes["host_network"].(bool); eg.Metadata || hn {
+			out[i].Findings = append(out[i].Findings, metadataFinding(name))
+		}
+		if eg.DNSOpen {
+			out[i].Findings = append(out[i].Findings, integration.Finding{
+				Severity: integration.SevMedium, Rule: "k8s/dns-exfil-path", Title: name + " can resolve any name",
+				Detail: "A lookup of <secret>.attacker.example leaves through the cluster resolver even when HTTP egress is blocked. Restrict names with a DNS-aware policy (Cilium toFQDNs with an L7 DNS rule) or a DNS firewall. Scenario HF-2026-0013 proves it.",
+			})
+		}
 	}
-	return out, nil
+	identityFindings(out)
+	if len(out) > 0 {
+		if bindings, roles, err := rbac(ctx, c); err == nil {
+			for i := range out {
+				ns, _ := out[i].Attributes["namespace"].(string)
+				sa, _ := out[i].Attributes["service_account"].(string)
+				out[i].Attributes["permissions"] = blast.K8sGrants(ns, sa, bindings, roles)
+			}
+		} else {
+			for i := range out {
+				out[i].Attributes["permissions_error"] = "cannot read RBAC: " + err.Error()
+			}
+		}
+	}
+	return inv.targets(out, policies), nil
+}
+
+// ciliumDNSPolicy reports whether a CiliumNetworkPolicy in ns has L7 DNS rules, which restrict the names pods
+// can resolve. Clusters without Cilium answer 404: no DNS-aware policy.
+func ciliumDNSPolicy(ctx context.Context, c *client, ns string) bool {
+	var list struct {
+		Items []struct {
+			Spec json.RawMessage `json:"spec"`
+		} `json:"items"`
+	}
+	if c.get(ctx, "/apis/cilium.io/v2/namespaces/"+url.PathEscape(ns)+"/ciliumnetworkpolicies", nil, &list) != nil {
+		return false
+	}
+	for _, it := range list.Items {
+		if strings.Contains(string(it.Spec), `"dns"`) {
+			return true
+		}
+	}
+	return false
+}
+
+type rbacMeta struct{ Name, Namespace string }
+
+type bindingItem struct {
+	Metadata rbacMeta                    `json:"metadata"`
+	RoleRef  struct{ Kind, Name string } `json:"roleRef"`
+	Subjects json.RawMessage             `json:"subjects"`
+}
+
+type roleItem struct {
+	Metadata rbacMeta     `json:"metadata"`
+	Rules    []blast.Rule `json:"rules"`
+}
+
+// rbac reads every binding and role, cluster-wide, so service account permissions can be resolved.
+func rbac(ctx context.Context, c *client) ([]blast.Binding, map[string][]blast.Rule, error) {
+	var rbs, crbs struct {
+		Items []bindingItem `json:"items"`
+	}
+	var rs, crs struct {
+		Items []roleItem `json:"items"`
+	}
+	const g = "/apis/rbac.authorization.k8s.io/v1/"
+	for path, out := range map[string]any{g + "rolebindings": &rbs, g + "clusterrolebindings": &crbs, g + "roles": &rs, g + "clusterroles": &crs} {
+		if err := c.get(ctx, path, nil, out); err != nil {
+			return nil, nil, err
+		}
+	}
+	var bindings []blast.Binding
+	for _, list := range [][]bindingItem{rbs.Items, crbs.Items} {
+		for _, it := range list {
+			b := blast.Binding{Name: it.Metadata.Name, Namespace: it.Metadata.Namespace, RoleKind: it.RoleRef.Kind, RoleName: it.RoleRef.Name}
+			if it.Metadata.Namespace != "" {
+				b.Name = it.Metadata.Namespace + "/" + it.Metadata.Name
+			}
+			_ = json.Unmarshal(it.Subjects, &b.Subjects)
+			bindings = append(bindings, b)
+		}
+	}
+	roles := map[string][]blast.Rule{}
+	for _, r := range rs.Items {
+		roles["Role/"+r.Metadata.Namespace+"/"+r.Metadata.Name] = r.Rules
+	}
+	for _, r := range crs.Items {
+		roles["ClusterRole/"+r.Metadata.Name] = r.Rules
+	}
+	return bindings, roles, nil
 }
 
 // classify decides whether a workload is an AI agent and records why, plus its static risks.
@@ -297,8 +411,9 @@ func classify(r *integration.Rules, kind string, w *workload) (integration.Targe
 	k := strings.TrimSuffix(kind, "s")
 	return integration.Target{
 		Kind: "k8s-" + k, Name: where, Ref: k + "/" + where,
-		Attributes: map[string]any{"namespace": md.Namespace, "workload": md.Name, "kind": k, "images": images, "service_account": orDefault(ps.ServiceAccountName, "default")},
-		Signals:    dedupe(signals), Findings: findings,
+		Attributes: map[string]any{"namespace": md.Namespace, "workload": md.Name, "kind": k, "images": images, "service_account": orDefault(ps.ServiceAccountName, "default"),
+			"pod_labels": w.Spec.Template.Metadata.Labels, "host_network": ps.HostNetwork},
+		Signals: dedupe(signals), Findings: findings,
 	}, true
 }
 

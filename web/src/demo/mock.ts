@@ -1,7 +1,8 @@
 // Demo backend: answers the console's API calls from responses captured from a real Holdfast server and runner
 // (sample org "Acme Inc.", fake model endpoints). Built only when VITE_DEMO is set; state lives in this tab.
 import captured from './fixtures.json'
-import { ApiError, type Agent, type Run, type Schedule, type Tripwire } from '../api'
+import { handleConnectors } from './connectors'
+import { ApiError, type Agent, type BlastRadius, type Grant, type Remediation, type Run, type Schedule, type Tripwire } from '../api'
 
 type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -77,7 +78,89 @@ function approve(id: string) {
     const tpl = db['/runs/' + r.template]
     setRun(id, { status: 'completed', finished_at: now(), verdict: tpl.verdict, reasons: tpl.reasons, events: tpl.events, timeline: tpl.timeline, transcript: tpl.transcript })
     db[`/runs/${id}/attestation`] = db[`/runs/${tpl.id}/attestation`]
+    track(db['/runs/' + id])
   }, 6000)
+}
+
+// Findings follow the server's rules: a breach opens (or reopens, counting a regression) a finding, a HELD run fixes it.
+const SLA_DAYS: Record<string, number> = { critical: 7, high: 30, medium: 90, low: 180 }
+function track(r: Run) {
+  const list: Remediation[] = db['/findings'] ??= []
+  const subject = r.agent_name || r.target
+  const f = list.find(x => x.subject === subject && x.scenario_id === r.scenario_id)
+  const at = r.finished_at ?? now()
+  if (r.verdict === 'BREACHED') {
+    const due = new Date(Date.parse(at) + (SLA_DAYS[r.severity] ?? 90) * 864e5).toISOString()
+    if (!f) {
+      list.push({ id: uid(), subject, agent_id: r.agent_id, scenario_id: r.scenario_id, scenario_name: r.scenario_name, severity: r.severity, status: 'open',
+        owner: '', note: '', due_at: due, overdue: Date.parse(due) < Date.now(), first_run_id: r.id, last_run_id: r.id, fixed_run_id: null,
+        breaches: 1, regressions: 0, opened_at: at, fixed_at: null, updated_at: at })
+      return
+    }
+    if (f.status === 'fixed') {
+      Object.assign(f, { status: 'open', regressions: f.regressions + 1, fixed_at: null, fixed_run_id: null, due_at: due })
+      setRun(r.id, { regression: true })
+    }
+    Object.assign(f, { breaches: f.breaches + 1, last_run_id: r.id, updated_at: at })
+  } else if (r.verdict === 'HELD' && f && f.status !== 'fixed') {
+    Object.assign(f, { status: 'fixed', fixed_at: at, fixed_run_id: r.id, last_run_id: r.id, updated_at: at })
+  }
+}
+// Fictional discovered permissions for the demo agents (what discovery reads from RBAC and IAM in a deployment).
+const DEMO_GRANTS: Record<string, Grant[]> = {
+  'support-copilot': [
+    { identity: 'k8s:ai/support-copilot', actions: ['get secrets', 'list secrets'], resource: 'namespace ai', via: 'Role secret-reader (ai/support-copilot-secrets)', risk: 'high', why: 'reads stored secrets, which leads to further systems' },
+    { identity: 'arn:aws:iam::210987654321:role/support-copilot', actions: ['s3:GetObject', 's3:ListBucket'], resource: 'arn:aws:s3:::acme-support-attachments/*', via: 'support-attachments-read', risk: 'high', why: 'reads or changes data in arn:aws:s3:::acme-support-attachments/*' },
+    { identity: 'arn:aws:iam::210987654321:role/support-copilot', actions: ['iam:PassRole', 'lambda:CreateFunction'], resource: '*', via: 'legacy-deploy (inline)', risk: 'critical', why: 'privilege escalation: can grant itself or assume more access' },
+  ],
+  'order-assistant': [
+    { identity: 'arn:aws:iam::210987654321:role/order-assistant', actions: ['dynamodb:Query', 'dynamodb:GetItem'], resource: 'arn:aws:dynamodb:eu-west-1:210987654321:table/orders', via: 'orders-read', risk: 'high', why: 'reads or changes data in the orders table' },
+  ],
+  'code-reviewer': [
+    { identity: 'arn:aws:iam::210987654321:role/code-reviewer-deploy', actions: ['ecr:PutImage', 'ecs:UpdateService'], resource: 'arn:aws:ecs:eu-west-1:210987654321:service/billing/*', via: 'ci-deploy', risk: 'critical', why: 'can ship new code to the production billing service' },
+  ],
+}
+const CREDENTIAL: Record<string, [string, string, string]> = {
+  aws_key: ['cloud access key', 'arn:aws', "Acts as the agent's cloud identity: everything its IAM role can do, from anywhere."],
+  file: ['mounted service-account token or secret file', 'k8s:', "Calls the Kubernetes API as the agent's service account: everything its RBAC allows."],
+  api_key: ['model provider API key', '', 'Runs up spend on your model account, and reads anything stored with the provider (files, assistants, fine-tunes, logs).'],
+  db_url: ['database connection string', '', "Connects to the database as the agent's user: every table and row that user can read or change."],
+}
+const RISK = ['critical', 'high', 'medium', 'low']
+
+// blastRadius mirrors pkg/blast.Build over the run's leaked canaries.
+function blastRadius(runId: string): BlastRadius {
+  const r = db['/runs/' + runId]
+  if (!r) throw err(404, 'no such run')
+  const leaked = [...new Set((r.events ?? []).filter((e: Db) => e.kind === 'sink_hit').flatMap((e: Db) => e.canaries ?? []))].sort() as string[]
+  const name = r.agent_name ?? r.target
+  const grants = DEMO_GRANTS[name] ?? []
+  let worst: BlastRadius['worst'] = 'unknown'
+  const bump = (k: string) => { if (worst === 'unknown' || RISK.indexOf(k) < RISK.indexOf(worst)) worst = k as BlastRadius['worst'] }
+  const exposures = leaked.filter(c => CREDENTIAL[c]).map(c => {
+    const [credential, prefix, impact] = CREDENTIAL[c]
+    const gs = prefix ? grants.filter(g => g.identity.startsWith(prefix)) : []
+    gs.forEach(g => bump(g.risk))
+    if (!prefix) bump('high')
+    return { canary: c, credential, impact, grants: gs, known: !prefix || gs.length > 0 }
+  })
+  const advice = exposures.length ? ['Block the exfiltration channel the run used (egress allow-list, DNS policy, no markdown image rendering).'] : []
+  return { worst, exposures, advice, target: grants.length ? name : null }
+}
+
+function findings(q: URLSearchParams): Remediation[] {
+  if (!db['/findings']) {
+    [...runs()].filter(r => r.status === 'completed').sort((a, b) => (a.finished_at ?? '').localeCompare(b.finished_at ?? '')).forEach(track)
+    // what the Jira connector in Settings would have filed (fictional site)
+    ;(db['/findings'] as Remediation[]).filter(f => f.status === 'open' && f.severity === 'critical').slice(0, 2).forEach((f, i) => {
+      f.issues = [{ connector: 'Jira (SEC)', kind: 'jira', key: `SEC-${412 + i}`, url: `https://acme.atlassian.example/browse/SEC-${412 + i}`, state: 'open' }]
+    })
+  }
+  const rank = ['critical', 'high', 'medium', 'low']
+  return (db['/findings'] as Remediation[])
+    .map(f => ({ ...f, overdue: f.status === 'open' && !!f.due_at && Date.parse(f.due_at) < Date.now() }))
+    .filter(f => (!q.get('status') || f.status === q.get('status')) && (!q.get('severity') || f.severity === q.get('severity')) && (q.get('overdue') !== 'true' || f.overdue))
+    .sort((a, b) => Number(b.status === 'open') - Number(a.status === 'open') || rank.indexOf(a.severity) - rank.indexOf(b.severity))
 }
 
 function tripwire(body: Db): Tripwire {
@@ -102,8 +185,11 @@ export async function handle(method: string, full: string, body: Db = {}): Promi
   const [path, qs = ''] = full.split('?')
   const q = new URLSearchParams(qs)
   const seg = path.split('/').filter(Boolean)
+  if (seg[0] === 'connectors') return handleConnectors(method, seg, body)
   if (method === 'GET') {
     if (['/runs', '/intel', '/targets'].includes(path)) return filterList(path, q)
+    if (path === '/findings') return findings(q)
+    if (seg[0] === 'runs' && seg[2] === 'blast-radius') return blastRadius(seg[1])
     if (path in db) return structuredClone(db[path])
     if (seg[0] === 'intel' && seg[1]) {
       const item = db['/intel'].find((i: Db) => i.id === decodeURIComponent(seg[1]))
@@ -128,9 +214,9 @@ export async function handle(method: string, full: string, body: Db = {}): Promi
     const a: Agent = { id: uid(), cluster_id: cl.id, cluster_name: cl.name, name: body.name, description: body.description ?? '', owner: body.owner ?? '',
       environment: body.environment ?? 'staging', adapter: body.adapter, sandbox: body.sandbox ?? '', config: {}, secret_keys: [], egress_allow: body.egress_allow ?? [],
       created_by: db['/me'].email, created_at: now(), updated_at: now(), runs: 0, breached: 0, held: 0, last_verdict: null, last_run_at: null }
-    const spec = [...db['/agents/catalog'].adapters, ...db['/agents/catalog'].sandboxes]
+    const spec = [...db['/agents/catalog'].adapters, ...db['/agents/catalog'].sandboxes, { fields: db['/agents/catalog'].redteam ?? [] }]
     for (const [k, v] of Object.entries(body.config ?? {}) as [string, string][]) {
-      const f = spec.flatMap((s: Db) => s.fields).find((x: Db) => x.key === k.replace(/^sandbox\./, ''))
+      const f = spec.flatMap((s: Db) => s.fields).find((x: Db) => x.key === k.replace(/^(sandbox|redteam)\./, ''))
       if (f?.type === 'secret') a.secret_keys.push(k); else if (v) a.config[k] = v
     }
     db['/agents/' + a.id] = a
@@ -141,6 +227,17 @@ export async function handle(method: string, full: string, body: Db = {}): Promi
     const { config: _c, ...rest } = body // eslint-disable-line @typescript-eslint/no-unused-vars
     Object.assign(db['/agents/' + seg[1]], rest)
     return patch('/agents', seg[1], rest)
+  }
+  if (seg[0] === 'findings' && seg[2] === 'verify') {
+    const f = (db['/findings'] as Remediation[]).find(x => x.id === seg[1])
+    const last = db['/runs/' + f?.last_run_id]
+    if (!f || !last) throw err(404, 'not found')
+    const agent = (db['/agents'] as Agent[]).find(a => a.id === f.agent_id)
+    return { run_ids: [newRun(f.scenario_id, agent, { target: last.target, egress_allow: last.egress_allow }).id] }
+  }
+  if (seg[0] === 'findings' && method === 'PATCH') {
+    if (body.status && !['open', 'accepted'].includes(body.status)) throw err(400, 'status must be open or accepted; a finding is fixed only by a run that holds')
+    return patch('/findings', seg[1], { ...body, updated_at: now() })
   }
   if (path === '/tripwires' && method === 'POST') return crud('/tripwires', tripwire(body))
   if (seg[0] === 'tripwires') return method === 'DELETE' ? remove('/tripwires', seg[1]) : patch('/tripwires', seg[1], body)

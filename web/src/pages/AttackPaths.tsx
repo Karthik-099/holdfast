@@ -81,7 +81,7 @@ export default function AttackPaths() {
         <span className="muted" aria-live="polite">Showing {shown.length} of {data.length}</span>
       </div>
 
-      {shown.length === 0 ? <Empty>{data.length === 0 ? <>No attack paths. Connect an integration so Holdfast can inventory your agents, their tools and data access.</> : <>No paths match these filters. <button className="linkish" onClick={() => { setQuery(''); setOnly(false) }}>Clear filters</button></>}</Empty> : (
+      {shown.length === 0 ? <Empty>{data.length === 0 ? <>No attack paths. <Link to="/integrations">Connect an integration</Link> so Holdfast can inventory your agents, their tools and data access.</> : <>No paths match these filters. <button className="linkish" onClick={() => { setQuery(''); setOnly(false) }}>Clear filters</button></>}</Empty> : (
         <div className="stack" style={{ gap: 12 }}>
           {shown.map(p => (
             <div key={p.target_id} className={`card path ${p.complete ? 'complete' : ''}`}>

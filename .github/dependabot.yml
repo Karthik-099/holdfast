@@ -1,21 +1,26 @@
+# Weekly, grouped updates for every ecosystem that ships in a release. A 7-day cooldown keeps freshly
+# published (possibly hijacked) versions out until the ecosystem has had time to notice and yank them.
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: /
+    directories: [/, /operator, /terraform-provider-holdfast]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups: { go: { patterns: ["*"] } }
   - package-ecosystem: npm
-    directory: /web
+    directories: [/web, /site, /sdk/typescript, /extensions/vscode]
     schedule: { interval: weekly }
-    groups: { web: { patterns: ["*"] } }
-  - package-ecosystem: npm
-    directory: /site
-    schedule: { interval: weekly }
-    groups: { site: { patterns: ["*"] } }
+    cooldown: { default-days: 7 }
+    groups: { npm: { patterns: ["*"] } }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups: { actions: { patterns: ["*"] } } # keeps the SHA pins and their version comments current
   - package-ecosystem: docker
-    directory: /
+    directories: [/, /operator]
+    schedule: { interval: weekly }
+    groups: { docker: { patterns: ["*"] } } # keeps the base-image digest pins current
+  - package-ecosystem: docker-compose
+    directory: /deploy/compose
     schedule: { interval: weekly }

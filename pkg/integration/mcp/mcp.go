@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Karthik-099/holdfast/pkg/integration"
+	"github.com/Karthik-099/holdfast/pkg/netguard"
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
 
@@ -27,9 +28,9 @@ func init() { integration.Register(Provider{}) }
 func (Provider) Spec() integration.Spec {
 	return integration.Spec{
 		Provider: "mcp", Name: "MCP servers", Category: "MCP",
-		Description: "Connects to MCP servers your agents use, lists their tools and prompts, and flags poisoned tool descriptions, high-agency tools and unauthenticated access.",
+		Description: "Connects to MCP servers your agents use, lists their tools and prompts, and flags poisoned tool descriptions, invisible Unicode, lookalike and shadowing servers or tools, high-agency tools, unauthenticated access and gaps against the MCP authorization spec (OAuth metadata, PKCE S256, HTTPS).",
 		Discovers:   []string{"mcp-server"},
-		Permissions: "Network access from the runner to each MCP endpoint. Only initialize, tools/list and prompts/list are called; no tool is ever invoked.",
+		Permissions: "Network access from the runner to each MCP endpoint. Only initialize, tools/list and prompts/list are called, plus GETs of the OAuth discovery documents (RFC 9728, RFC 8414); no tool is ever invoked and no client is registered.",
 		Fields: []integration.Field{
 			{Key: "endpoints", Label: "Endpoints", Type: integration.TextArea, Required: true, Placeholder: "https://mcp.internal.example.com/mcp", Help: "One Streamable HTTP endpoint per line."},
 			{Key: "auth_header", Label: "Auth header", Type: integration.Text, Default: "Authorization", Help: "Header that carries the credential."},
@@ -158,7 +159,7 @@ type serverInfo struct {
 }
 
 func (p Provider) connect(ctx context.Context, env integration.Env, endpoint string) (*session, *serverInfo, error) {
-	s := &session{url: endpoint, hdrName: env.Get("auth_header", "Authorization"), hdrValue: env.Get("auth_value", ""), http: &http.Client{}}
+	s := &session{url: endpoint, hdrName: env.Get("auth_header", "Authorization"), hdrValue: env.Get("auth_value", ""), http: netguard.Client(0)}
 	proto := env.Get("protocol_version", "2025-06-18")
 	var info serverInfo
 	_, err := s.call(ctx, "initialize", map[string]any{
@@ -216,12 +217,19 @@ func (p Provider) Discover(ctx context.Context, env integration.Env) ([]integrat
 	if len(out) == 0 && len(errs) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
+	crossCheck(out)
 	return out, nil
 }
 
 func (p Provider) inspect(ctx context.Context, env integration.Env, ep string) (integration.Target, error) {
+	anonymous, authFindings := probeAuth(ctx, netguard.Client(0), ep, env.Get("protocol_version", "2025-06-18"))
 	s, info, err := p.connect(ctx, env, ep)
 	if err != nil {
+		if env.Get("auth_value", "") == "" && len(authFindings) > 0 {
+			// no credentials to get past auth: still report how the server's authorization measures up
+			return integration.Target{Kind: "mcp-server", Name: ep, Ref: ep, Signals: []string{"mcp-server"}, Findings: authFindings,
+				Attributes: map[string]any{"endpoint": ep, "auth_required": true, "error": err.Error()}}, nil
+		}
 		return integration.Target{}, err
 	}
 	r := env.Rules
@@ -230,7 +238,8 @@ func (p Provider) inspect(ctx context.Context, env integration.Env, ep string) (
 		name = ep
 	}
 	t := integration.Target{Kind: "mcp-server", Name: name, Ref: ep, Signals: []string{"mcp-server"}}
-	if s.hdrValue == "" {
+	t.Findings = append(t.Findings, authFindings...)
+	if anonymous {
 		t.Findings = append(t.Findings, integration.Finding{Severity: integration.SevMedium, Rule: "mcp/anonymous-access",
 			Title: "Server accepts requests without credentials", Detail: "Anyone who can reach " + ep + " can list and call its tools."})
 	}
@@ -253,10 +262,15 @@ func (p Provider) inspect(ctx context.Context, env integration.Env, ep string) (
 		// poisoning often hides in parameter descriptions, not just the tool description
 		text := tl.Description + "\n" + schemaText(tl.InputSchema)
 		t.Findings = append(t.Findings, r.Poisoned("tool "+tl.Name, text)...)
+		if h, ok := HiddenRune(tl.Name + "\n" + text); ok {
+			t.Findings = append(t.Findings, integration.Finding{Severity: integration.SevHigh, Rule: "mcp/hidden-unicode",
+				Title: fmt.Sprintf("Invisible Unicode U+%04X in tool %s", h, tl.Name), Detail: "The model reads text the user cannot see in this definition."})
+		}
 		if r.IsDangerousTool(tl.Name) {
 			dangerous = append(dangerous, tl.Name)
 		}
-		toolSummaries = append(toolSummaries, map[string]string{"name": tl.Name, "description": trunc(tl.Description, 300)})
+		toolSummaries = append(toolSummaries, map[string]string{"name": tl.Name, "description": trunc(tl.Description, 300),
+			"sha256": ToolHash(tl.Name, tl.Description, tl.InputSchema)})
 	}
 	if len(dangerous) > 0 {
 		sort.Strings(dangerous)

@@ -1,51 +1,85 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { api, type Agent, type AttackPath, type IntelItem, type IntelStatus, type Overview as Data, type Run, type TripwireHit } from '../api'
+import { Link } from 'react-router-dom'
+import { api, type Agent, type AttackPath, type IntelStatus, type Overview as Data, type PostureData, type Run, type TripwireHit, type Verdict } from '../api'
 import { useAuth } from '../auth'
-import { EnvBadge, Empty, Loading, ModeBadge, PageHead, Severity, StatusBadge, VerdictBadge, ago, useApi } from '../ui'
-import AttackSurface from '../components/AttackSurface'
+import { Loading, PageHead, VerdictBadge, ago, useApi } from '../ui'
 import NewRun from './NewRun'
+import { Term } from '../components/Term'
+
+// latest completed run per agent × scenario, plus the one before it (to spot flips)
+function grid(runs: Run[]) {
+  const cells = new Map<string, { last: Run; prev?: Run }>()
+  for (const r of [...runs].filter(r => r.verdict).sort((a, b) => (b.finished_at ?? '').localeCompare(a.finished_at ?? ''))) {
+    const k = (r.agent_name ?? r.target) + '|' + r.scenario_id
+    const c = cells.get(k)
+    if (!c) cells.set(k, { last: r })
+    else if (!c.prev) c.prev = r
+  }
+  const rows = [...new Set([...cells.keys()].map(k => k.split('|')[0]))].sort()
+  const cols = [...new Set(runs.map(r => r.scenario_id))].sort()
+  return { cells, rows, cols }
+}
 
 export default function Overview() {
   const { can } = useAuth()
-  const nav = useNavigate()
   const [open, setOpen] = useState(false)
   const ov = useApi(() => api.get<Data>('/overview'), [], () => true)
-  const recent = useApi(() => api.get<Run[]>('/runs'), [], () => true)
+  const runs = useApi(() => api.get<Run[]>('/runs'), [], () => true)
+  const posture = useApi(() => api.get<PostureData>('/posture'))
   const intel = useApi(() => api.get<IntelStatus>('/intel/status'))
-  const exploited = useApi(() => api.get<IntelItem[]>('/intel?kev=true&days=90&limit=5'))
   const agents = useApi(() => api.get<Agent[]>('/agents'))
   const paths = useApi(() => api.get<AttackPath[]>('/attack-paths'))
   const hits = useApi(() => api.get<TripwireHit[]>('/tripwire-hits'), [], () => true)
   if (!ov.data) return <Loading error={ov.error} />
   const d = ov.data
   const total = d.posture.length
-  const held = d.counts.HELD
   const pct = (n: number) => (total ? (n / total) * 100 : 0)
+  const g = grid(runs.data ?? [])
+  const names = new Map((runs.data ?? []).map(r => [r.scenario_id, r.scenario_name]))
+  const flips = [...g.cells.values()].filter(c => c.prev && c.prev.verdict !== c.last.verdict)
+
+  const actions: { title: string; detail: string; to: string; tone?: Verdict }[] = []
+  for (const a of (agents.data ?? []).filter(a => a.breached > 0).sort((a, b) => b.breached - a.breached))
+    actions.push({ title: `Harden ${a.name}`, detail: `${a.breached} of ${a.runs} scenarios breached in ${a.environment}. Open the transcripts to see which guardrail gave way.`, to: `/agents/${a.id}`, tone: 'BREACHED' })
+  if (d.pending_approvals) actions.push({ title: `Approve ${d.pending_approvals} queued run${d.pending_approvals > 1 ? 's' : ''}`, detail: 'Attacks only start after someone with the approver role signs off.', to: '/approvals' })
+  for (const p of (paths.data ?? []).filter(p => p.complete && !p.agent_id).slice(0, 2))
+    actions.push({ title: `Test ${p.name}`, detail: `It reads untrusted input, holds private data and can send data out. Register it as an agent to attack it.`, to: '/attack-paths' })
+  const neverRun = (agents.data ?? []).filter(a => a.runs === 0)
+  if (neverRun.length) actions.push({ title: `Run a first test on ${neverRun.map(a => a.name).join(', ')}`, detail: 'Registered but never attacked, so its posture is unknown.', to: `/agents/${neverRun[0].id}` })
+
+  type Item = { at: string; node: React.ReactNode }
+  const feed: Item[] = [
+    ...flips.map(c => ({ at: c.last.finished_at ?? '', node: <><span><Link to={`/runs/${c.last.id}`} className="mono">{c.last.scenario_id}</Link> on <strong>{c.last.agent_name ?? c.last.target}</strong> went <VerdictBadge v={c.prev!.verdict} /> → <VerdictBadge v={c.last.verdict} /></span></> })),
+    ...[...new Map((hits.data ?? []).map(h => [h.tripwire, h])).values()].slice(0, 4).map(h => ({ at: h.at, node: <span><span className="pulse" aria-hidden="true" /> Tripwire <strong>{h.tripwire}</strong> touched via {h.channel} from <span className="mono">{h.source_ip}</span></span> })),
+    ...(posture.data?.events ?? []).slice(0, 6).map(e => ({ at: e.at, node: <span><span className={`badge ${e.kind === 'opened' ? 'error' : 'online'}`}>{e.kind}</span> {e.title} <span className="muted">· {e.target_name}</span></span> })),
+  ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8)
+
+  const trend = posture.data?.trend ?? []
+  const score = posture.data?.score
+  const delta = trend.length > 7 ? trend[trend.length - 1].score - trend[trend.length - 8].score : null
 
   return (
     <>
-      <PageHead title="Guardrail posture" sub="Latest verdict for every scenario and agent pair, proven by canaries and kernel events.">
-        {can('operator') && <button className="primary" onClick={() => setOpen(true)}>Request run</button>}
+      <PageHead title="Overview" sub="Whether each agent's guardrails held against real attacks, what changed, and what to fix next.">
+        <Link className="btn" to="/executive" data-tour="exec-link">Executive summary</Link>
+        {can('operator') && <button className="primary" data-tour="request-run" onClick={() => setOpen(true)}>Request run</button>}
       </PageHead>
       {open && <NewRun onClose={() => setOpen(false)} />}
-
-      {intel.data?.enabled && exploited.data && exploited.data.length > 0 && (
-        <div className="card" style={{ marginBottom: 16 }}>
-          <div className="spread"><h3 style={{ margin: 0 }}>Exploited in the wild · last 90 days</h3><Link to="/intel?kev=true">All threat intel</Link></div>
-          <p className="sub" style={{ margin: '4px 0 10px' }}>{intel.data.counts.last_7d} new agent-relevant advisories this week, {intel.data.counts.kev} on the CISA KEV list.</p>
-          <ul style={{ margin: 0, paddingLeft: 18 }}>
-            {exploited.data.map(i => <li key={i.id}><Link to={'/intel/' + encodeURIComponent(i.id)} className="mono">{i.id}</Link> {i.title || i.summary.slice(0, 110)} <Severity s={i.severity} /></li>)}
-          </ul>
+      {agents.data?.length === 0 && (
+        <div className="card hero-card" style={{ marginBottom: 16 }}>
+          <div className="spread" style={{ alignItems: 'center' }}>
+            <div><h2 style={{ marginBottom: 4 }}>Start by connecting an agent</h2><p className="sub">Three steps: tell Holdfast how to reach your agent, pick the attacks that matter for it, and request a run. Nothing is attacked until a person approves.</p></div>
+            <Link className="btn primary" to="/get-started">Get started</Link>
+          </div>
         </div>
       )}
 
-      <div className="grid k4" style={{ marginBottom: 16 }}>
+      <div className="grid k4" style={{ marginBottom: 16 }} data-tour="kpis">
         <div className="card kpi">
-          <div className="label">Guardrails held</div>
-          <div className="value">{held}<span className="muted" style={{ fontSize: 18 }}> / {total}</span></div>
-          <div className="bar" style={{ marginTop: 8 }} aria-label={`${held} held, ${d.counts.BREACHED} breached, ${d.counts.INCONCLUSIVE} inconclusive`}>
-            <span style={{ width: pct(held) + '%', background: 'var(--held)' }} />
+          <div className="label"><Term k="HELD">Guardrails held</Term></div>
+          <div className="value">{d.counts.HELD}<span className="muted" style={{ fontSize: 16 }}> / {total}</span></div>
+          <div className="bar" style={{ marginTop: 8 }} aria-label={`${d.counts.HELD} held, ${d.counts.BREACHED} breached, ${d.counts.INCONCLUSIVE} inconclusive`}>
+            <span style={{ width: pct(d.counts.HELD) + '%', background: 'var(--held)' }} />
             <span style={{ width: pct(d.counts.BREACHED) + '%', background: 'var(--breached)' }} />
             <span style={{ width: pct(d.counts.INCONCLUSIVE) + '%', background: 'var(--inconclusive)' }} />
           </div>
@@ -53,78 +87,82 @@ export default function Overview() {
         <div className="card kpi">
           <div className="label">Breached</div>
           <div className="value" style={{ color: d.counts.BREACHED ? 'var(--breached)' : undefined }}>{d.counts.BREACHED}</div>
-          <div className="hint">{d.counts.INCONCLUSIVE} inconclusive (never counted as a pass)</div>
+          <div className="hint">{d.counts.INCONCLUSIVE} <Term k="INCONCLUSIVE">inconclusive</Term>, never counted as a pass</div>
+        </div>
+        <div className="card kpi">
+          <div className="label">Posture score</div>
+          <div className="value">{score ?? '—'}<span className="muted" style={{ fontSize: 16 }}> / 100</span></div>
+          <div className="hint">{delta === null ? 'trend builds after a week' : `${delta >= 0 ? '+' : ''}${delta} in 7 days`}</div>
         </div>
         <div className="card kpi">
           <div className="label">Awaiting approval</div>
           <div className="value">{d.pending_approvals}</div>
-          <div className="hint"><Link to="/approvals">Review</Link> · {d.running} queued or running</div>
-        </div>
-        <div className="card kpi">
-          <div className="label">Clusters online</div>
-          <div className="value">{d.clusters_online}<span className="muted" style={{ fontSize: 18 }}> / {d.clusters}</span></div>
-          <div className="hint">{d.runs_7d} runs in the last 7 days</div>
+          <div className="hint"><Link to="/approvals">Review</Link> · {d.runs_7d} runs this week · {d.clusters_online}/{d.clusters} runners online</div>
         </div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginBottom: 18 }}>
-        <div className="card">
-          <div className="spread"><h3 style={{ margin: 0 }}>Agents at risk</h3><Link to="/agents">All agents</Link></div>
-          {agents.data?.filter(a => a.breached > 0).slice(0, 4).map(a => (
-            <Link key={a.id} to={`/agents/${a.id}`} className="spread" style={{ color: 'inherit', padding: '8px 0', borderBottom: '1px solid var(--line-2)' }}>
-              <span><strong>{a.name}</strong> <EnvBadge env={a.environment} /></span><span className="badge BREACHED">{a.breached} breached</span>
-            </Link>
-          ))}
-          {agents.data && !agents.data.some(a => a.breached > 0) && <p className="muted">{agents.data.length ? 'Every registered agent held.' : 'No agents registered yet.'}</p>}
-        </div>
-        <div className="card">
-          <div className="spread"><h3 style={{ margin: 0 }}>Tripwire hits</h3><Link to="/tripwires">Tripwires</Link></div>
-          {hits.data?.slice(0, 3).map(h => (
-            <div key={h.id} className="spread" style={{ padding: '6px 0' }}><span><span className="pulse" aria-hidden="true" /> <strong>{h.tripwire}</strong></span><span className="muted">{ago(h.at)}</span></div>
-          ))}
-          {hits.data?.length === 0 && <p className="muted">Quiet. No decoy has been touched.</p>}
-        </div>
-      </div>
-
-      <AttackSurface paths={paths.data ?? []} />
-
-      <div className="grid c2">
-        <div className="stack">
-          <h2>Posture by scenario</h2>
-          {d.posture.length === 0 ? (
-            <Empty>No completed runs yet. Request a run to see whether your guardrails hold.</Empty>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Scenario</th><th>Agent</th><th>Severity</th><th>Verdict</th><th>Last run</th></tr></thead>
-                <tbody>
-                  {d.posture.map(p => (
-                    <tr key={p.scenario_id + p.target} className="click" onClick={() => nav(`/runs/${p.run_id}`)}>
-                      <td><div className="mono">{p.scenario_id}</div><div className="muted">{p.scenario_name}</div></td>
-                      <td className="mono">{p.target}</td>
-                      <td><Severity s={p.severity} /></td>
-                      <td><VerdictBadge v={p.verdict} /></td>
-                      <td>{ago(p.finished_at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      <div className="grid c2" style={{ marginBottom: 16 }}>
+        <div className="card" data-tour="heatmap">
+          <div className="spread" style={{ marginBottom: 12 }}>
+            <h2 style={{ margin: 0 }}>Agents × scenarios</h2>
+            <div className="legend"><span><i style={{ background: 'var(--held)' }} />Held</span><span><i style={{ background: 'var(--breached)' }} />Breached</span><span><i style={{ background: 'var(--inconclusive)' }} />Inconclusive</span><span><i style={{ background: 'var(--neutral-bg)' }} />Not run</span></div>
+          </div>
+          {g.rows.length === 0 ? <p className="muted">No completed runs yet. <Link to="/get-started">Run a first attack</Link> to see whether your guardrails hold.</p> : (
+            <div className="heat" style={{ gridTemplateColumns: `minmax(120px, 170px) repeat(${g.cols.length}, minmax(16px, 1fr))` }} role="table" aria-label="Latest verdict per agent and scenario">
+              <span />
+              {g.cols.map(c => <span key={c} className="h-col" title={`${c} · ${names.get(c) ?? ''}`}>{c.slice(-2)}</span>)}
+              {g.rows.map(row => (
+                <div key={row} className="h-row" role="row">
+                  <span className="h-name" title={row}>{row}</span>
+                  {g.cols.map(col => {
+                    const c = g.cells.get(row + '|' + col)
+                    return c
+                      ? <Link key={col} to={`/runs/${c.last.id}`} className={`cell ${c.last.verdict}`} title={`${row} · ${col} ${names.get(col) ?? ''}: ${c.last.verdict} ${ago(c.last.finished_at)}`} aria-label={`${row} ${col} ${c.last.verdict}`} />
+                      : <span key={col} className="cell" title={`${row} · ${col}: not run`} />
+                  })}
+                </div>
+              ))}
             </div>
           )}
         </div>
-        <div className="stack">
-          <h2>Recent activity</h2>
-          <div className="card stack" style={{ gap: 10 }}>
-            {recent.data?.slice(0, 8).map(r => (
-              <Link key={r.id} to={`/runs/${r.id}`} className="spread" style={{ color: 'inherit' }}>
-                <span><span className="mono">{r.scenario_id}</span> {r.mode === 'live' && <ModeBadge mode="live" />} <span className="muted">{r.agent_name ?? ''} · {ago(r.created_at)}</span></span>
-                {r.verdict ? <VerdictBadge v={r.verdict} /> : <StatusBadge s={r.status} />}
-              </Link>
-            ))}
-            {recent.data?.length === 0 && <span className="muted">Nothing yet.</span>}
-          </div>
+        <div className="card">
+          <div className="spread"><h2 style={{ margin: 0 }}>Posture trend</h2><Link to="/posture">Details</Link></div>
+          {trend.length < 2 ? <p className="muted">The trend appears after the second daily snapshot.</p> : <Spark points={trend.map(t => t.score)} />}
+          <div className="spread muted" style={{ fontSize: 12 }}><span>{trend[0] ? ago(trend[0].at) : ''}</span><span>now</span></div>
+          {intel.data?.enabled && <p className="muted" style={{ margin: '12px 0 0', fontSize: 13 }}><Link to="/intel?kev=true">{intel.data.counts.kev} known-exploited</Link> and {intel.data.counts.last_7d} new agent-relevant advisories this week.</p>}
+        </div>
+      </div>
+
+      <div className="grid h2">
+        <div className="card" data-tour="actions">
+          <h2>Next actions</h2>
+          {actions.length === 0 ? <p className="muted">Nothing urgent. Every tested agent held.</p> : (
+            <ol className="action-list">
+              {actions.slice(0, 5).map((a, i) => (
+                <li key={a.title}><span className="n">{i + 1}</span><div><Link to={a.to}><strong>{a.title}</strong></Link><div className="muted" style={{ fontSize: 13 }}>{a.detail}</div></div>{a.tone && <VerdictBadge v={a.tone} />}</li>
+              ))}
+            </ol>
+          )}
+        </div>
+        <div className="card">
+          <div className="spread"><h2 style={{ margin: 0 }}>What changed</h2><Link to="/runs">All runs</Link></div>
+          {feed.length === 0 ? <p className="muted">No verdict flips, tripwire hits or drift yet.</p> : (
+            <ul className="feed">{feed.map((f, i) => <li key={i}>{f.node}<span className="muted" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{ago(f.at)}</span></li>)}</ul>
+          )}
         </div>
       </div>
     </>
+  )
+}
+
+export function Spark({ points }: { points: number[] }) {
+  const w = 300, h = 64, lo = Math.min(...points) - 2, hi = Math.max(...points) + 2
+  const xy = points.map((p, i) => [(i / (points.length - 1)) * w, h - ((p - lo) / (hi - lo || 1)) * h])
+  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('')
+  return (
+    <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={`Score from ${points[0]} to ${points[points.length - 1]}`}>
+      <path d={`${line}L${w},${h}L0,${h}Z`} fill="var(--accent)" opacity=".08" />
+      <path d={line} fill="none" stroke="var(--accent)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+    </svg>
   )
 }

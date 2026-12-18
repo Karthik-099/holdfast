@@ -1,0 +1,11 @@
+# The external data provider is the holdfast-operator (gatekeeperProvider.enabled=true in its chart, which also
+# creates this resource). Apply it yourself only when the chart's createProvider is false.
+# Gatekeeper requires HTTPS; caBundle is the base64 PEM of the CA that signed the operator's provider certificate.
+apiVersion: externaldata.gatekeeper.sh/v1beta1
+kind: Provider
+metadata:
+  name: holdfast-gate
+spec:
+  url: https://holdfast-operator-provider.holdfast-system.svc:8443/
+  timeout: 3
+  caBundle: <base64 PEM CA>

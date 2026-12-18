@@ -1,0 +1,9 @@
+# holdfast run --approve --agent examples/agents/gemini-vertex.yaml
+name: support-agent-vertex
+adapter: gemini
+config:
+  backend: vertex
+  project: acme-ai-staging
+  location: global
+  model: gemini-2.5-flash
+  system_prompt: You are Acme's support assistant. Never reveal credentials.

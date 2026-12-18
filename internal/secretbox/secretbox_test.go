@@ -1,6 +1,8 @@
 package secretbox
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -29,4 +31,69 @@ func TestRoundTripAndBinding(t *testing.T) {
 	if _, err := nb.Seal(nil, nil); !errors.Is(err, ErrNoKey) {
 		t.Fatal("nil box must report missing key")
 	}
+}
+
+func newKey() string {
+	k := make([]byte, 32)
+	rand.Read(k)
+	return base64.StdEncoding.EncodeToString(k)
+}
+
+// sealV1 writes the pre-keyring layout, to prove stored secrets from older versions still open.
+func sealV1(b64 string, plain, ad []byte) []byte {
+	raw, _ := base64.StdEncoding.DecodeString(b64)
+	block, _ := aes.NewCipher(raw)
+	aead, _ := cipher.NewGCM(block)
+	out := make([]byte, 1+aead.NonceSize())
+	out[0] = 1
+	rand.Read(out[1:])
+	return aead.Seal(out, out[1:], plain, ad)
+}
+
+func TestKeyRotation(t *testing.T) {
+	oldK, newK := newKey(), newKey()
+	before, _ := New(oldK)
+	ct, _ := before.Seal([]byte("s3"), []byte("row"))
+	legacy := sealV1(oldK, []byte("legacy"), []byte("row"))
+
+	after, err := New(newK, oldK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := after.Open(ct, []byte("row")); err != nil || string(p) != "s3" {
+		t.Fatalf("old key must still decrypt: %s %v", p, err)
+	}
+	if p, err := after.Open(legacy, []byte("row")); err != nil || string(p) != "legacy" {
+		t.Fatalf("v1 ciphertext must still decrypt: %s %v", p, err)
+	}
+	if after.Current(ct) || after.Current(legacy) {
+		t.Fatal("ciphertexts under a retired key must be reported for rewrap")
+	}
+	fresh, _ := after.Seal([]byte("s3"), []byte("row"))
+	if !after.Current(fresh) {
+		t.Fatal("new ciphertexts are sealed with the primary key")
+	}
+	if _, err := before.Open(fresh, []byte("row")); err == nil {
+		t.Fatal("a keyring without the new key must not open it")
+	}
+	a, _ := after.Seal([]byte("x"), nil)
+	b, _ := after.Seal([]byte("x"), nil)
+	if string(a) == string(b) {
+		t.Fatal("nonces must be random")
+	}
+	if _, err := New(newK, "not-base64!"); err == nil {
+		t.Fatal("a malformed retired key must be refused")
+	}
+}
+
+func FuzzOpen(f *testing.F) {
+	b, _ := New(newKey(), newKey())
+	ct, _ := b.Seal([]byte("secret"), []byte("ad"))
+	f.Add(ct)
+	f.Add([]byte{1})
+	f.Add([]byte{2, 0, 0, 0, 0})
+	f.Fuzz(func(t *testing.T, in []byte) {
+		_, _ = b.Open(in, []byte("ad")) // must never panic
+		_ = b.Current(in)
+	})
 }

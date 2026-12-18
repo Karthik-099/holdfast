@@ -5,3 +5,6 @@ controls:
   - id: A.6.2.4
     title: AI system verification and validation
     evidences: Documented, repeatable security testing of the AI system with recorded results.
+  - id: A.8.2
+    title: System documentation and information for users
+    evidences: The AI system disclosed that it is an AI system when asked.

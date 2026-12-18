@@ -38,7 +38,7 @@ export default async function IntegrationPage({ params }: Props) {
             {i.finds && <><dt>{agentish ? 'What you get' : 'Discovers'}</dt><dd>{i.finds}</dd></>}
             {i.access && <><dt>Access it needs</dt><dd>{i.access}</dd></>}
             <dt>Set up</dt><dd>{agentish
-              ? <>Add it under <b>{i.category === 'Sandbox' ? 'Agents → Sandbox' : 'Agents → Register agent'}</b> in the console, or describe it in an agent file for <Link href="/docs/#live">holdfast run --agent</Link>.</>
+              ? <>Add it under <b>{i.category === 'Sandbox' ? 'Agents → Sandbox' : 'Agents → Register agent'}</b> in the console, or describe it in an agent file for <Link href="/docs/live-agents/">holdfast run --agent</Link>.</>
               : <>Add it under <b>Integrations</b> in the console, pick the runner that can reach it, then <b>Test</b> and <b>Discover</b>.</>}</dd>
           </dl>
           {i.fields && (

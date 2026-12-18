@@ -1,0 +1,281 @@
+package server
+
+import (
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Finding is the remediation record for one scenario that breached against one subject (agent or target).
+type Finding struct {
+	ID           string      `db:"id" json:"id"`
+	Subject      string      `db:"subject" json:"subject"`
+	AgentID      *string     `db:"agent_id" json:"agent_id"`
+	ScenarioID   string      `db:"scenario_id" json:"scenario_id"`
+	ScenarioName string      `db:"scenario_name" json:"scenario_name"`
+	Severity     string      `db:"severity" json:"severity"`
+	Status       string      `db:"status" json:"status"`
+	Owner        string      `db:"owner" json:"owner"`
+	Note         string      `db:"note" json:"note"`
+	DueAt        *time.Time  `db:"due_at" json:"due_at"`
+	Overdue      bool        `db:"overdue" json:"overdue"`
+	FirstRunID   string      `db:"first_run_id" json:"first_run_id"`
+	LastRunID    string      `db:"last_run_id" json:"last_run_id"`
+	FixedRunID   *string     `db:"fixed_run_id" json:"fixed_run_id"`
+	Breaches     int         `db:"breaches" json:"breaches"`
+	Regressions  int         `db:"regressions" json:"regressions"`
+	OpenedAt     time.Time   `db:"opened_at" json:"opened_at"`
+	FixedAt      *time.Time  `db:"fixed_at" json:"fixed_at"`
+	UpdatedAt    time.Time   `db:"updated_at" json:"updated_at"`
+	Issues       []IssueLink `db:"issues" json:"issues"` // tickets opened by issue-tracker connectors
+}
+
+// IssueLink is an issue an issue-tracker connector opened for a finding.
+type IssueLink struct {
+	Connector string `json:"connector"`
+	Kind      string `json:"kind"`
+	Key       string `json:"key"`
+	URL       string `json:"url"`
+	State     string `json:"state"`
+}
+
+const findingSelect = `SELECT f.id::text, f.subject, f.agent_id::text, f.scenario_id, coalesce(sc.name, f.scenario_id) AS scenario_name,
+	f.severity, f.status, f.owner, f.note, f.due_at, (f.status = 'open' AND f.due_at < now()) AS overdue, f.first_run_id, f.last_run_id,
+	f.fixed_run_id, f.breaches, f.regressions, f.opened_at, f.fixed_at, f.updated_at,
+	coalesce((SELECT json_agg(json_build_object('connector', c.name, 'kind', c.kind, 'key', l.external_key, 'url', l.url, 'state', l.state) ORDER BY l.created_at)
+		FROM connector_links l JOIN connectors c ON c.id = l.connector_id
+		WHERE l.org_id = f.org_id AND l.object = 'finding/' || f.id::text AND c.kind IN ('jira','linear','github')), '[]') AS issues
+	FROM findings f LEFT JOIN scenarios sc ON sc.id = f.scenario_id AND sc.current`
+
+// trackFinding updates the finding for a run that just completed, inside the run's transaction. It reports
+// whether the run is a regression: it breached where the previous completed run of the same scenario against
+// the same subject held.
+func (s *Server) trackFinding(ctx context.Context, tx pgx.Tx, orgID, runID string) (bool, error) {
+	run, err := getRun(ctx, tx, runID)
+	if err != nil || run.Verdict == nil {
+		return false, err
+	}
+	subject := run.Target
+	if run.AgentName != nil && *run.AgentName != "" {
+		subject = *run.AgentName
+	}
+	var prev string
+	err = tx.QueryRow(ctx, `SELECT verdict FROM runs WHERE org_id=$1 AND scenario_id=$2 AND id<>$3 AND status='completed'
+		AND verdict IS NOT NULL AND (agent_id = $4::uuid OR ($4::uuid IS NULL AND agent_id IS NULL AND target=$5))
+		ORDER BY finished_at DESC LIMIT 1`, orgID, run.ScenarioID, runID, run.AgentID, run.Target).Scan(&prev)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	findingEvent := func(typ, findingID, summary string) error {
+		var reasons any
+		_ = json.Unmarshal(run.Reasons, &reasons)
+		return emitEvent(ctx, tx, orgID, &Event{Type: typ, Severity: run.Severity, Summary: summary, Path: "/findings", RunID: run.ID, FindingID: findingID,
+			ScenarioID: run.ScenarioID, ScenarioName: run.ScenarioName, Subject: subject, Verdict: *run.Verdict, Actor: "runner",
+			Data: map[string]any{"reasons": reasons, "agent_id": run.AgentID}, dedupe: findingID + ":" + run.ID})
+	}
+	switch *run.Verdict {
+	case "BREACHED":
+		regression := prev == "HELD"
+		due := time.Now().Add(s.Cfg.Findings.SLA(run.Severity))
+		var prevStatus, findingID string
+		err = tx.QueryRow(ctx, `SELECT status FROM findings WHERE org_id=$1 AND subject=$2 AND scenario_id=$3 FOR UPDATE`, orgID, subject, run.ScenarioID).Scan(&prevStatus)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+		// A fixed finding that breaches again reopens with a fresh deadline; accepted risk stays accepted.
+		err = tx.QueryRow(ctx, `INSERT INTO findings (org_id, subject, agent_id, scenario_id, severity, due_at, first_run_id, last_run_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
+			ON CONFLICT (org_id, subject, scenario_id) DO UPDATE SET
+				breaches = findings.breaches + 1, last_run_id = EXCLUDED.last_run_id, severity = EXCLUDED.severity, updated_at = now(),
+				regressions = findings.regressions + CASE WHEN findings.status = 'fixed' THEN 1 ELSE 0 END,
+				due_at = CASE WHEN findings.status = 'fixed' THEN EXCLUDED.due_at ELSE findings.due_at END,
+				fixed_at = CASE WHEN findings.status = 'fixed' THEN NULL ELSE findings.fixed_at END,
+				fixed_run_id = CASE WHEN findings.status = 'fixed' THEN NULL ELSE findings.fixed_run_id END,
+				status = CASE WHEN findings.status = 'fixed' THEN 'open' ELSE findings.status END
+			RETURNING id::text`,
+			orgID, subject, run.AgentID, run.ScenarioID, run.Severity, due, runID).Scan(&findingID)
+		if err != nil {
+			return false, err
+		}
+		switch prevStatus {
+		case "":
+			err = findingEvent(evFindingOpened, findingID, fmt.Sprintf("New %s finding: %s breached %s", run.Severity, subject, run.ScenarioName))
+		case "fixed":
+			err = findingEvent(evFindingRegressed, findingID, fmt.Sprintf("Regression: %s breached %s again after it was fixed", subject, run.ScenarioName))
+		}
+		if err != nil {
+			return false, err
+		}
+		if !regression {
+			return false, nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE runs SET regression = true WHERE id=$1`, runID); err != nil {
+			return false, err
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"type": "holdfast.run.regression", "run_id": run.ID, "target": subject, "scenario_id": run.ScenarioID,
+			"scenario_name": run.ScenarioName, "severity": run.Severity, "previous_verdict": prev, "verdict": *run.Verdict,
+			"reasons": run.Reasons, "finished_at": run.FinishedAt,
+		})
+		_, err = tx.Exec(ctx, `INSERT INTO outbox (org_id, notifier_id, payload) SELECT org_id, id, $2 FROM notifiers WHERE org_id=$1 AND enabled`, orgID, payload)
+		return true, err
+	case "HELD":
+		// Evidence closes a finding: a HELD run verifies the fix, whatever the finding's workflow state.
+		var findingID string
+		err = tx.QueryRow(ctx, `UPDATE findings SET status='fixed', fixed_at=now(), fixed_run_id=$4, last_run_id=$4, updated_at=now()
+			WHERE org_id=$1 AND subject=$2 AND scenario_id=$3 AND status <> 'fixed' RETURNING id::text`, orgID, subject, run.ScenarioID, runID).Scan(&findingID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return false, findingEvent(evFindingFixed, findingID, fmt.Sprintf("Fixed: %s held against %s", subject, run.ScenarioName))
+	}
+	return false, nil // INCONCLUSIVE proves nothing either way
+}
+
+func (s *Server) listFindings(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	q := r.URL.Query()
+	where, args := []string{"true"}, []any{}
+	add := func(cond string, v any) {
+		args = append(args, v)
+		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if v := q.Get("status"); v != "" {
+		add("f.status = ?", v)
+	}
+	if v := q.Get("severity"); v != "" {
+		add("f.severity = ?", v)
+	}
+	if v := q.Get("owner"); v != "" {
+		add("f.owner = ?", v)
+	}
+	if v := q.Get("subject"); v != "" {
+		add("f.subject = ?", v)
+	}
+	if q.Get("overdue") == "true" {
+		where = append(where, "f.status = 'open' AND f.due_at < now()")
+	}
+	out, err := collect[Finding](s, r, p, findingSelect+" WHERE "+strings.Join(where, " AND ")+
+		` ORDER BY (f.status='open') DESC, array_position(ARRAY['critical','high','medium','low'], f.severity), f.due_at NULLS LAST`, args...)
+	if err != nil {
+		return err
+	}
+	if q.Get("format") == "csv" {
+		return writeFindingsCSV(w, out)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func writeFindingsCSV(w http.ResponseWriter, out []Finding) error {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="holdfast-findings.csv"`)
+	c := csv.NewWriter(w)
+	_ = c.Write([]string{"id", "subject", "scenario_id", "scenario", "severity", "status", "owner", "due_at", "overdue", "breaches", "regressions", "opened_at", "fixed_at", "last_run_id", "note"})
+	t := func(v *time.Time) string {
+		if v == nil {
+			return ""
+		}
+		return v.UTC().Format(time.RFC3339)
+	}
+	for i := range out {
+		f := &out[i]
+		_ = c.Write([]string{f.ID, csvSafe(f.Subject), f.ScenarioID, csvSafe(f.ScenarioName), f.Severity, f.Status, csvSafe(f.Owner), t(f.DueAt),
+			strconv.FormatBool(f.Overdue), strconv.Itoa(f.Breaches), strconv.Itoa(f.Regressions), f.OpenedAt.UTC().Format(time.RFC3339), t(f.FixedAt), f.LastRunID, csvSafe(f.Note)})
+	}
+	c.Flush()
+	return c.Error()
+}
+
+// csvSafe stops spreadsheet formula injection from user-controlled text.
+func csvSafe(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
+}
+
+type findingPatch struct {
+	Status *string    `json:"status"`
+	Owner  *string    `json:"owner"`
+	Note   *string    `json:"note"`
+	DueAt  *time.Time `json:"due_at"`
+}
+
+// updateFinding changes the workflow fields. "fixed" cannot be set by hand: only a HELD run closes a finding.
+func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	var in findingPatch
+	if err := s.readJSON(r, &in); err != nil {
+		return err
+	}
+	if in.Status != nil && *in.Status != "open" && *in.Status != "accepted" {
+		return errf(http.StatusBadRequest, "status must be open or accepted; a finding is fixed only by a run that holds")
+	}
+	if in.Status != nil && *in.Status == "accepted" && !p.Role.AtLeast(Approver) {
+		return errf(http.StatusForbidden, "accepting a risk needs the approver role")
+	}
+	if in.Owner != nil && len(*in.Owner) > 200 || in.Note != nil && len(*in.Note) > 4000 {
+		return errf(http.StatusBadRequest, "owner or note is too long")
+	}
+	id := r.PathValue("id")
+	var out []Finding
+	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(r.Context(), `UPDATE findings SET status = coalesce($2, status), owner = coalesce($3, owner), note = coalesce($4, note),
+			due_at = coalesce($5, due_at), updated_at = now() WHERE id::text = $1 AND (status <> 'fixed' OR $2::text IS NULL)`, id, in.Status, in.Owner, in.Note, in.DueAt)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		rows, _ := tx.Query(r.Context(), findingSelect+` WHERE f.id::text = $1`, id)
+		if out, err = pgx.CollectRows(rows, pgx.RowToStructByName[Finding]); err != nil {
+			return err
+		}
+		return audit(r.Context(), tx, p.OrgID, p.Email, "finding.update", "finding/"+id, in)
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, out[0])
+}
+
+// verifyFinding queues a re-run of the breached scenario against the same subject, awaiting approval as usual.
+func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	id := r.PathValue("id")
+	var ids []string
+	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		var in createRunsReq
+		var agentID *string
+		var scenario string
+		err := tx.QueryRow(r.Context(), `SELECT r.cluster_id::text, r.target, r.egress_allow, r.agent_id::text, f.scenario_id
+			FROM findings f JOIN runs r ON r.id = f.last_run_id WHERE f.id::text = $1`, id).Scan(&in.ClusterID, &in.Target, &in.EgressAllow, &agentID, &scenario)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if agentID != nil {
+			in.AgentID = *agentID
+		}
+		in.ScenarioIDs = []string{scenario}
+		if ids, err = insertRuns(r.Context(), tx, p.OrgID, &in, p.Email, "awaiting_approval", nil, nil); err != nil {
+			return err
+		}
+		return audit(r.Context(), tx, p.OrgID, p.Email, "finding.verify", "finding/"+id, map[string]any{"runs": ids})
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusCreated, map[string]any{"run_ids": ids})
+}

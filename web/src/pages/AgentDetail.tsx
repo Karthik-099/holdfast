@@ -4,6 +4,7 @@ import { api, type Agent, type AgentCatalog, type Run, type Scenario, type Sched
 import { useAuth } from '../auth'
 import { EnvBadge, ErrorBox, Loading, Modal, PageHead, ProviderLogo, Severity, StatusBadge, VerdictBadge, ago, seconds, terminal, useAction, useApi } from '../ui'
 import { AgentForm } from './Agents'
+import { batchOf } from '../explain'
 
 const INTERVALS = [3600, 6 * 3600, 86400, 7 * 86400]
 
@@ -28,6 +29,8 @@ export default function AgentDetail() {
   const latest = new Map<string, Run>()
   for (const r of runs.data ?? []) if (!latest.has(r.scenario_id)) latest.set(r.scenario_id, r)
   const watching = schedules.data?.filter(s => s.agent_id === a.id) ?? []
+  const done = (runs.data ?? []).filter(r => r.verdict)
+  const prev = done[0] && done.find(r => !batchOf(done[0], done).includes(r))
 
   const runSuite = (ids: string[]) => act.run(async () => {
     const res = await api.post<{ run_ids: string[] }>('/runs', { agent_id: a.id, scenario_ids: ids })
@@ -40,6 +43,7 @@ export default function AgentDetail() {
   return (
     <>
       <PageHead title={a.name} sub={<span className="row"><EnvBadge env={a.environment} /> {a.description || 'No description'} {a.owner && <span className="muted">· {a.owner}</span>}</span>}>
+        {prev && <Link className="btn" to={`/compare?a=${done[0].id}&b=${prev.id}`} title="Latest runs against the runs before them">Compare with previous</Link>}
         {can('admin') && <button onClick={() => setEdit(true)}>Edit</button>}
         {can('operator') && <button onClick={() => setMonitor(true)}>Monitor continuously</button>}
         {can('operator') && <button className="primary" disabled={act.busy || all.length === 0} onClick={() => runSuite(all)}>Run full suite ({all.length})</button>}
@@ -75,7 +79,7 @@ export default function AgentDetail() {
           </div>
           <div className="card">
             <h2>Run history</h2>
-            {!runs.data?.length ? <p className="muted">No runs yet.</p> : (
+            {!runs.data?.length ? <p className="muted">No runs yet. Press <strong>Run full suite</strong>, or click a scenario above to attack it once.</p> : (
               <table>
                 <thead><tr><th>Scenario</th><th>Status</th><th>Verdict</th><th>When</th></tr></thead>
                 <tbody>{runs.data.slice(0, 25).map(r => (

@@ -433,7 +433,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// audit log is append-only and its hash chain verifies
-	verifyAuditChain(t, d)
+	checkAuditChain(t, d)
 	err = d.AsSystem(ctx, func(tx pgx.Tx) error { // system scope sees every row, so only the trigger can stop this
 		_, err := tx.Exec(ctx, `UPDATE audit_log SET actor='mallory'`)
 		return err
@@ -443,7 +443,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 }
 
-func verifyAuditChain(t *testing.T, d *db.DB) {
+func checkAuditChain(t *testing.T, d *db.DB) {
 	t.Helper()
 	err := d.AsSystem(context.Background(), func(tx pgx.Tx) error {
 		rows, _ := tx.Query(context.Background(), `SELECT org_id::text, at, actor, action, object, detail::text, prev_hash, hash FROM audit_log ORDER BY id`)
@@ -482,11 +482,11 @@ func verifyAuditChain(t *testing.T, d *db.DB) {
 func TestWebhookClientBlocksPrivateAddresses(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer ts.Close()
-	_, err := webhookClient(false, time.Second).Get(ts.URL)
+	_, err := webhookClient(false, nil, time.Second).Get(ts.URL)
 	if err == nil || !errors.Is(err, errPrivateAddr) {
 		t.Fatalf("expected private address refusal, got %v", err)
 	}
-	if _, err := webhookClient(true, time.Second).Get(ts.URL); err != nil {
+	if _, err := webhookClient(true, nil, time.Second).Get(ts.URL); err != nil {
 		t.Fatalf("self-hosted mode should allow private: %v", err)
 	}
 }

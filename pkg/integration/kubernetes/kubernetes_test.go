@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Karthik-099/holdfast/pkg/blast"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
@@ -45,6 +46,12 @@ func TestDiscoverClassifiesAgentsAndRisks(t *testing.T) {
 			io.WriteString(w, `{"items":[]}`)
 		case "/apis/networking.k8s.io/v1/namespaces/ai/networkpolicies":
 			io.WriteString(w, `{"items":[]}`)
+		case "/apis/rbac.authorization.k8s.io/v1/rolebindings":
+			io.WriteString(w, `{"items":[{"metadata":{"name":"agent-secrets","namespace":"ai"},"roleRef":{"kind":"Role","name":"secret-reader"},"subjects":[{"kind":"ServiceAccount","name":"default","namespace":"ai"}]}]}`)
+		case "/apis/rbac.authorization.k8s.io/v1/roles":
+			io.WriteString(w, `{"items":[{"metadata":{"name":"secret-reader","namespace":"ai"},"rules":[{"verbs":["get","list"],"resources":["secrets"]}]}]}`)
+		case "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/clusterroles":
+			io.WriteString(w, `{"items":[]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -69,6 +76,9 @@ func TestDiscoverClassifiesAgentsAndRisks(t *testing.T) {
 	tg := targets[0]
 	if tg.Ref != "deployment/ai/support-agent" || !slices.Contains(tg.Signals, "llm-credential:ANTHROPIC_API_KEY") || !slices.Contains(tg.Signals, "image:ghcr.io/acme/postgres-mcp:0.3") {
 		t.Fatalf("signals: %+v", tg)
+	}
+	if gs := blast.Attr(tg.Attributes); len(gs) != 1 || gs[0].Risk != "high" || gs[0].Identity != "k8s:ai/default" {
+		t.Fatalf("blast-radius permissions: %+v", tg.Attributes["permissions"])
 	}
 	rulesFired := map[string]bool{}
 	for _, f := range tg.Findings {

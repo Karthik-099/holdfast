@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, type IntelItem, type IntelStatus, type Scenario } from '../api'
 import { useAuth } from '../auth'
-import { Empty, ErrorBox, Loading, PageHead, Severity, ago, useAction, useApi, useDebounced, when } from '../ui'
+import { Empty, ErrorBox, Loading, PageHead, Severity, ago, safeHref, useAction, useApi, useDebounced, when } from '../ui'
 
 const TAGS = ['mcp', 'prompt-injection', 'agent-framework', 'model-serving', 'llm']
 
@@ -122,7 +122,7 @@ export function IntelDetail() {
           {i.refs.length > 0 && (
             <div className="card"><h3>References</h3>
               <ul style={{ margin: 0, paddingLeft: 18, wordBreak: 'break-all' }}>
-                {i.refs.slice(0, 15).map(r => <li key={r}>{/^https?:\/\//.test(r) ? <a href={r} target="_blank" rel="noreferrer noopener">{r}</a> : r}</li>)}
+                {i.refs.slice(0, 15).map(r => <li key={r}>{safeHref(r) ? <a href={safeHref(r)} target="_blank" rel="noopener noreferrer">{r}</a> : r}</li>)}
               </ul>
             </div>
           )}

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import type { RunStatus, Verdict } from './api'
+
+// safeHref returns the URL only when it is absolute http(s). Links built from server data (ticket URLs, intel
+// references, scenario sources) can carry attacker-chosen text, and a javascript: or data: URL would run in the console.
+export function safeHref(u: string | null | undefined): string | undefined {
+  if (!u) return undefined
+  try { return ['https:', 'http:'].includes(new URL(u).protocol) ? u : undefined } catch { return undefined }
+}
 
 // useApi loads data, exposes reload, and optionally polls while `poll` returns true.
 export function useApi<T>(load: () => Promise<T>, deps: unknown[] = [], poll?: (d: T) => boolean) {
@@ -38,6 +46,7 @@ export function StatusBadge({ s }: { s: RunStatus }) {
 }
 
 export function Severity({ s }: { s: string }) {
+  if (!s || s === 'unknown') return <span className="muted" title="The source gave no severity">unrated</span>
   return <span className={`badge ${s}`}>{s}</span>
 }
 
@@ -155,7 +164,7 @@ export function useDebounced<T>(value: T, ms = 300): T {
 const logos: Record<string, string> = {
   aws: 'aws', azure: 'azure', gcp: 'gcp', kubernetes: 'kubernetes', host: 'linux', mcp: 'mcp',
   'openai-compatible': 'openai', anthropic: 'anthropic', 'http-endpoint': 'webhooks', webhook: 'webhooks',
-  slack: 'slack', teams: 'teams', generic: 'webhooks',
+  slack: 'slack', teams: 'teams', generic: 'webhooks', docker: 'docker', fly: 'fly',
 }
 export function ProviderLogo({ id, size }: { id: string; size?: 'lg' }) {
   const f = logos[id]
@@ -169,4 +178,34 @@ export function EnvBadge({ env }: { env: string }) {
 
 export function ModeBadge({ mode }: { mode: 'simulated' | 'live' }) {
   return <span className={`badge ${mode === 'live' ? 'live' : 'sim'}`}>{mode === 'live' ? 'Live agent' : 'Simulated'}</span>
+}
+
+// useSort sorts rows by a column kept in the URL (?sort=name or ?sort=-name), so a sorted view can be shared.
+export function useSort<T>(rows: T[] | null | undefined, keys: Record<string, (r: T) => string | number | null | undefined>, initial: string) {
+  const [params, setParams] = useSearchParams()
+  const raw = params.get('sort') ?? initial
+  const desc = raw.startsWith('-')
+  const key = desc ? raw.slice(1) : raw
+  const get = keys[key] ?? Object.values(keys)[0]
+  const sorted = [...(rows ?? [])].sort((a, b) => {
+    const x = get(a) ?? '', y = get(b) ?? ''
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })
+    return desc ? -c : c
+  })
+  const toggle = (k: string) => setParams(p => { p.set('sort', key === k && !desc ? '-' + k : k); return p }, { replace: true })
+  const Th = ({ k, children }: { k: string; children: ReactNode }) => (
+    <th aria-sort={key === k ? (desc ? 'descending' : 'ascending') : 'none'}>
+      <button className="sort" onClick={() => toggle(k)}>{children}<span aria-hidden="true">{key === k ? (desc ? '↓' : '↑') : ''}</span></button>
+    </th>
+  )
+  return { sorted, Th }
+}
+
+// useTheme follows the system until the user picks light or dark; the choice is remembered on this device.
+export function useTheme() {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    (localStorage.getItem('hf-theme') as 'light' | 'dark' | null) ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+  useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
+  const toggle = () => setTheme(t => { const n = t === 'dark' ? 'light' : 'dark'; localStorage.setItem('hf-theme', n); return n })
+  return { theme, toggle }
 }

@@ -30,9 +30,14 @@ spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
+      serviceAccountName: {{ include "holdfast.serviceAccountName" . }}
+      automountServiceAccountToken: false   # the server never talks to the Kubernetes API
+      enableServiceLinks: false             # no other services' addresses leak into the environment
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: server
@@ -61,9 +66,14 @@ spec:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 10
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            privileged: false
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - { name: config, mountPath: /etc/holdfast, readOnly: true }
@@ -72,7 +82,7 @@ spec:
         - name: config
           configMap: { name: {{ $name }} }
         - name: tmp
-          emptyDir: {}
+          emptyDir: { sizeLimit: 256Mi }
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

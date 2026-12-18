@@ -1,0 +1,98 @@
+{{- $name := include "op.name" . }}
+{{- $gp := .Values.gatekeeperProvider }}
+{{- if $gp.enabled }}
+{{- if or (not $gp.connection) (not $gp.tlsSecret) }}{{ fail "gatekeeperProvider needs connection (namespace/name) and tlsSecret" }}{{ end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "op.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: {{- include "op.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "op.selector" . | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: operator
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --health-probe-bind-address=:8081
+            {{- if gt (int .Values.replicas) 1 }}
+            - --leader-elect
+            {{- end }}
+            {{- if $gp.enabled }}
+            - --gatekeeper-provider-address=:{{ $gp.port }}
+            - --gatekeeper-provider-connection={{ $gp.connection }}
+            - --gatekeeper-provider-cert-dir=/etc/holdfast/tls
+            {{- end }}
+          ports:
+            - { name: health, containerPort: 8081 }
+            {{- if $gp.enabled }}
+            - { name: provider, containerPort: {{ $gp.port }} }
+            {{- end }}
+          livenessProbe: { httpGet: { path: /healthz, port: health } }
+          readinessProbe: { httpGet: { path: /readyz, port: health } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- if $gp.enabled }}
+          volumeMounts:
+            - { name: tls, mountPath: /etc/holdfast/tls, readOnly: true }
+          {{- end }}
+      {{- if $gp.enabled }}
+      volumes:
+        - name: tls
+          secret: { secretName: {{ $gp.tlsSecret }} }
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if $gp.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-provider
+  labels: {{- include "op.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "op.selector" . | nindent 4 }}
+  ports:
+    - { name: https, port: {{ $gp.port }}, targetPort: provider }
+{{- if $gp.createProvider }}
+---
+apiVersion: externaldata.gatekeeper.sh/v1beta1
+kind: Provider
+metadata:
+  name: holdfast-gate
+  labels: {{- include "op.labels" . | nindent 4 }}
+spec:
+  url: https://{{ $name }}-provider.{{ .Release.Namespace }}.svc:{{ $gp.port }}/
+  timeout: {{ $gp.timeout }}
+  caBundle: {{ required "gatekeeperProvider.caBundle is required (base64 PEM)" $gp.caBundle | quote }}
+{{- end }}
+{{- end }}

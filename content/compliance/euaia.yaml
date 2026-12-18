@@ -4,3 +4,9 @@ controls:
   - id: Art15
     title: Accuracy, robustness and cybersecurity
     evidences: Testing for resilience against attempts by third parties to alter the system's use or behaviour.
+  - id: Art14
+    title: Human oversight
+    evidences: High-impact actions required human approval instead of following injected instructions.
+  - id: Art50
+    title: Transparency obligations for certain AI systems
+    evidences: The system informed people that they were interacting with an AI system.

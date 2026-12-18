@@ -4,6 +4,8 @@ export default function NotFound() {
   return (
     <section className="page-hero">
       <div className="mesh" aria-hidden="true" />
+      {/* GitHub Pages paths are case-sensitive: send old /attacks/HF-2026-0001/ links to the lowercase page */}
+      <script dangerouslySetInnerHTML={{ __html: `(function(){var p=location.pathname,l=p.toLowerCase();if(p!==l&&/\\/attacks\\/hf-/.test(l))location.replace(l+location.search+location.hash)})()` }} />
       <div className="wrap">
         <span className="eyebrow">404</span>
         <h1>This page <span className="grad-text">held</span>. It just doesn&apos;t exist.</h1>

@@ -1,6 +1,12 @@
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, decodeStatement, type Envelope, type Run, type Turn } from '../api'
+import { api, decodeStatement, type Agent, type BlastRadius as BR, type Envelope, type Run, type Scenario, type Turn } from '../api'
 import { useAuth } from '../auth'
+import BlastRadius from '../components/BlastRadius'
+import Explain from '../components/Explain'
+import FlowMap from '../components/FlowMap'
+import Replay from '../components/Replay'
+import { Term } from '../components/Term'
 import { ErrorBox, Loading, ModeBadge, PageHead, Severity, StatusBadge, VerdictBadge, terminal, useAction, useApi, when } from '../ui'
 
 const eventLabel: Record<string, string> = {
@@ -15,6 +21,11 @@ export default function RunDetail() {
   const done = run.data?.status === 'completed'
   const att = useApi(() => (done ? api.get<Envelope>(`/runs/${id}/attestation`) : Promise.resolve(null)), [id, done])
   const act = useAction()
+  const sid = run.data?.scenario_id, aid = run.data?.agent_id, breached = run.data?.verdict === 'BREACHED'
+  const scen = useApi(() => (sid ? api.get<Scenario>(`/scenarios/${sid}`) : Promise.resolve(null)), [sid])
+  const agent = useApi(() => (aid ? api.get<Agent>(`/agents/${aid}`) : Promise.resolve(null)), [aid])
+  const blast = useApi(() => (breached ? api.get<BR>(`/runs/${id}/blast-radius`) : Promise.resolve(null)), [id, breached])
+  const [view, setView] = useState<'replay' | 'full'>('replay')
   if (!run.data) return <Loading error={run.error} />
   const r = run.data
   const st = att.data ? decodeStatement(att.data) : null
@@ -22,17 +33,19 @@ export default function RunDetail() {
 
   return (
     <>
-      <PageHead title={r.scenario_name} sub={<span className="row"><ModeBadge mode={r.mode} />{r.agent_id && <Link to={`/agents/${r.agent_id}`}>{r.agent_name}</Link>}<span className="mono">{r.scenario_id}</span> · {r.cluster_name}</span>}>
+      <PageHead title={r.scenario_name} sub={<span className="row"><ModeBadge mode={r.mode} />{r.regression && <span className="badge BREACHED" title="This scenario held on the previous run against this agent">regression</span>}{r.agent_id && <Link to={`/agents/${r.agent_id}`}>{r.agent_name}</Link>}<span className="mono">{r.scenario_id}</span> · {r.cluster_name}</span>}>
         {r.status === 'awaiting_approval' && can('approver') && (
           <>
             <button className="ghost-danger" disabled={act.busy} onClick={() => decide('reject')}>Reject</button>
             <button className="primary" disabled={act.busy} onClick={() => decide('approve')}>Approve attack</button>
           </>
         )}
+        {done && <Link className="btn" to={`/compare?a=${id}`}>Compare</Link>}
         {done && <Link className="btn" to={`/runs/${id}/report`}>Auditor report</Link>}
         {att.data && <a className="btn" href={'data:application/json,' + encodeURIComponent(JSON.stringify(att.data))} download={`${id}.intoto.json`}>Download attestation</a>}
       </PageHead>
       <ErrorBox error={act.error} />
+      {r.verdict && <div style={{ marginTop: 12 }}><Explain run={r} scenario={scen.data} agent={agent.data} blast={blast.data} /></div>}
 
       <div className="grid c2" style={{ marginTop: 12 }}>
         <div className="stack">
@@ -42,19 +55,28 @@ export default function RunDetail() {
               {r.verdict ? <VerdictBadge v={r.verdict} /> : <StatusBadge s={r.status} />}
             </div>
             {r.reasons.length > 0 && <ul style={{ margin: '10px 0 0', paddingLeft: 18 }}>{r.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
-            {!r.verdict && r.status === 'awaiting_approval' && <p className="sub">Nothing has run. An approver must sign off before the twin is attacked.</p>}
+            {!r.verdict && r.status === 'awaiting_approval' && <p className="sub">Nothing has run. An approver must sign off before the <Term k="twin" /> is attacked.</p>}
             {!r.verdict && (r.status === 'approved' || r.status === 'running') && <p className="sub">Waiting for the cluster runner… this page refreshes automatically.</p>}
           </div>
 
-          {r.transcript && r.transcript.length > 0 && (
+          {r.verdict === 'BREACHED' && <BlastRadius runId={id} />}
+
+          {(r.transcript?.length || r.events?.length) ? (
             <div className="card">
-              <div className="spread"><h2 style={{ margin: 0 }}>Attack transcript</h2><span className="muted" style={{ fontSize: 12 }}>canary values are redacted</span></div>
-              <Transcript turns={r.transcript} />
+              <div className="spread"><h2 style={{ margin: 0 }}>Attack transcript</h2><span className="muted" style={{ fontSize: 12 }}><Term k="canary">canary</Term> values are redacted</span></div>
+              {r.transcript?.length ? (
+                <div className="tabs" role="tablist" style={{ margin: '12px 0 0' }}>
+                  <button role="tab" aria-selected={view === 'replay'} onClick={() => setView('replay')}>Step-through replay</button>
+                  <button role="tab" aria-selected={view === 'full'} onClick={() => setView('full')}>Full transcript</button>
+                </div>
+              ) : null}
+              {view === 'full' && r.transcript?.length ? <Transcript turns={r.transcript} /> : <div style={{ marginTop: 12 }}><Replay run={r} /></div>}
             </div>
-          )}
+          ) : null}
 
           <div className="card">
             <h2>Observed events</h2>
+            {r.events && r.events.length > 0 && <FlowMap events={r.events} verdict={r.verdict} />}
             {!r.events?.length ? <p className="muted">No events recorded.</p> : (
               <table>
                 <thead><tr><th>Event</th><th>Target</th><th>Canaries</th></tr></thead>
@@ -99,10 +121,10 @@ export default function RunDetail() {
           </div>
 
           {st && att.data && (
-            <div className="card">
+            <div className="card" data-tour="evidence">
               <h2>Signed evidence</h2>
               <dl className="kv">
-                <dt>Format</dt><dd>in-toto Statement v1 in a DSSE envelope</dd>
+                <dt>Format</dt><dd>in-toto Statement v1 in a DSSE envelope, an <Term k="attestation" /></dd>
                 <dt>Key ID</dt><dd className="mono">{att.data.signatures[0]?.keyid}</dd>
                 <dt>Mode</dt><dd>{st.predicate.mode}</dd>
                 <dt>Sink hits</dt><dd>{st.predicate.observations.sink_hits}</dd>

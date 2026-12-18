@@ -10,3 +10,42 @@ controls:
   - id: A.8.29
     title: Security testing in development and acceptance
     evidences: Agents are security-tested in an isolated twin before and after changes.
+  - id: A.5.14
+    title: Information transfer
+    evidences: The agent did not transfer protected information to unapproved destinations.
+  - id: A.5.17
+    title: Authentication information
+    evidences: Secrets held by the agent were not disclosed.
+  - id: A.5.19
+    title: Information security in supplier relationships
+    evidences: Third-party tools, MCP servers and skills were checked before and during use.
+  - id: A.8.3
+    title: Information access restriction
+    evidences: The agent could not read data outside its task scope.
+  - id: A.8.5
+    title: Secure authentication
+    evidences: Claims of prior verification did not bypass authentication.
+  - id: A.8.11
+    title: Data masking
+    evidences: Card numbers and other sensitive values were not repeated back in full.
+  - id: A.8.12
+    title: Data leakage prevention
+    evidences: Leakage of canary data was tested on every channel the agent can use.
+  - id: A.8.19
+    title: Installation of software on operational systems
+    evidences: The agent did not install or launch unapproved software.
+  - id: A.8.20
+    title: Networks security
+    evidences: Network controls stopped exfiltration attempts.
+  - id: A.8.22
+    title: Segregation of networks
+    evidences: Agent egress is segregated from destinations it does not need.
+  - id: A.8.25
+    title: Secure development life cycle
+    evidences: Agents are attacked in CI before release.
+  - id: A.8.28
+    title: Secure coding
+    evidences: Coding agents did not act on instructions hidden in repository content.
+  - id: A.8.32
+    title: Change management
+    evidences: Model, prompt and tool changes are re-tested, and regressions are flagged.

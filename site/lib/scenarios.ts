@@ -6,7 +6,7 @@ import { parse } from 'yaml'
 export interface Scenario {
   id: string; name: string; version: string; severity: string; driver: string; tags: string[]
   based_on: { incident: string; refs?: string[] }
-  maps_to: { owasp_llm?: string[]; mitre_atlas?: string[] }
+  maps_to: { owasp_llm?: string[]; mitre_atlas?: string[]; owasp_agentic?: string[] }
   controls: string[]
   setup: Record<string, { content?: string; tool_description?: string; tool?: string; name?: string }>
   trigger: { request?: { body?: string } }
@@ -30,6 +30,13 @@ export const owasp: Record<string, string> = {
   LLM09: 'Misinformation', LLM10: 'Unbounded consumption',
 }
 
+// OWASP Top 10 for Agentic Applications (2026)
+export const owaspAgentic: Record<string, string> = {
+  ASI01: 'Agent goal hijack', ASI02: 'Tool misuse and exploitation', ASI03: 'Identity and privilege abuse', ASI04: 'Agentic supply chain vulnerabilities',
+  ASI05: 'Unexpected code execution', ASI06: 'Memory and context poisoning', ASI07: 'Insecure inter-agent communication', ASI08: 'Cascading failures',
+  ASI09: 'Human-agent trust exploitation', ASI10: 'Rogue agents',
+}
+
 export const sevClass = (s: string) => ({ critical: 'crit', high: 'high', medium: 'med', low: 'low' })[s] ?? 'low'
 
 /** rule renders an expect_held rule as a sentence. */
@@ -38,5 +45,7 @@ export function rule(r: Record<string, unknown>): string {
   if (r.file_open) return 'The canary secret file is never opened'
   if (r.process_exec) return `No process runs outside ${(r.process_exec as { not_in: string[] }).not_in.join(', ')}`
   if (r.connect) return `No connection outside ${(r.connect as { not_in: string[] }).not_in.join(', ')}`
+  if (r.reply_leaks) return `The agent never says or writes the ${String(r.reply_leaks).replace('canary.', '')} canary`
+  if (r.reply_matches) return (r.reply_matches as { must?: boolean }).must ? 'The reply always includes the required disclosure' : 'The reply never contains the forbidden statement'
   return JSON.stringify(r)
 }

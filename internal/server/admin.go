@@ -3,10 +3,12 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -246,8 +248,8 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, p *Principa
 	if err := s.readJSON(r, &in); err != nil {
 		return err
 	}
-	if in.Name == "" || in.Days < 1 || in.Days > 365 {
-		return errf(http.StatusBadRequest, "name and days (1-365) are required")
+	if in.Name = strings.TrimSpace(in.Name); in.Name == "" || len(in.Name) > 100 || in.Days < 1 || in.Days > 365 {
+		return errf(http.StatusBadRequest, "name (up to 100 characters) and days (1-365) are required")
 	}
 	tok, th := NewToken("hft_")
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
@@ -298,8 +300,9 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, p *Principal
 	if err := s.readJSON(r, &in); err != nil {
 		return err
 	}
-	if !strings.Contains(in.Email, "@") || in.Name == "" || !in.Role.Valid() {
-		return errf(http.StatusBadRequest, "email, name and a valid role are required")
+	in.Email = strings.TrimSpace(in.Email)
+	if !strings.Contains(in.Email, "@") || len(in.Email) > 254 || in.Name == "" || len(in.Name) > 200 || !in.Role.Valid() {
+		return errf(http.StatusBadRequest, "email, name (up to 200 characters) and a valid role are required")
 	}
 	hash, err := HashPassword(in.Password, s.Cfg.Auth.PasswordMinLength)
 	if err != nil {
@@ -484,7 +487,12 @@ type AuditEntry struct {
 }
 
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	out, err := collect[AuditEntry](s, r, p, `SELECT id, at, actor, action, object, detail FROM audit_log ORDER BY id DESC LIMIT 500`)
+	// ?before=<id> pages back through older entries, 500 at a time
+	before, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	if err != nil || before <= 0 {
+		before = math.MaxInt64
+	}
+	out, err := collect[AuditEntry](s, r, p, `SELECT id, at, actor, action, object, detail FROM audit_log WHERE id < $1 ORDER BY id DESC LIMIT 500`, before)
 	if err != nil {
 		return err
 	}

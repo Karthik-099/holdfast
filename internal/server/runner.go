@@ -134,6 +134,7 @@ func (s *Server) lease(ctx context.Context, id *runnerIdentity) (*runnerapi.Job,
 		if err != nil {
 			return err
 		}
+		j.LeaseSeconds = int(s.Cfg.Runner.LeaseTTL.D().Seconds())
 		if agentID != "" {
 			if j.Live, err = s.liveJob(ctx, tx, agentID); err != nil {
 				return err
@@ -143,6 +144,32 @@ func (s *Server) lease(ctx context.Context, id *runnerIdentity) (*runnerapi.Job,
 		return nil
 	})
 	return job, err
+}
+
+// runnerHeartbeat extends the lease of a run the runner is still executing (adaptive runs can outlast one lease).
+// A runner whose lease was handed to someone else gets 409 and abandons its run.
+func (s *Server) runnerHeartbeat(w http.ResponseWriter, r *http.Request) error {
+	id, err := s.runnerAuth(r, "")
+	if err != nil {
+		return err
+	}
+	var in runnerapi.Heartbeat
+	if err := s.readJSON(r, &in); err != nil {
+		return err
+	}
+	return s.DB.InOrg(r.Context(), id.OrgID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(r.Context(), `UPDATE runs SET lease_until=now()+$4::interval
+			WHERE id=$1 AND cluster_id=$2 AND status='running' AND attempts=$3`,
+			r.PathValue("id"), id.ClusterID, in.Attempt, s.Cfg.Runner.LeaseTTL.D().String())
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errf(http.StatusConflict, "lease lost")
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
 }
 
 func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
@@ -205,7 +232,11 @@ func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
 		if err := enqueueNotifications(r.Context(), tx, id.OrgID, runID); err != nil {
 			return err
 		}
-		return audit(r.Context(), tx, id.OrgID, "runner:"+id.ClusterName, "run.complete", "run/"+runID, map[string]string{"verdict": p.Verdict})
+		regression, err := s.trackFinding(r.Context(), tx, id.OrgID, runID)
+		if err != nil {
+			return err
+		}
+		return audit(r.Context(), tx, id.OrgID, "runner:"+id.ClusterName, "run.complete", "run/"+runID, map[string]any{"verdict": p.Verdict, "regression": regression})
 	})
 	if err != nil {
 		return err

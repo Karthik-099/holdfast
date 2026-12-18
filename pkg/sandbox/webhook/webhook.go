@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/Karthik-099/holdfast/pkg/integration"
+	"github.com/Karthik-099/holdfast/pkg/netguard"
 	"github.com/Karthik-099/holdfast/pkg/sandbox"
 )
 
@@ -146,7 +147,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	if err != nil {
 		return nil, err
 	}
-	c := &client{http: &http.Client{Timeout: timeout}, token: env.Get("token", ""), secret: env.Get("signing_secret", "")}
+	c := &client{http: netguard.Client(timeout), token: env.Get("token", ""), secret: env.Get("signing_secret", "")}
 
 	body, err := json.Marshal(map[string]any{
 		"run_id":             req.RunID,

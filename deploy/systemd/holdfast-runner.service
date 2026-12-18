@@ -21,23 +21,40 @@ RestartSec=5s
 StateDirectory=holdfast
 StateDirectoryMode=0700
 
-# hardening: the runner needs outbound HTTPS and its state directory, nothing else
+# hardening: the runner needs outbound HTTPS and its state directory, nothing else.
+# Check with: systemd-analyze security holdfast-runner   (aim: exposure below 2.0, "OK")
+UMask=0077
 NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
+DevicePolicy=closed
+PrivateUsers=true
+ProtectHostname=true
+ProtectClock=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
+ProtectProc=invisible
+ProcSubset=pid
+KeyringMode=private
+RemoveIPC=true
 RestrictSUIDSGID=true
 RestrictNamespaces=true
+RestrictRealtime=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @cpu-emulation @obsolete
+SystemCallErrorNumber=EPERM
+# a runaway attack run cannot fork-bomb the VM
+TasksMax=512
 
 [Install]
 WantedBy=multi-user.target

@@ -8,12 +8,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // workers run on every replica. FOR UPDATE SKIP LOCKED makes them cooperate without leader election:
@@ -59,6 +60,9 @@ func (s *Server) workers(ctx context.Context) {
 		case <-out.C:
 			if err := s.DeliverOutbox(ctx); err != nil {
 				s.Log.Error("outbox", "err", err)
+			}
+			if err := s.DeliverConnectors(ctx); err != nil {
+				s.Log.Error("connector outbox", "err", err)
 			}
 		}
 	}
@@ -118,9 +122,19 @@ func enqueueNotifications(ctx context.Context, tx pgx.Tx, orgID, runID string) e
 		"scenario_name": run.ScenarioName, "severity": run.Severity, "target": run.Target, "verdict": run.Verdict,
 		"reasons": run.Reasons, "finished_at": run.FinishedAt,
 	})
-	_, err = tx.Exec(ctx, `INSERT INTO outbox (org_id, notifier_id, payload)
-		SELECT org_id, id, $2 FROM notifiers WHERE org_id=$1 AND enabled AND (NOT only_breaches OR $3 = 'BREACHED')`, orgID, payload, *run.Verdict)
-	return err
+	if _, err = tx.Exec(ctx, `INSERT INTO outbox (org_id, notifier_id, payload)
+		SELECT org_id, id, $2 FROM notifiers WHERE org_id=$1 AND enabled AND (NOT only_breaches OR $3 = 'BREACHED')`, orgID, payload, *run.Verdict); err != nil {
+		return err
+	}
+	subject := run.Target
+	if run.AgentName != nil && *run.AgentName != "" {
+		subject = *run.AgentName
+	}
+	var reasons any
+	_ = json.Unmarshal(run.Reasons, &reasons)
+	return emitEvent(ctx, tx, orgID, &Event{Type: evRunCompleted, Severity: run.Severity, Summary: fmt.Sprintf("%s against %s: %s", run.ScenarioName, subject, *run.Verdict),
+		Path: "/runs/" + run.ID, RunID: run.ID, ScenarioID: run.ScenarioID, ScenarioName: run.ScenarioName, Subject: subject, Verdict: *run.Verdict,
+		Actor: "runner:" + run.ClusterName, Data: map[string]any{"reasons": reasons, "mode": run.Mode, "cluster": run.ClusterName}})
 }
 
 // DeliverOutbox posts pending notifications. At-least-once: receivers dedupe on the Holdfast-Delivery header.
@@ -179,23 +193,75 @@ func (s *Server) post(ctx context.Context, url string, id int64, body []byte) er
 
 var errPrivateAddr = errors.New("webhook destination resolves to a private or loopback address")
 
+// Destinations refused even when private networks are allowed: cloud metadata services and other link-local
+// addresses hand out credentials, never host a webhook.
+var alwaysBlocked = []netip.Prefix{
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("fd00:ec2::/64"), // AWS IMDS over IPv6
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("::/128"),
+}
+
+// Non-public ranges the net/netip predicates do not cover, or that embed an IPv4 address an attacker chooses.
+var specialPurpose = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),   // carrier-grade NAT, often the cluster network
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, includes broadcast
+	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64: would reach any IPv4, private included
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),     // 6to4
+	netip.MustParsePrefix("2001::/32"),     // Teredo
+	netip.MustParsePrefix("2001:db8::/32"), // documentation
+}
+
+func inAny(ip netip.Addr, ps []netip.Prefix) bool {
+	for _, p := range ps {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// blockedAddr decides whether an outbound connection to ip is refused. allowPrivate opens every private range;
+// allowed opens only the listed ones. Link-local and metadata addresses are refused regardless.
+func blockedAddr(ip netip.Addr, allowPrivate bool, allowed []netip.Prefix) bool {
+	ip = ip.Unmap().WithZone("")
+	if !ip.IsValid() || inAny(ip, alwaysBlocked) || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() {
+		return true
+	}
+	if allowPrivate || inAny(ip, allowed) {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsMulticast() || inAny(ip, specialPurpose)
+}
+
 // webhookClient refuses private, loopback and link-local destinations at connect time, after DNS resolution,
 // so a tenant cannot point a webhook at the control plane's internal network (SSRF), including via DNS rebinding.
-func webhookClient(allowPrivate bool, timeout time.Duration) *http.Client {
-	d := &net.Dialer{Timeout: timeout}
-	if !allowPrivate {
-		d.Control = func(network, address string, _ syscall.RawConn) error {
-			host, _, _ := net.SplitHostPort(address)
-			ip := net.ParseIP(host)
-			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
-				return errPrivateAddr
-			}
-			return nil
+// Redirects are never followed and no proxy is used, so the checked address is the one connected to.
+func webhookClient(allowPrivate bool, allowedCIDRs []string, timeout time.Duration) *http.Client {
+	var allowed []netip.Prefix
+	for _, c := range allowedCIDRs {
+		if p, err := netip.ParsePrefix(strings.TrimSpace(c)); err == nil { // validated in config
+			allowed = append(allowed, p.Masked())
 		}
+	}
+	d := &net.Dialer{Timeout: timeout}
+	d.Control = func(network, address string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil || blockedAddr(ap.Addr(), allowPrivate, allowed) {
+			return errPrivateAddr
+		}
+		return nil
 	}
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     &http.Transport{DialContext: d.DialContext, Proxy: nil, TLSHandshakeTimeout: timeout},
+		Transport:     &http.Transport{DialContext: d.DialContext, Proxy: nil, TLSHandshakeTimeout: timeout, MaxResponseHeaderBytes: 64 << 10},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -214,11 +280,11 @@ func (s *Server) RunBootstrap(ctx context.Context) error {
 			if len(b.AdminPassword) < s.Cfg.Auth.PasswordMinLength {
 				return fmt.Errorf("HOLDFAST_ADMIN_PASSWORD must be at least %d characters", s.Cfg.Auth.PasswordMinLength)
 			}
-			hash, _ := bcrypt.GenerateFromPassword([]byte(b.AdminPassword), bcrypt.DefaultCost)
+			hash := argonHash(b.AdminPassword)
 			if err := tx.QueryRow(ctx, `INSERT INTO orgs (name) VALUES ($1) RETURNING id`, b.OrgName).Scan(&orgID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO users (org_id, email, name, password_hash, role) VALUES ($1,$2,'Admin',$3,'admin')`, orgID, b.AdminEmail, string(hash)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO users (org_id, email, name, password_hash, role) VALUES ($1,$2,'Admin',$3,'admin')`, orgID, b.AdminEmail, hash); err != nil {
 				return err
 			}
 			if err := audit(ctx, tx, orgID, "bootstrap", "org.create", "org/"+orgID, map[string]string{"admin": b.AdminEmail}); err != nil {

@@ -1,0 +1,16 @@
+# pre-commit hooks for Holdfast (https://pre-commit.com). The holdfast CLI must be on PATH:
+#   curl -fsSL https://raw.githubusercontent.com/Karthik-099/holdfast/main/install.sh | sh
+#
+# .pre-commit-config.yaml:
+#   repos:
+#     - repo: https://github.com/Karthik-099/holdfast
+#       rev: v0.x.y
+#       hooks:
+#         - id: holdfast-scan
+#           # args: [--fail-on, critical]
+- id: holdfast-scan
+  name: holdfast scan (AI agent config risks)
+  description: Offline scan of MCP configs, Claude Code / Cursor / Gemini settings, rules files and AI CI workflows; fails on high or critical findings.
+  entry: holdfast scan --fail-on high
+  language: system
+  pass_filenames: false

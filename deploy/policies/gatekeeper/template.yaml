@@ -1,0 +1,55 @@
+# OPA Gatekeeper: refuse agent workloads that Holdfast's deployment gate refuses, through the holdfast-gate external
+# data provider (see provider.yaml). A workload names its agent with the holdfast.dev/agent label, or by its name.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: holdfastgate
+  annotations:
+    description: Blocks agent workloads with open Holdfast findings at or above the control plane's gate.block_severity.
+spec:
+  crd:
+    spec:
+      names:
+        kind: HoldfastGate
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package holdfastgate
+
+        agent = n {
+          n := input.review.object.metadata.labels["holdfast.dev/agent"]
+        } else = n {
+          n := input.review.object.metadata.name
+        }
+
+        gate = external_data({"provider": "holdfast-gate", "keys": [agent]})
+
+        # fail closed: an unreachable gate is a refusal (use enforcementAction: warn to fail open)
+        violation[{"msg": msg}] {
+          count(gate.system_error) > 0
+          msg := sprintf("Holdfast gate unavailable: %v", [gate.system_error])
+        }
+
+        violation[{"msg": msg}] {
+          e := gate.errors[_]
+          msg := sprintf("Holdfast gate error for agent %v: %v", [e[0], e[1]])
+        }
+
+        violation[{"msg": msg}] {
+          r := gate.responses[_]
+          r[1].allowed == false
+          msg := sprintf("Holdfast gate refuses agent %v: %v", [r[0], concat("; ", r[1].reasons)])
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: HoldfastGate
+metadata:
+  name: holdfast-gate
+spec:
+  enforcementAction: deny
+  match:
+    kinds:
+      - apiGroups: [apps]
+        kinds: [Deployment, StatefulSet]
+    namespaceSelector:
+      matchLabels: { holdfast.dev/gate: enabled }

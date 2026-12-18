@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { api, getMeta, type Cluster, type Meta } from '../api'
 import { useAuth } from '../auth'
-import { Empty, ErrorBox, Loading, Modal, PageHead, Secret, ago, useAction, useApi } from '../ui'
+import { Empty, ErrorBox, Loading, Modal, PageHead, Secret, ago, safeHref, useAction, useApi } from '../ui'
 
 export default function Clusters() {
   const { can } = useAuth()
@@ -18,7 +18,7 @@ export default function Clusters() {
       </PageHead>
       {open && <AddCluster onClose={() => { setOpen(false); list.reload() }} />}
       <ErrorBox error={act.error} />
-      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>No clusters yet. Add one and install the runner with Helm.</Empty> : (
+      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty><h2>No runner clusters yet</h2><p>The runner lives inside your network, makes only outbound calls, and does the attacking. Press <strong>Add cluster</strong> above, then install it with the Helm command shown.</p></Empty> : (
         <div className="table-wrap">
           <table>
             <thead><tr><th>Name</th><th>Status</th><th>Runner</th><th>Last seen</th><th>Enrolled</th><th></th></tr></thead>
@@ -83,7 +83,7 @@ sudo install -m 0755 holdfast-runner /usr/local/bin/
 sudo mkdir -p /etc/holdfast && echo "HOLDFAST_SERVER=${server}
 HOLDFAST_ENROLL_TOKEN=${token}" | sudo tee /etc/holdfast/runner.env
 sudo systemctl enable --now holdfast-runner`}</pre>
-          {meta?.install.docs_url && <p className="muted">Cloud-specific guides (EKS, ECS, AKS, Container Apps): <a href={meta.install.docs_url} target="_blank" rel="noreferrer">{meta.install.docs_url}</a></p>}
+          {meta?.install.docs_url && <p className="muted">Cloud-specific guides (EKS, ECS, AKS, Container Apps): <a href={safeHref(meta.install.docs_url)} target="_blank" rel="noopener noreferrer">{meta.install.docs_url}</a></p>}
           <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" onClick={onClose}>Done</button></div>
         </div>
       )}

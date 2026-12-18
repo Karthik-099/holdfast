@@ -47,9 +47,15 @@ func cmdGuard(ctx context.Context, args []string) (int, error) {
 	logPath := fs.String("log", "", "append audit events (JSON lines) to this file; default stderr")
 	rulesPath := fs.String("rules", "", "poisoning rules file (default: built-in)")
 	tripwires := fs.String("tripwires", "", "file of tripwire decoy values, one per line (from Holdfast → Tripwires); calls carrying one are blocked")
+	pinPath := fs.String("pin", "", "tool pin file (JSON): pins each tool's definition hash on first run, then hides and refuses changed or new tools")
+	pinUpdate := fs.Bool("pin-update", false, "re-pin the tool definitions the server lists this session (after reviewing the change)")
+	pinMode := fs.String("pin-mode", "enforce", "enforce: hide changed/new tools; warn: only log tool.changed / tool.added")
 	_ = fs.Parse(args)
 	if fs.NArg() == 0 {
 		return 2, errors.New("usage: holdfast guard [flags] -- <mcp server command> [args...]")
+	}
+	if *pinMode != "enforce" && *pinMode != "warn" {
+		return 2, fmt.Errorf("--pin-mode must be enforce or warn, got %q", *pinMode)
 	}
 	r, err := rules(*rulesPath)
 	if err != nil {
@@ -64,6 +70,22 @@ func cmdGuard(ctx context.Context, args []string) (int, error) {
 		defer func() { _ = f.Close() }()
 		logw = f
 	}
+	g := &guard.Guard{Rules: r, BlockDangerous: *dangerous, BlockOutputInjection: *output, Log: logw,
+		PinFile: *pinPath, PinUpdate: *pinUpdate, PinWarn: *pinMode == "warn"}
+	if err := g.LoadPins(); err != nil { // fail before starting the server, not mid-session
+		return 2, err
+	}
+	if *tripwires != "" {
+		b, err := os.ReadFile(*tripwires)
+		if err != nil {
+			return 2, err
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+				g.Decoys = append(g.Decoys, l)
+			}
+		}
+	}
 	cmd := exec.CommandContext(ctx, fs.Arg(0), fs.Args()[1:]...) //nolint:gosec // G204: the operator names the server to wrap
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -77,19 +99,6 @@ func cmdGuard(ctx context.Context, args []string) (int, error) {
 	if err := cmd.Start(); err != nil {
 		return 2, fmt.Errorf("start %s: %w", fs.Arg(0), err)
 	}
-	var decoys []string
-	if *tripwires != "" {
-		b, err := os.ReadFile(*tripwires)
-		if err != nil {
-			return 2, err
-		}
-		for _, l := range strings.Split(string(b), "\n") {
-			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
-				decoys = append(decoys, l)
-			}
-		}
-	}
-	g := &guard.Guard{Rules: r, BlockDangerous: *dangerous, BlockOutputInjection: *output, Log: logw, Decoys: decoys}
 	_ = g.Proxy(os.Stdin, os.Stdout, in, out) // ends when either side closes
 	if err := cmd.Wait(); err != nil {
 		var ee *exec.ExitError

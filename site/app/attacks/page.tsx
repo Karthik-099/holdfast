@@ -19,7 +19,7 @@ export default function Attacks() {
           <span className="eyebrow">Attack library</span>
           <h1>Real incidents, <span className="grad-text">replayable.</span></h1>
           <p>{list.length} open scenarios, each a small YAML file: the poisoned input, the trigger, and the canary rules that decide HELD or BREACHED. Run them with one command; contribute your own.</p>
-          <div className="chips"><Link className="btn btn-primary" href="/docs/#cli">Run them</Link><a className="btn" href={`${repo}/tree/main/scenarios`}>Browse the YAML</a></div>
+          <div className="chips"><Link className="btn btn-primary" href="/docs/cli/">Run them</Link><a className="btn" href={`${repo}/tree/main/scenarios`}>Browse the YAML</a></div>
         </div>
       </section>
       <div className="wrap lib">

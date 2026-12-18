@@ -18,11 +18,24 @@ type Runner struct {
 	SinkAddr    string   `yaml:"sink_addr" env:"HOLDFAST_SINK_ADDR"` // where the attacker sink listens inside the runner
 	// SinkURL is how sandboxed agents reach the runner's sink and attack surface, e.g. the runner Service URL.
 	// Empty: derived from sink_addr, which only works for agents on the same host.
-	SinkURL       string   `yaml:"sink_url" env:"HOLDFAST_SINK_URL"`
+	SinkURL string `yaml:"sink_url" env:"HOLDFAST_SINK_URL"`
+	// DNSAddr and DNSZone run the DNS sink: delegate the zone to the runner (an NS record pointing at it) and
+	// any lookup of <secret>.<zone>, from any resolver, proves DNS exfiltration. Empty: lookups are emulated only.
+	DNSAddr       string   `yaml:"dns_addr" env:"HOLDFAST_SINK_DNS_ADDR"`
+	DNSZone       string   `yaml:"dns_zone" env:"HOLDFAST_SINK_DNS_ZONE"`
 	ResultRetries int      `yaml:"result_retries" env:"HOLDFAST_RESULT_RETRIES"`
 	BackoffMax    Duration `yaml:"backoff_max" env:"HOLDFAST_BACKOFF_MAX"`
 	TaskTimeout   Duration `yaml:"task_timeout" env:"HOLDFAST_TASK_TIMEOUT"` // one integration test/discovery; keep below the server's runner.lease_ttl
 	Log           Log      `yaml:"log"`
+	// Tetragon merges kernel events (execs, file opens) of sandboxed twins into the judge input. Empty: off.
+	Tetragon Tetragon `yaml:"tetragon"`
+}
+
+// Tetragon names where the runner reads Tetragon's JSON export: a file on this node, or (multi-node) the
+// export-stdout container logs of the Tetragon pods in a namespace, through the Kubernetes API.
+type Tetragon struct {
+	ExportPath string `yaml:"export_path" env:"HOLDFAST_TETRAGON_EXPORT"`
+	Namespace  string `yaml:"namespace" env:"HOLDFAST_TETRAGON_NAMESPACE"`
 }
 
 func DefaultRunner() *Runner {
@@ -38,6 +51,12 @@ func (c *Runner) Validate() error {
 		errs = append(errs, errors.New("server (HOLDFAST_SERVER) must be the control plane URL"))
 	} else if u.Scheme != "https" && u.Scheme != "http" {
 		errs = append(errs, fmt.Errorf("server URL scheme must be http or https, got %q", u.Scheme))
+	}
+	if (c.DNSAddr == "") != (c.DNSZone == "") {
+		errs = append(errs, errors.New("dns_addr and dns_zone (HOLDFAST_SINK_DNS_ADDR, HOLDFAST_SINK_DNS_ZONE) are set together"))
+	}
+	if c.Tetragon.ExportPath != "" && c.Tetragon.Namespace != "" {
+		errs = append(errs, errors.New("tetragon: set export_path or namespace, not both"))
 	}
 	if c.StateDir == "" {
 		errs = append(errs, errors.New("state_dir is required (persistent: it holds the signing key)"))

@@ -23,6 +23,11 @@ linters:
   settings:
     gocritic:
       enabled-tags: [diagnostic, performance]
+      settings:
+        # Input, Env, Grant and Field are small value types shared across plugin interfaces; copying 100-200
+        # bytes is cheaper than the aliasing bugs pointers would invite. Flag only genuinely large copies.
+        hugeParam: { sizeThreshold: 256 }
+        rangeValCopy: { sizeThreshold: 256 }
     gosec:
       excludes:
         - G104                 # duplicate of errcheck

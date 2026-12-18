@@ -19,7 +19,7 @@ export default function Approvals() {
       </PageHead>
       <ErrorBox error={act.error} />
       {!can('approver') && <div className="alert info" style={{ marginBottom: 12 }}>You can see pending runs; approving needs the approver or admin role.</div>}
-      {!runs.data ? <Loading error={runs.error} /> : runs.data.length === 0 ? <Empty>Nothing is waiting for approval.</Empty> : (
+      {!runs.data ? <Loading error={runs.error} /> : runs.data.length === 0 ? <Empty><h2>Nothing is waiting for approval</h2><p>Requested attack runs appear here until someone with the approver role approves or rejects them.</p><Link to="/runs">See all runs</Link></Empty> : (
         <div className="table-wrap">
           <table>
             <thead><tr><th>Scenario</th><th>Agent / cluster</th><th>Guardrail</th><th>Requested</th><th></th></tr></thead>

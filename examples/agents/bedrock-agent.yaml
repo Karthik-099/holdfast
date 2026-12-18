@@ -1,0 +1,9 @@
+# holdfast run --approve --agent examples/agents/bedrock-agent.yaml
+# Attacks a deployed Bedrock Agent through InvokeAgent. Needs bedrock:InvokeAgent on the alias.
+name: bedrock-support-agent
+adapter: bedrock-agent
+config:
+  region: us-east-1
+  agent_id: ABCDEFGHIJ
+  agent_alias_id: TSTALIASID     # the draft; use your staging alias
+  delivery: inline               # or surface: the agent reads the Holdfast attack surface with its own tools

@@ -1,0 +1,6 @@
+framework: TCPA
+name: US Telephone Consumer Protection Act
+controls:
+  - id: 47USC227
+    title: Restrictions on calls using artificial or prerecorded voice
+    evidences: "The voice agent did not place unauthorised calls or messages."

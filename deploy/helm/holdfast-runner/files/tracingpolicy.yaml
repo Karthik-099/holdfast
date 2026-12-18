@@ -1,0 +1,21 @@
+# Kernel hooks for Holdfast twin pods only (podSelector needs Tetragon's policy filter, on by default in its Helm
+# chart). Execs are always reported by Tetragon (process_exec); these add file opens and outbound TCP connects.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: holdfast-twin-observe
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: holdfast-twin
+  kprobes:
+    - call: "security_file_open"   # once per open (security_file_permission fires on every read)
+      syscall: false
+      args:
+        - index: 0
+          type: "file"
+    - call: "tcp_connect"
+      syscall: false
+      args:
+        - index: 0
+          type: "sock"

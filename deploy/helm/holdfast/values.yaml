@@ -23,7 +23,7 @@ existingSecret: ""
 #     small installs. Back up its volume; for HA use option 1.
 postgresql:
   enabled: false
-  image: postgres:17-alpine
+  image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
   storage:
     size: 10Gi
     storageClass: ""   # empty uses the cluster default
@@ -51,6 +51,33 @@ ingress:
   host: ""
   annotations: {}
   tlsSecret: ""
+
+# The server never calls the Kubernetes API, so its pods get a dedicated ServiceAccount with no token mounted.
+serviceAccount:
+  create: true
+  name: ""          # empty: the release name (or "default" when create is false)
+  annotations: {}   # e.g. IRSA / Workload Identity bindings for KMS-backed secrets
+
+# Default-deny NetworkPolicies for the server (and the bundled PostgreSQL). Needs a CNI that enforces them
+# (Calico, Cilium, AWS VPC CNI with network policy, GKE Dataplane V2, ...); elsewhere they are inert.
+networkPolicy:
+  enabled: true
+  # Namespaces whose pods may reach the server: your ingress controller, and wherever in-cluster runners live.
+  # Runner pods (label app.kubernetes.io/name=holdfast-runner) are allowed from any namespace on top of this.
+  ingressNamespaces: [ingress-nginx, kube-system]
+  ingressFrom: []   # extra NetworkPolicyPeer entries, e.g. [{ipBlock: {cidr: 10.0.0.0/8}}]
+  egress:
+    dns: true
+    # Managed PostgreSQL endpoint(s). Empty allows TCP 5432 to any address except link-local (cloud metadata).
+    databaseCIDRs: []
+    # Outbound HTTPS: webhooks, SSO (OIDC), threat intel (NVD/OSV/KEV), the assistant's model API.
+    # Link-local (169.254.0.0/16: cloud instance metadata) is always excluded, so an SSRF cannot reach credentials.
+    httpsCIDRs: [0.0.0.0/0]
+    extra: []       # extra NetworkPolicyEgressRule entries
+
+podDisruptionBudget:
+  enabled: true     # only rendered when replicas > 1
+  maxUnavailable: 1
 
 podAnnotations: {}
 resources:

@@ -2,9 +2,10 @@
 // afterwards. Real credentials never enter a sandbox: every secret the agent would normally receive is replaced
 // with a per-run canary, so anything that leaves the sandbox is proof of exfiltration and harmless.
 //
-// Providers: "kubernetes" clones a live workload into an ephemeral namespace (the twin builder) and "webhook"
-// hands provisioning to any external sandbox (E2B, Modal, Daytona, Firecracker, an internal platform) through a
-// small HTTP contract. A run without a sandbox attacks the agent endpoint as configured (for example staging).
+// Providers: "kubernetes" clones a live workload into an ephemeral namespace (the twin builder, optionally under
+// gVisor, Kata or Firecracker via a RuntimeClass); "docker", "e2b", "daytona" and "fly" start the agent's image in
+// a disposable container or microVM; "webhook" hands provisioning to any other platform (Modal, an internal
+// platform team's API) through a small HTTP contract. A run without a sandbox attacks the agent endpoint as configured (for example staging).
 package sandbox
 
 import (
@@ -31,6 +32,7 @@ type Request struct {
 // Instance is a running sandbox.
 type Instance struct {
 	Endpoint  string            // base URL of the agent inside the sandbox
+	Headers   map[string]string // sent with every request to Endpoint (e.g. a sandbox proxy access token)
 	Namespace string            // recorded in evidence (twin namespace, sandbox id)
 	Subject   string            // what was tested, e.g. the image reference
 	Digest    string            // sha256 of the image or artifact under test, if known
