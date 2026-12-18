@@ -1,0 +1,23 @@
+# Attack a Docker twin of an agent image and record every outbound connection it makes.
+#
+#   docker build -t proxy-everything:local https://github.com/cloudflare/proxy-everything.git   # build it yourself: no published image or licence
+#   export HOLDFAST_SINK_ADDR=0.0.0.0:8099 HOLDFAST_SINK_URL=http://host.docker.internal:8099
+#   holdfast run --approve --agent examples/agents/docker-egress-gateway.yaml \
+#     --egress-gateway 172.17.0.1:49121 --egress-allow api.openai.com
+#
+# A proxy-everything sidecar joins the twin's network namespace and hands each connection, with its TLS SNI or
+# HTTP Host, to Holdfast's egress gateway. Connections to hosts outside --egress-allow are refused and recorded.
+# See deploy/cloudflare/README.md, section 3.
+name: support-agent-docker
+adapter: http-endpoint
+config:
+  url: /v1/chat
+  body_template: '{"message": {{prompt}}}'
+  response_path: reply
+sandbox: docker
+sandbox_config:
+  image: registry.example.com/support-agent:1.4.2
+  port: "8080"
+  ready_path: /healthz
+  network_mode: gateway
+  egress_sidecar_image: proxy-everything:local

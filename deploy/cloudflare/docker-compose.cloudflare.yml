@@ -1,0 +1,31 @@
+# Run the compose stack behind a named Cloudflare Tunnel and Cloudflare Access, with no published ports.
+#
+#   docker compose -f deploy/compose/docker-compose.yml -f deploy/cloudflare/docker-compose.cloudflare.yml up --build
+#
+# Needs Docker Compose 2.24 or later (for !reset). Put the tunnel credentials JSON at
+# deploy/cloudflare/holdfast-tunnel.json (never commit it) and edit config.yml. See README.md in this directory.
+services:
+  server:
+    ports: !reset []                                   # nothing listens on the host: the tunnel is the only way in
+    environment:
+      HOLDFAST_PUBLIC_URL: https://holdfast.example.com
+      HOLDFAST_CF_ACCESS_ENABLED: "true"
+      HOLDFAST_CF_ACCESS_TEAM_DOMAIN: example-team.cloudflareaccess.com
+      HOLDFAST_CF_ACCESS_AUDIENCE: ${HOLDFAST_CF_ACCESS_AUDIENCE:?set the Access application AUD tag}
+      HOLDFAST_CF_ACCESS_AUTO_PROVISION: "true"
+      HOLDFAST_CF_ACCESS_DEFAULT_ROLE: viewer
+      HOLDFAST_CF_ACCESS_DEFAULT_ORG: ${HOLDFAST_ORG_NAME:-Default}  # auto_provision needs the org new users join
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [server]
+    volumes:
+      # compose resolves paths from the first file's directory (deploy/compose)
+      - ../cloudflare/config.yml:/etc/cloudflared/config.yml:ro
+      - ../cloudflare/holdfast-tunnel.json:/etc/cloudflared/holdfast-tunnel.json:ro
+    restart: unless-stopped

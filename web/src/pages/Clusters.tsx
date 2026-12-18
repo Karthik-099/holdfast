@@ -19,7 +19,7 @@ export default function Clusters() {
       {open && <AddCluster onClose={() => { setOpen(false); list.reload() }} />}
       <ErrorBox error={act.error} />
       {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty><h2>No runner clusters yet</h2><p>The runner lives inside your network, makes only outbound calls, and does the attacking. Press <strong>Add cluster</strong> above, then install it with the Helm command shown.</p></Empty> : (
-        <div className="table-wrap">
+        <div className="table-wrap" data-tour="clusters">
           <table>
             <thead><tr><th>Name</th><th>Status</th><th>Runner</th><th>Last seen</th><th>Enrolled</th><th></th></tr></thead>
             <tbody>

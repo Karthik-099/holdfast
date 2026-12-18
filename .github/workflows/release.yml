@@ -1,7 +1,8 @@
 # Push a tag like v0.1.0 to publish. Every artifact is traceable to this workflow run:
 #   binaries  → GitHub Release (CLI/server/runner, Terraform provider, VS Code .vsix), SHA-256 checksums signed
 #               with cosign keyless (checksums.txt.sigstore.json), SLSA build provenance, SPDX + CycloneDX SBOMs
-#   image     → GHCR (multi-arch), cosign keyless signature, provenance and SBOM attestations
+#   image     → GHCR (multi-arch), Trivy-gated before any tag moves, cosign keyless signature, provenance and SBOM
+#               attestations (image-publish.yml); also Docker Hub when DOCKERHUB_USERNAME/DOCKERHUB_TOKEN are set
 #   charts    → oci://ghcr.io/<owner>/charts
 #   optional, each skipped unless its secret is set (Settings > Secrets and variables > Actions):
 #   marketplace → VS Code Marketplace (VSCE_PAT) and Open VSX (OVSX_PAT); stable tags only
@@ -202,86 +203,22 @@ jobs:
             --generate-notes --verify-tag $pre
 
   image:
+    # build → push by digest → Trivy gate → cosign → provenance + SBOM → tag (:vX.Y.Z, :latest on stable tags);
+    # also Docker Hub when DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are set
     needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-    steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-        with:
-          egress-policy: audit
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: names
-        run: |
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-          # BuildKit clamps layer and file timestamps to this, so the image is reproducible from the tag
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            COMMIT=${{ github.sha }}
-          tags: |
-            ${{ steps.names.outputs.image }}:${{ github.ref_name }}
-            ${{ !contains(github.ref_name, '-') && format('{0}:latest', steps.names.outputs.image) || '' }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ github.ref_name }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          # no shared cache: a release image never reuses layers a PR build could have written
-          no-cache: true
-      - name: Scan the published image (fixable HIGH/CRITICAL fail the release)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ steps.names.outputs.image }}@${{ steps.push.outputs.digest }}
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: Sign the image (keyless, Sigstore)
-        env:
-          REF: ${{ steps.names.outputs.image }}@${{ steps.push.outputs.digest }}
-        run: cosign sign --yes "$REF"
-      - name: Image SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: ${{ steps.names.outputs.image }}@${{ steps.push.outputs.digest }}
-          format: spdx-json
-          output-file: image.spdx.json
-          upload-artifact: false
-          upload-release-assets: false
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ steps.names.outputs.image }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.names.outputs.image }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          sbom-path: image.spdx.json
-          push-to-registry: true
+    uses: ./.github/workflows/image-publish.yml
+    with:
+      version: ${{ github.ref_name }}
+      tags: ${{ github.ref_name }}${{ !contains(github.ref_name, '-') && ' latest' || '' }}
+      cache: false # a release image never reuses layers a PR build could have written
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   charts:
     needs: image

@@ -3,7 +3,7 @@ const env = (v: string | undefined, d: string) => (v && v.trim() ? v.trim().repl
 
 export const repo = env(process.env.NEXT_PUBLIC_REPO_URL, 'https://github.com/Karthik-099/holdfast')
 // the production origin: set NEXT_PUBLIC_SITE_URL in the Cloudflare Pages project when a custom domain is added
-export const siteUrl = env(process.env.NEXT_PUBLIC_SITE_URL, 'https://holdfast.pages.dev')
+export const siteUrl = env(process.env.NEXT_PUBLIC_SITE_URL, 'https://holdfast.karthikkpoojar.workers.dev')
 export const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''
 export const image = env(process.env.NEXT_PUBLIC_IMAGE, 'ghcr.io/karthik-099/holdfast')
 export const repoSlug = repo.replace(/^https:\/\/github\.com\//, '')

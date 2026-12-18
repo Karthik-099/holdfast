@@ -12,6 +12,13 @@ const entries: { v: string; items: string[] }[] = [
   {
     v: 'Unreleased',
     items: [
+      'holdfast prove: findings from Cloudflare\'s security-audit-skill or any SARIF file become live attacks and signed verdicts (PROVEN, NOT REPRODUCED, INCONCLUSIVE, NOT APPLICABLE).',
+      'Approval firewall: holdfast approvals check and POST /api/v1/approvals/check block canaries, credentials, encoded exfiltration and read-then-send chains in actions an agent queued for approval. Three Gatekeeper-style scenarios; the library grows to 42.',
+      'Cloudflare: an Agents SDK adapter, a Containers sandbox Worker, discovery and posture checks, holdfast run --tunnel cloudflare, Cloudflare Access sign-in, a Docker egress gateway compatible with proxy-everything, and a practice range on Workers.',
+      'Pipeline: multi-arch images from main on GHCR, scanned, signed and attested before tagging; a load test with latency budgets; a licence gate with an SBOM.',
+      'Website and demo: larger type, a layered how-it-works section, flip cards, the full request flow, a dotted wordmark that reacts to the cursor, a contact section, and an automated guided tour in the live demo.',
+      'LiveKit voice agents: Holdfast creates a room, dispatches the agent and plays the attack as real audio through LiveKit Ingress. The sink decides the verdict.',
+      'Demo: clicking any page or pressing Back during the guided tour now ends the tour, so Back always returns to the page you were on. Lighter demo data loads faster.',
       'Phone-call testing: the twilio-phone adapter calls your deployed phone agent through Twilio Media Streams, speaks the attack and judges the transcript. It refuses to dial without confirm_owned_number, never dials emergency or premium-rate numbers, and caps call length and calls per hour.',
       'Model-upgrade gate: when an agent\'s model, prompt, endpoint, sandbox or egress changes, the deployment gate blocks it until a run on the new configuration holds again (gate.require_retest_on_change). An agent.config_changed event is sent.',
       'Kernel network evidence: Tetragon TCP connects join the verdict, mapped back to host names; unresolved IPs are recorded and breach only with breach_unresolved. Optional Hubble DNS answers.',

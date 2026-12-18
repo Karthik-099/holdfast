@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 export NEXT_TELEMETRY_DISABLED=1
 
 # Cloudflare sets CF_PAGES_URL to the deployment's own URL; prefer an explicit NEXT_PUBLIC_SITE_URL (the production domain).
-export NEXT_PUBLIC_SITE_URL="${NEXT_PUBLIC_SITE_URL:-https://holdfast.pages.dev}"
+export NEXT_PUBLIC_SITE_URL="${NEXT_PUBLIC_SITE_URL:-https://holdfast.karthikkpoojar.workers.dev}"
 
 (cd site && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
 (cd web && npm ci --ignore-scripts --no-audit --no-fund && npx tsc -b && VITE_DEMO=1 npx vite build --outDir ../site/out/demo --emptyOutDir)

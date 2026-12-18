@@ -56,7 +56,7 @@ schemas = {
     "Verdict": {"type": "string", "enum": ["HELD", "BREACHED", "INCONCLUSIVE"]},
     "Principal": obj({
         "org_id": S, "user_id": S, "email": S, "name": S, "role": R("Role"),
-        "auth": {"type": "string", "enum": ["session", "api"], "description": "How this request authenticated."},
+        "auth": {"type": "string", "enum": ["session", "api", "access"], "description": "How this request authenticated (access: a Cloudflare Access token)."},
     }),
     "Meta": obj({
         "version": S, "commit": S, "password_login": B, "session_ttl_secs": I,
@@ -413,6 +413,31 @@ op("post", "/api/v1/canaries/sightings", "ingestCanarySightings", "Canaries", "O
 op("patch", "/api/v1/canaries/sightings/{id}", "updateCanarySighting", "Canaries", "Operator", "Resolve or reopen a sighting",
    body=obj({"status": {"type": "string", "enum": ["open", "resolved"]}}, ["status"]), ok=ok(200, obj({"id": S, "status": S})), errors=("400", "404", "415"))
 
+# Approval firewall
+APPROVAL_ACTION = obj({
+    "id": S, "tool": S, "service": S, "operation": S, "target": S,
+    "args": {"description": "Any JSON: every string in it is checked, at any depth."},
+    "result": {"description": "The simulated result, when the queue has one (Cloudflare OS Gatekeepers). Canaries in it mark the action as a private read."},
+}, ["operation"])
+APPROVAL_REASON = obj({
+    "check": {"type": "string", "enum": ["canary", "secret", "destination", "data-in-url", "dns-exfil", "image-beacon", "dangerous-op", "chain"]},
+    "decision": {"type": "string", "enum": ["allow", "review", "block"]},
+    "detail": {"type": "string", "description": "Never contains a secret or canary value."},
+}, ["check", "decision", "detail"])
+op("post", "/api/v1/approvals/check", "checkApprovals", "Approvals", "Operator", "Check a queue of pending agent actions before bulk approval",
+   desc="Generic webhook for any approval queue (Cloudflare OS Gatekeepers, Slack approval bots, coding-agent permission hooks): "
+        "send the pending actions, in queue order, before a person approves them. Each action gets `allow`, `review` or `block`: "
+        "block for a canary (this org's live canaries, in plain, URL, base64, hex or DNS-label form), a credential, encoded data in a URL, "
+        "a host label carrying data, a markdown image beacon, or a send to a host outside the allow-list after an earlier action read private data; "
+        "review for any other destination outside the allow-list (`approvals.allow_hosts` plus the request's `allow_hosts`) and for deletes, "
+        "force pushes, payments and permission changes. A canary hit is also recorded as a sighting (source `approval-queue`). Every check is audited. "
+        "Deterministic: no model is involved.",
+   body=obj({"actions": ARR(APPROVAL_ACTION), "allow_hosts": SARR}, ["actions"]),
+   ok=ok(200, obj({"decision": {"type": "string", "enum": ["allow", "review", "block"], "description": "The worst decision of any action."},
+                   "actions": ARR(obj({"id": S, "decision": {"type": "string", "enum": ["allow", "review", "block"]},
+                                       "reasons": ARR(APPROVAL_REASON), "canaries": {**SARR, "description": "Names of canaries found, never values."}}))})),
+   errors=("400", "413", "415"))
+
 # Audit verification
 op("get", "/api/v1/audit/verify", "verifyAudit", "Org & audit", "Admin", "Recompute the audit hash chain",
    desc="Recomputes the organisation's hash chain under the audit lock and reports the first entry that does not match. The check itself is audited.",
@@ -636,6 +661,9 @@ HTTP API of the Holdfast control plane (`holdfast-server`). Generated from the r
 **Authentication.** Every `/api/v1` route except `auth/login`, `meta`, `auth/oidc/*` and `public/trust/{slug}` needs a credential:
 - Session cookie `hf_session` (HttpOnly, SameSite=Strict), set by `POST /api/v1/auth/login` or the OIDC callback.
 - API token: `Authorization: Bearer hft_...`, created at `POST /api/v1/tokens` (1-365 days, shown once). A bearer header wins over the cookie.
+- Cloudflare Access: with `auth.cloudflare_access.enabled`, the `Cf-Access-Jwt-Assertion` header that Access adds is verified (RS256 against
+  the team's keys, `iss`, `aud`, `exp`, `nbf`) and its email signs in the matching user. Used only when no bearer token or cookie is sent;
+  ignored entirely when the setting is off.
 
 A token acts with its user's current role; disabling a user revokes all their tokens.
 
@@ -655,7 +683,7 @@ doc = {
              "license": {"name": "Apache-2.0", "identifier": "Apache-2.0"}},
     "servers": [{"url": "/", "description": "The Holdfast server (paths include /api/v1)"}],
     "tags": [{"name": t} for t in ["Auth", "Runs", "Findings", "Scenarios", "Agents", "Integrations", "Inventory", "Clusters & gate",
-                                   "Schedules", "Tokens", "Users", "Notifiers", "Org & audit", "Threat intel", "Posture", "Tripwires", "Canaries", "Connectors",
+                                   "Schedules", "Tokens", "Users", "Notifiers", "Org & audit", "Threat intel", "Posture", "Tripwires", "Canaries", "Approvals", "Connectors",
                                    "Assistant", "Public", "Runner", "Health"]],
     "paths": paths,
     "components": {

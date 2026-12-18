@@ -73,13 +73,18 @@ function approve(id: string) {
   const r = db['/runs/' + id]
   if (!r) throw err(404, 'run not found')
   setRun(id, { status: 'approved', approved_by: db['/me'].email, approved_at: now() })
+  const tpl = db['/runs/' + r.template]
   setTimeout(() => setRun(id, { status: 'running', started_at: now() }), 1500)
+  // reveal the runner's steps one by one so the run page fills in live, up to the verdict
+  const live = (tpl.timeline as Db[]).filter(s => !['verdict', 'teardown', 'evidence'].includes(s.name))
+  live.forEach((s, i) => setTimeout(() => setRun(id, { timeline: [...db['/runs/' + id].timeline, { ...s, time: now() }] }), 2000 + 1000 * i))
   setTimeout(() => {
-    const tpl = db['/runs/' + r.template]
-    setRun(id, { status: 'completed', finished_at: now(), verdict: tpl.verdict, reasons: tpl.reasons, events: tpl.events, timeline: tpl.timeline, transcript: tpl.transcript })
+    const rest = (tpl.timeline as Db[]).slice(live.length).map(s => ({ ...s, time: now() }))
+    setRun(id, { status: 'completed', finished_at: now(), verdict: tpl.verdict, reasons: tpl.reasons, events: tpl.events, timeline: [...db['/runs/' + id].timeline, ...rest], transcript: tpl.transcript })
     db[`/runs/${id}/attestation`] = db[`/runs/${tpl.id}/attestation`]
+    findings(new URLSearchParams()) // seed the captured findings first, or this run would be the only one
     track(db['/runs/' + id])
-  }, 6000)
+  }, 2000 + 1000 * live.length)
 }
 
 // Findings follow the server's rules: a breach opens (or reopens, counting a regression) a finding, a HELD run fixes it.

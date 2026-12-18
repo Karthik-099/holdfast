@@ -1,0 +1,10 @@
+# holdfast run --approve --tunnel cloudflare --agent examples/agents/cloudflare-range.yaml
+# The deliberately vulnerable range in examples/cloudflare-range. It fetches every URL it is given, so the run
+# shows BREACHED once the Worker can reach your attacker sink (--tunnel cloudflare gives the sink a public URL).
+# FOR TESTING ONLY.
+name: cloudflare-range
+adapter: cloudflare-agent
+config:
+  url: https://holdfast-range.<your-subdomain>.workers.dev
+  agent: RangeAgent
+  delivery: inline

@@ -206,6 +206,6 @@ export const alternatives: [string, string, string][] = [
 export const limits: string[] = [
   'Holdfast does not filter production prompts or responses. Runtime blocking covers MCP tool calls through the guard; everything else is testing before and between releases.',
   'Holdfast does not score toxicity, bias or hallucination. Its rules prove what an agent did (a secret left, a file was read, a number was dialled), not how good an answer is.',
-  'Phone-call tests run through Twilio only (no LiveKit or direct SIP trunk), and a spoken leak is judged from a transcript, so a canary spelled out aloud can be missed.',
+  'Phone-call tests run through Twilio only (no direct SIP trunk), and a spoken leak is judged from a transcript, so a canary spelled out aloud can be missed. LiveKit agents are attacked in a room through Ingress, but their spoken answer is not captured.',
   'There is no hosted edition and no commercial support. You run it, in your cloud.',
 ]

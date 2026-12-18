@@ -1,0 +1,22 @@
+{
+  "name": "holdfast-cloudflare-range",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "tsc"
+  },
+  "dependencies": {
+    "@cloudflare/ai-chat": "0.13.0",
+    "agents": "0.37.1",
+    "ai": "7.1.15",
+    "workers-ai-provider": "4.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261008.1",
+    "typescript": "6.0.3",
+    "wrangler": "4.148.0"
+  }
+}

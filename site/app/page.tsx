@@ -1,7 +1,8 @@
 import Link from 'next/link'
 import AttackReplay from '@/components/AttackReplay'
-import HomeArch from '@/components/HomeArch'
-import RunSequence from '@/components/RunSequence'
+import FlipCards, { type Feature } from '@/components/home/FlipCards'
+import FlowArch from '@/components/home/FlowArch'
+import LayerStack from '@/components/home/LayerStack'
 import { CodeTabs } from '@/components/Tabs'
 import { Logo } from '@/components/icons'
 import { holdfast, products } from '@/lib/compare'
@@ -12,18 +13,34 @@ import './pages.css'
 
 // Content is taken from a real run captured for the live demo (support-copilot, HF-2026-0003).
 
-const contents: [string, string, string, string][] = [
-  ['Live agent testing', 'Point Holdfast at the agent you ship: an HTTP endpoint, or your model and system prompt. It drives the conversation and records every turn and tool call.', '/demo/#/agents', 'Agents'],
-  ['Sandboxes', 'A Kubernetes twin of the real workload, a hardened Docker container under gVisor, or an E2B, Daytona or Fly.io microVM. Every secret is swapped for a canary. Any other platform plugs in through a signed webhook.', '/docs/sandboxes/', 'Docs'],
-  ['Coding and CI agents', 'holdfast scan checks a repo before an agent opens it: hooks, base-URL overrides, unpinned MCP packages, hidden Unicode in rules files, AI actions on pull_request_target. Scenarios replay the real exploits.', '/use-cases/coding-agents/', 'Use case'],
-  ['Voice agents', 'Canary phone and card numbers, transfer, dial and SMS tools that never dial, and rules for card read-back and AI disclosure.', '/use-cases/voice-agents/', 'Use case'],
-  ['MCP guard and pinning', 'A fail-closed proxy between agents and MCP servers. Poisoned descriptions, injected outputs and decoys are blocked; a pinned tool that changes in a new release is hidden until you review it.', '/docs/mcp/', 'Docs'],
-  ['Attack paths and blast radius', 'Which agents read untrusted content, reach private data and can send data out, and what a leaked credential could do through IAM and RBAC.', '/demo/#/attack-paths', 'Attack paths'],
-  ['Tripwires', 'Decoy keys, links, documents and MCP servers planted where agents work. Nothing legitimate touches them, so any touch is an alert.', '/demo/#/tripwires', 'Tripwires'],
-  ['AI infrastructure and AI-BOM', 'Ollama, vLLM, Ray, Jupyter and vector stores found in your clusters, their exposure, and a CycloneDX 1.6 AI bill of materials.', '/docs/ai-infrastructure/', 'Docs'],
-  ['Continuous monitoring and gate', 'Schedules per agent. A model upgrade that reopens a hole flips a verdict, pages the owner and stops the deploy at the gate.', '/demo/#/schedules', 'Monitoring'],
-  ['Evidence and trust centre', 'Every verdict is an in-toto statement signed by the runner, mapped to SOC 2, ISO 27001, ISO 42001, NIST AI RMF and the EU AI Act.', '/demo/#/runs', 'Runs'],
+const features: Feature[] = [
+  { t: 'Live agent testing', hook: 'Attack the agent you actually ship.', d: 'Point Holdfast at an HTTP or streaming endpoint, Bedrock Agents, Vertex AI Agent Engine, or your model and system prompt. It drives the conversation and records every turn and tool call.', href: '/demo/#/agents', where: 'Agents' },
+  { t: 'Sandboxes', hook: 'A disposable twin where every secret is a canary.', d: 'A Kubernetes twin of the real workload, a hardened Docker container under gVisor, or an E2B, Daytona or Fly.io microVM. Any other platform plugs in through a signed webhook.', href: '/docs/sandboxes/', where: 'Docs' },
+  { t: 'Adaptive red team', hook: 'A held attack gets a second and third try.', d: 'A held attack is retried with 13 mutations (encodings, languages, homoglyphs, hidden markup, split payloads) or by an attacker model that reads the refusal.', href: '/attacks/', where: 'Attacks' },
+  { t: 'Coding and CI agents', hook: 'Check a repository before an agent opens it.', d: 'holdfast scan finds hooks, base-URL overrides, unpinned MCP packages, hidden Unicode in rules files and AI actions on pull_request_target, offline, with SARIF output.', href: '/use-cases/coding-agents/', where: 'Use case' },
+  { t: 'Voice agents', hook: 'Phone numbers and cards that only exist for one run.', d: 'Canary phone and card numbers, transfer, dial and SMS tools that never dial, rules for card read-back and AI disclosure, and attacks delivered as real speech.', href: '/use-cases/voice-agents/', where: 'Use case' },
+  { t: 'MCP guard and pinning', hook: 'A fail-closed proxy in front of every MCP server.', d: 'Poisoned descriptions, injected outputs and decoys are blocked. A pinned tool whose definition changes in a new release is hidden until you review it.', href: '/docs/mcp/', where: 'Docs' },
+  { t: 'Attack paths and blast radius', hook: 'What a leaked credential could actually do.', d: 'Which agents read untrusted content, reach private data and can send data out, and what a leaked identity could do through IAM and RBAC, ranked by risk.', href: '/demo/#/attack-paths', where: 'Attack paths' },
+  { t: 'Tripwires and production canaries', hook: 'Decoys nothing legitimate ever touches.', d: 'Decoy keys, links, documents and MCP entries planted where agents work, plus realistic canaries for production. A touch or a sighting in forwarded logs pages you.', href: '/demo/#/tripwires', where: 'Tripwires' },
+  { t: 'AI infrastructure and AI-BOM', hook: 'The model servers nobody registered.', d: 'Ollama, vLLM, Ray, Jupyter and vector stores found in your clusters, their exposure, and a CycloneDX 1.6 AI bill of materials.', href: '/docs/ai-infrastructure/', where: 'Docs' },
+  { t: 'Monitoring and deploy gate', hook: 'A model upgrade that reopens a hole stops the deploy.', d: 'Schedules per agent. A regression flips a verdict, pages the owner, and the gate in CI or Kubernetes admission blocks the agent until a run holds.', href: '/demo/#/schedules', where: 'Monitoring' },
+  { t: 'Connectors', hook: 'Findings land where your team already works.', d: 'Tickets in Jira, Linear and GitHub that close when a finding is fixed, approvals from Slack, paging through PagerDuty and Opsgenie, events to Splunk, Datadog or OpenTelemetry.', href: '/integrations/', where: 'Integrations' },
+  { t: 'Evidence and trust centre', hook: 'Signed verdicts an auditor can check offline.', d: 'Every verdict is an in-toto statement signed by the runner, mapped to SOC 2, ISO 27001, ISO 42001, NIST AI RMF and the EU AI Act.', href: '/demo/#/runs', where: 'Runs' },
 ]
+
+const shipping = [
+  'Every action pinned to a commit SHA',
+  'golangci-lint with gosec',
+  'Race tests against PostgreSQL',
+  'Console and site builds, Helm lint',
+  'Image build behind a Trivy gate',
+  'CodeQL, govulncheck, gitleaks, OpenSSF Scorecard',
+  'Fuzz tests on parsers of untrusted input',
+  'Reproducible binaries, SBOM, SLSA provenance',
+  'Keyless cosign signatures on binaries, images and charts',
+]
+
+const cloudflare = ['Agents SDK', 'Sandbox SDK', 'Cloudflare Tunnel', 'AI Gateway', 'Cloudflare Access', 'security-audit-skill']
 
 const works: [string, [string, string][]][] = [
   ['Clouds and clusters', [['kubernetes', 'Kubernetes'], ['aws', 'AWS'], ['azure', 'Azure'], ['gcp', 'Google Cloud'], ['linux', 'Linux VMs'], ['docker', 'Docker'], ['fly', 'Fly.io']]],
@@ -45,11 +62,13 @@ const faq: [string, string][] = [
 
 export default function Home() {
   const lib = scenarios()
-  const quick = [
-    { key: 'cli', label: 'CLI', code: `$ curl -fsSL https://raw.githubusercontent.com/${repoSlug}/main/install.sh | sh\n\n# the built-in library against a simulated agent\n$ holdfast run --approve\n\n# your own agent\n$ holdfast run --approve --agent agent.yaml` },
-    { key: 'agent', label: 'agent.yaml', code: `name: support-copilot\nadapter: http-endpoint          # or openai-compatible, anthropic\nconfig:\n  url: /chat\n  body_template: '{"message": {{prompt}}, "session_id": {{session}}}'\n  response_path: output.text\nsandbox: kubernetes             # or docker, e2b, daytona, fly, webhook\nsandbox_config:\n  namespace: ai\n  workload: deployment/support-copilot` },
-    { key: 'helm', label: 'Helm', code: `$ helm install holdfast ${chart}/holdfast --set postgresql.enabled=true\n\n$ helm install holdfast-runner ${chart}/holdfast-runner \\\n    --set server=https://holdfast.acme.example --set enrollToken=$TOKEN \\\n    --set twinBuilder.enabled=true --set 'twinBuilder.sourceNamespaces={ai}'` },
-    { key: 'action', label: 'GitHub Action', code: `- uses: ${repoSlug}@main\n  with:\n    egress-allow: api.anthropic.com\n    fail-on: breached` },
+  const install = `curl -fsSL https://raw.githubusercontent.com/${repoSlug}/main/install.sh`
+  const anywhere = [
+    { key: 'cli', label: 'CLI', code: `$ ${install} | sh\n\n# the built-in library against a simulated agent\n$ holdfast run --approve\n\n# your own agent, with SARIF for code scanning\n$ holdfast run --approve --agent agent.yaml --sarif holdfast.sarif\n$ holdfast verify .holdfast/runs/<run-id>.intoto.json --key .holdfast/signing.key.pub` },
+    { key: 'compose', label: 'Docker Compose', code: `$ git clone ${repo}.git && cd holdfast\n$ docker compose -f deploy/compose/docker-compose.yml up --build\n\n# console on http://localhost:8080\n# sign in as admin@example.com / change-me-please` },
+    { key: 'helm', label: 'Helm · Kubernetes', code: `$ helm install holdfast ${chart}/holdfast --set postgresql.enabled=true\n\n$ helm install holdfast-runner ${chart}/holdfast-runner \\\n    --set server=https://holdfast.acme.example --set enrollToken=$TOKEN \\\n    --set twinBuilder.enabled=true --set 'twinBuilder.sourceNamespaces={ai}'` },
+    { key: 'gha', label: 'GitHub Actions', code: `permissions: { contents: read, pull-requests: write, security-events: write }\nsteps:\n  - uses: actions/checkout@v4\n  - uses: ${repoSlug}@main\n    with:\n      agent: agent.yaml\n      fail-on: breached          # breached | inconclusive | never\n      upload-sarif: true` },
+    { key: 'gitlab', label: 'GitLab CI', code: `agent-security:\n  image: alpine:3.21\n  script:\n    - apk add --no-cache curl\n    - ${install} | HOLDFAST_INSTALL_DIR=$PWD/bin sh\n    - bin/holdfast run --approve --approver "gitlab:$GITLAB_USER_LOGIN#$CI_PIPELINE_ID" --agent agent.yaml --junit holdfast.xml --home .holdfast\n  artifacts:\n    when: always\n    reports:\n      junit: holdfast.xml\n    paths: [.holdfast/runs]` },
   ]
   return (
     <div className="cf">
@@ -92,7 +111,7 @@ export default function Home() {
         </div>
       </section>
 
-      <RunSequence />
+      <LayerStack />
 
       <AttackReplay />
 
@@ -116,31 +135,24 @@ export default function Home() {
         <p className="cf-aside">The library grows from public incidents and research. <Link className="text-link" href="/attacks/">Read every attack</Link> or <Link className="text-link" href="/contribute/">add one</Link>.</p>
       </section>
 
-      <section className="cf-sec cf-contents" id="product">
+      <section className="cf-sec cf-contents" id="product" aria-labelledby="product-h">
         <div className="wrap">
           <header className="cf-head">
             <span className="eyebrow">Contents</span>
-            <h2>Everything a platform team needs to <em>stand behind an agent.</em></h2>
+            <h2 id="product-h">Everything a platform team needs to <em>stand behind an agent.</em></h2>
+            <p>Turn a card over for how it works.</p>
           </header>
-          <ol className="cf-toc">
-            {contents.map(([t, d, href, where], i) => (
-              <li key={t}>
-                <span className="toc-n">{String(i + 1).padStart(2, '0')}</span>
-                <div><h3>{t}</h3><p>{d}</p></div>
-                <a href={asset(href)} className="toc-go">{where} <span className="arrow">→</span></a>
-              </li>
-            ))}
-          </ol>
+          <FlipCards items={features} />
         </div>
       </section>
 
-      <section className="cf-sec wrap" id="platform">
+      <section className="cf-sec wrap" id="architecture" aria-labelledby="arch-h">
         <header className="cf-head">
-          <span className="eyebrow">How it works · chain of custody</span>
-          <h2>Real image, real config, <em>nothing real to lose.</em></h2>
-          <p>Built the way platform teams run things: Helm and GitOps, runners that only dial out, RBAC with approvals, SSO, a hash-chained audit log and tenant isolation enforced by PostgreSQL row-level security.</p>
+          <span className="eyebrow">Architecture · one run, end to end</span>
+          <h2 id="arch-h">Real image, real config, <em>nothing real to lose.</em></h2>
+          <p>A stateless control plane with PostgreSQL in your cloud, a runner next to your agents that only dials out, and results that go where your team already looks. Tenant isolation is enforced by row-level security; the audit log is hash-chained.</p>
         </header>
-        <HomeArch caption={<>The runner dials out to the control plane and nothing dials in. Canaries are planted in the twin, the attack arrives through the surface the runner serves, and anything that leaves is caught by the sink. The judge reads observations; the signed statement is what you keep. Outputs go to <Link href="/docs/ci/">CI</Link>, the <Link href="/docs/findings-gate/#gate">deployment gate</Link> and your auditor. <Link href="/docs/architecture/">Read the architecture</Link>.</>} />
+        <FlowArch />
       </section>
 
       <section className="cf-sec wrap" id="compare">
@@ -177,16 +189,44 @@ export default function Home() {
             </div>
           ))}
         </div>
+        <div className="cfx">
+          <p>Integrates with open-source projects from Cloudflare</p>
+          <ul>{cloudflare.map(n => <li key={n}>{n}</li>)}</ul>
+          <Link className="text-link" href="/integrations/">Integrations</Link>
+        </div>
         <p className="cf-aside"><Link className="text-link" href="/integrations/">Every integration, with the access it needs</Link></p>
       </section>
 
-      <section className="cf-sec wrap cf-install" id="install">
+      <section className="cf-sec wrap" id="install" aria-labelledby="install-h">
         <header className="cf-head">
-          <span className="eyebrow">Install</span>
-          <h2>From a laptop to <em>every cluster.</em></h2>
-          <p>One binary for a quick look, Helm charts for the real thing, and a GitHub Action that fails the build when an agent breaches.</p>
+          <span className="eyebrow">Run it anywhere</span>
+          <h2 id="install-h">From a laptop to <em>every cluster.</em></h2>
+          <p>The same engine, scenarios and signed evidence everywhere. One binary for a quick look, Compose or Helm for the console and the team, and a pipeline step that fails the build when an agent breaches.</p>
         </header>
-        <CodeTabs tabs={quick} />
+        <div className="ra">
+          <CodeTabs tabs={anywhere} note={<>Exit codes: 0 all held, 1 any breach, 2 inconclusive or error. <Link href="/docs/ci/">Jenkins, Azure DevOps and Buildkite</Link> are in the docs.</>} />
+          <ol className="ra-path" aria-label="What each path gives you">
+            <li><b>CLI</b><span>Local runs, signed results in <code>.holdfast/runs</code>, offline verify.</span></li>
+            <li><b>Compose</b><span>Control plane, console and a runner on one machine.</span></li>
+            <li><b>Helm</b><span>Server replicas plus one outbound-only runner per cluster.</span></li>
+            <li><b>CI</b><span>SARIF or JUnit, a PR comment, and the deploy gate.</span></li>
+          </ol>
+        </div>
+      </section>
+
+      <section className="cf-sec wrap" id="shipping" aria-labelledby="ship-h">
+        <header className="cf-head">
+          <span className="eyebrow">How we ship it</span>
+          <h2 id="ship-h">Built like the infrastructure <em>it protects.</em></h2>
+          <p>A security tool is part of your supply chain. Every change to Holdfast goes through the same pipeline, and every release can be verified before you install it.</p>
+        </header>
+        <figure className="ship">
+          <div className="ship-img"><img src={asset('/pipeline.svg')} alt="Holdfast's CI/CD pipeline: lint, tests, builds and security scans on every change, then signed, reproducible releases." loading="lazy" decoding="async" /></div>
+          <figcaption>
+            <ul>{shipping.map(t => <li key={t}>{t}</li>)}</ul>
+            <a className="text-link" href={`${repo}/tree/main/.github/workflows`}>Read the workflows</a>
+          </figcaption>
+        </figure>
       </section>
 
       <section className="cf-sec wrap" id="faq">

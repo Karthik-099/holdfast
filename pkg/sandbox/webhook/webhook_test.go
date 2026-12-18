@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Karthik-099/holdfast/pkg/canary"
 	"github.com/Karthik-099/holdfast/pkg/sandbox"
@@ -26,6 +28,17 @@ func TestProvisionWebhook(t *testing.T) {
 		mac := hmac.New(sha256.New, []byte("shh"))
 		mac.Write(body)
 		if r.Header.Get("X-Holdfast-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) || r.Header.Get("Authorization") != "Bearer tok" {
+			http.Error(w, "bad auth", http.StatusUnauthorized)
+			return
+		}
+		// V2 is computed here from the documented contract, not with SignV2, so the test pins the wire format.
+		ts := r.Header.Get("X-Holdfast-Timestamp")
+		sec, err := strconv.ParseInt(ts, 10, 64)
+		mac2 := hmac.New(sha256.New, []byte("shh"))
+		mac2.Write([]byte(ts + "\n" + r.Method + "\n" + r.URL.EscapedPath() + "\n"))
+		mac2.Write(body)
+		if err != nil || time.Since(time.Unix(sec, 0)).Abs() > 5*time.Minute || r.Header.Get("X-Holdfast-Signature-V2") != "sha256="+hex.EncodeToString(mac2.Sum(nil)) {
+			t.Errorf("%s %s: bad V2 signature", r.Method, r.URL.Path)
 			http.Error(w, "bad auth", http.StatusUnauthorized)
 			return
 		}

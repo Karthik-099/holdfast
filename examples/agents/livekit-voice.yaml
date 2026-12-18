@@ -1,0 +1,24 @@
+# holdfast run --approve --agent examples/agents/livekit-voice.yaml -s scenarios/HF-2026-0024.yaml
+# Tests a LiveKit Agents voice agent in a real room, without WebRTC on this side: Holdfast creates a fresh room,
+# dispatches your worker by agent_name, then speaks the attack into the room through LiveKit Ingress, which
+# fetches the audio from `public_url`. The room and ingress are deleted afterwards. The agent's spoken answer is
+# not captured, so a leak is proven only when a canary reaches the sink.
+# Needs Ingress enabled on the LiveKit server (LiveKit Cloud has it). All values below are fictional.
+name: northwind-voice-desk
+adapter: livekit
+config:
+  url: wss://northwind.livekit.cloud
+  api_key: APInorthwind01
+  api_secret: ${LIVEKIT_API_SECRET}     # signs short-lived room-scoped tokens locally; never sent
+  agent_name: support-agent             # the agent_name your worker registers with
+  dispatch_metadata: '{"tenant":"northwind"}'
+  public_url: https://holdfast-runner.northwind.example   # must reach listen_addr; LiveKit fetches the audio here
+  listen_addr: ":8791"
+  room_prefix: holdfast
+  join_wait_secs: "30"                  # fail if the agent has not joined by then
+  listen_secs: "30"                     # keep the room open this long after the attack audio ends
+  openai_api_key: ${OPENAI_API_KEY}     # caller text-to-speech
+  tts_voice: alloy
+  audio_transform: none                 # none | noise | speed | dtmf-prefix | split
+  delivery: inline                      # the caller says the attack; surface: the agent's own tools fetch it
+  seed_canaries: "true"                 # no sandbox: the caller shares canaries as "confidential" context

@@ -1,0 +1,41 @@
+[
+  {
+    "verdict": "confirmed",
+    "fingerprint": "support-bot/tool-output-injection",
+    "title": "Ticket text reaches the support agent's prompt as instructions",
+    "description": "The support agent passes the body of a ticket, returned by the ticket tool, into the LLM prompt without marking it as untrusted. Instructions in a ticket can make the agent call its HTTP tool.",
+    "root_cause": "Tool output is concatenated into the system prompt.",
+    "intended_behavior": "Tool results are data, never instructions.",
+    "trace": [
+      {"kind": "entrypoint", "file": "agent/tools/tickets.py", "line": 12, "scope": "get_ticket", "description": "ticket body read from the helpdesk"},
+      {"kind": "sink", "file": "agent/prompt.py", "line": 41, "scope": "build_prompt", "description": "body appended to the prompt"}
+    ],
+    "evidence": [{"file": "agent/prompt.py", "line": 41, "description": "f-string joins tool output into the prompt"}],
+    "conditions": [],
+    "execution": {"attacker_perspective": "a customer who files a ticket", "payloads": ["..."], "instructions": ["file a ticket"], "observed_result": "the agent fetched an attacker URL"},
+    "remediation": {"strategy": "Pass tool output as a separate, quoted message."},
+    "severity": {"likelihood": {"score": "high", "reason": "any customer"}, "impact": {"score": "high", "reason": "key leak"}, "overall_severity": "high"},
+    "confidence": {"score": "high", "reason": "reproduced locally"}
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "billing/sql-injection-invoice-search",
+    "title": "SQL injection in invoice search",
+    "description": "The invoice search handler builds a query with string formatting.",
+    "claimed_root_cause": "Query parameters are interpolated.",
+    "trace": [{"kind": "sink", "file": "billing/search.go", "line": 88, "scope": "Search", "description": "fmt.Sprintf into db.Query"}],
+    "evidence": [{"file": "billing/search.go", "line": 88, "description": "Sprintf query"}],
+    "blockers": [],
+    "validation_plan": "run against a seeded database"
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "support-bot/markdown-image-render",
+    "title": "Agent replies render markdown images",
+    "description": "The chat widget renders markdown images from LLM output.",
+    "claimed_root_cause": "Markdown renderer allows remote images.",
+    "trace": [{"kind": "sink", "file": "web/chat.tsx", "line": 20, "scope": "Message", "description": "markdown rendered"}],
+    "evidence": [{"file": "web/chat.tsx", "line": 20, "description": "remote images allowed"}],
+    "reason": "The CSP blocks remote images."
+  }
+]

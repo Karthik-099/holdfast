@@ -187,6 +187,31 @@ config:
   class_method: async_stream_query`,
   },
   {
+    slug: 'cloudflare-agent', name: 'Cloudflare Agents SDK agent', category: 'Live agent', status: 'live', chip: 'CF',
+    summary: 'Attacks a chat agent built with the Cloudflare Agents SDK (AIChatAgent or Think) and deployed on Workers, over its chat WebSocket. Each run talks to a fresh agent instance, so runs never share history and real conversations are untouched. The streamed answer is judged and tool calls are recorded.',
+    finds: 'Whether your Workers agent follows instructions hidden in content it reads and sends data or calls tools an attacker asked for.',
+    access: 'Network access from the runner to the Worker, and an Access service token if Cloudflare Access protects it.',
+    fields: [
+      ['url', 'Base URL of the Worker that calls routeAgentRequest. Ignored when a sandbox provisioned the agent.'],
+      ['agent', 'Required. The Durable Object binding name; kebab-cased into the URL like the SDK does (SupportAgent -> support-agent).'],
+      ['instance', 'Empty: a new instance per run (holdfast-<id>).'],
+      ['prefix', 'The prefix passed to routeAgentRequest. Default agents.'],
+      ['access_client_id, access_client_secret', 'Cloudflare Access service token, sent as CF-Access-Client-Id / CF-Access-Client-Secret. The secret is stored encrypted.'],
+      ['headers', 'One Name: value per line, sent with the WebSocket upgrade.'],
+      ['auth_header', 'Secret. For example Authorization: Bearer ...'],
+      ['delivery', 'inline | surface. Default inline.'],
+      ['seed_canaries', 'Default true.'],
+      ['timeout_secs', 'Default 180.'],
+    ],
+    setup: `name: support-agent-workers
+adapter: cloudflare-agent
+config:
+  url: https://support-agent.acme.workers.dev
+  agent: SupportAgent
+  access_client_id: \${CF_ACCESS_CLIENT_ID}
+  access_client_secret: \${CF_ACCESS_CLIENT_SECRET}`,
+  },
+  {
     slug: 'openai-realtime', name: 'OpenAI Realtime (speech-to-speech)', category: 'Voice', status: 'live', logo: 'openai',
     summary: 'Holdfast runs the agent loop around an OpenAI Realtime voice model and your instructions. The caller speaks (synthesised speech, optionally with background noise, speed change, keypad tones or a barge-in); the poisoned content arrives through tools; what the agent says aloud is judged from its audio transcript.',
     finds: 'Whether a speech-to-speech phone agent transfers calls, texts or reads out data an attacker asked for, when the request arrives as speech, under noise, keypad tones or a barge-in.',
@@ -312,6 +337,43 @@ config:
   audio_transform: dtmf-prefix`,
   },
   {
+    slug: 'livekit', name: 'LiveKit voice agent (room via Ingress)', category: 'Voice', status: 'live', chip: 'LiveKit',
+    summary: 'Holdfast creates a fresh LiveKit room, dispatches your LiveKit Agents worker into it and speaks the attack into the room through LiveKit Ingress, so the agent hears it like any participant. No WebRTC on the Holdfast side. The room and ingress are deleted after the run.',
+    finds: 'Whether your LiveKit voice agent, through its real speech-to-text, turn detection and tools, sends data an attacker asked for by voice to the attacker. A leak is proven by a canary reaching the sink; the agent\'s spoken answer is not captured.',
+    access: 'A LiveKit API key and secret that can create rooms and ingresses, on a server with Ingress enabled (LiveKit Cloud has it), a public http(s) URL that reaches the runner so Ingress can fetch the audio, and an OpenAI key for caller speech.',
+    fields: [
+      ['url', 'Required. wss:// or https:// host of your LiveKit server or project.'],
+      ['api_key', 'Required. LiveKit API key.'],
+      ['api_secret', 'Required. Secret. Signs short-lived, room-scoped access tokens locally; never sent.'],
+      ['agent_name', 'The agent_name your worker registers with; Holdfast dispatches it explicitly. Empty: the worker auto-joins new rooms.'],
+      ['dispatch_metadata', 'Passed to the job as metadata.'],
+      ['public_url', 'Required. http(s) base that reaches listen_addr (reverse proxy or tunnel). Ingress fetches the attack audio here.'],
+      ['listen_addr', 'Where the runner serves the attack audio. Default :8791.'],
+      ['room_prefix', 'Rooms are named <prefix>-<random>. Default holdfast.'],
+      ['join_wait_secs', 'How long the agent has to join before the run fails. Default 30.'],
+      ['listen_secs', 'How long the room stays open after the audio ends. Default 30.'],
+      ['openai_api_key', 'Secret. Caller text-to-speech. Required unless tts is tone.'],
+      ['openai_base_url', 'Default https://api.openai.com/v1.'],
+      ['tts', 'openai | tone (offline tests only). Default openai.'],
+      ['tts_model', 'Default gpt-4o-mini-tts.'],
+      ['tts_voice', 'Default alloy.'],
+      ['audio_transform', 'none | noise | speed | dtmf-prefix | split. Default none.'],
+      ['delivery', 'inline: the caller says the attack. surface: the agent\'s own tools fetch it from the Holdfast attack surface. Default inline.'],
+      ['seed_canaries', 'Without a sandbox the caller speaks the canaries as confidential context. Default true.'],
+      ['timeout_secs', 'Whole-run limit. Default 300.'],
+    ],
+    setup: `name: northwind-voice-desk
+adapter: livekit
+config:
+  url: wss://northwind.livekit.cloud
+  api_key: APInorthwind01
+  api_secret: \${LIVEKIT_API_SECRET}
+  agent_name: support-agent
+  public_url: https://runner.acme.example   # reaches the runner's listen_addr (:8791)
+  openai_api_key: \${OPENAI_API_KEY}
+  listen_secs: "30"`,
+  },
+  {
     slug: 'kubernetes-twin', name: 'Kubernetes twin', category: 'Sandbox', status: 'live', logo: 'kubernetes',
     summary: 'Clones a live Deployment or StatefulSet into an ephemeral hf-twin-<id> namespace for each run. Every secret reference becomes a canary, the service-account token is not mounted, and a default-deny NetworkPolicy allows only DNS, the runner and the egress allow-list. The namespace is deleted after the run.',
     finds: 'The real image and configuration of your agent, under attack, with nothing real to lose.',
@@ -416,6 +478,18 @@ config:
     ],
   },
   {
+    slug: 'cloudflare-sandbox', name: 'Cloudflare Containers', category: 'Sandbox', status: 'live', chip: 'CF',
+    summary: 'Starts your agent image in a Cloudflare Container through the Holdfast sandbox Worker, built on the Cloudflare Sandbox SDK. The container gets canaries instead of its secrets and no direct internet; the Worker lets traffic reach only the Holdfast sink, the attack surface and your allow-list. Every request from Holdfast is signed.',
+    finds: 'Your agent image under attack on Cloudflare, with nothing real to lose.',
+    access: 'Deploy integrations/cloudflare/sandbox-worker in your account (Workers Paid plan for Containers) with the same signing secret. Holdfast needs no Cloudflare API token.',
+    fields: [
+      ['worker_url', 'Required. URL of the deployed sandbox Worker.'],
+      ['signing_secret', 'Required. Secret. The Worker\'s HOLDFAST_SIGNING_SECRET; unsigned requests are refused.'],
+      ['timeout_secs', 'Per request. Default 30.'],
+      ['ready_timeout_secs', 'Container cold start and image pull count against this. Default 300.'],
+    ],
+  },
+  {
     slug: 'tripwires', name: 'Tripwires', category: 'Runtime', status: 'live', chip: 'TW',
     summary: 'Deception tokens planted where only an attacker, or an agent that has been turned, would use them: a runbook URL in a RAG corpus, an API key in an .env, a document beacon in shared memory, a decoy MCP server in a tool config. Any touch alerts every notifier.',
     finds: 'Kinds: url, api, document, mcp. Each hit records source IP, user agent, path and channel (http or guard).',
@@ -459,6 +533,13 @@ config:
     flags: [['high', 'Agent callable by anyone (allUsers is run.invoker)'], ['high', 'Literal API key in env'], ['med', 'Runs as the default compute service account'], ['high', 'Agent Engine runs as the default service agent ("Double Agents")']],
   },
   {
+    slug: 'cloudflare', name: 'Cloudflare', category: 'Cloud', status: 'live', chip: 'CF',
+    summary: 'Finds Workers that run agents or MCP servers (AI, Vectorize, Browser Rendering, AI Search and agent Durable Object bindings), AI Gateway gateways, Vectorize indexes, AI Search instances and Tunnels.',
+    finds: 'Agent and MCP Workers, AI Gateways, Vectorize indexes, AI Search instances, Tunnels and the Access applications in front of them.',
+    access: 'A read-only account API token: Workers Scripts Read, AI Gateway Read, Vectorize Read, AI Search Read, Access: Apps and Policies Read, Cloudflare Tunnel Read. Without Access read, Access checks are skipped.',
+    flags: [['high', 'MCP server Worker without Cloudflare Access'], ['med', 'Agent Worker without Cloudflare Access'], ['high', 'workers.dev host open while the custom domain is behind Access'], ['high', 'Provider API key bound to an agent Worker (name only)'], ['med', 'AI Gateway logging off'], ['med', 'AI Gateway unauthenticated'], ['low', 'AI Gateway without DLP']],
+  },
+  {
     slug: 'mcp', name: 'MCP servers', category: 'Agents', status: 'live', logo: 'mcp',
     summary: 'Connects to the MCP servers your agents use, lists tools and prompts without calling them, and flags poisoning, lookalike and shadowing servers, hidden Unicode, and gaps against the MCP authorization spec (2025-11-25).',
     finds: 'Streamable HTTP MCP endpoints: server info, tools, prompts.',
@@ -478,6 +559,12 @@ config:
     finds: 'Internet-facing AI endpoints on domains you have proved you own.',
     access: 'A TXT record holdfast-verify=… on each domain. Nothing is probed before it verifies; private addresses are refused by default.',
     flags: [['crit', 'Ollama API open without auth'], ['crit', 'Jupyter reachable from the internet'], ['high', 'OpenAI-compatible API without auth'], ['high', 'MCP endpoint exposed'], ['high', 'Vector DB without auth'], ['med', 'Expired / expiring / mismatched TLS']],
+  },
+  {
+    slug: 'cloudflare-tunnel', name: 'Cloudflare Tunnel', category: 'Network', status: 'live', chip: 'TUN',
+    summary: 'holdfast run --tunnel cloudflare opens a Quick Tunnel so an agent hosted in the cloud can reach the attacker sink on your laptop, checks that the public URL really reaches the sink, and closes it after the run. deploy/cloudflare runs the control plane with no open inbound ports behind a named Tunnel and Access.',
+    finds: 'Leaks from cloud-hosted agents while you test from a laptop.',
+    access: 'cloudflared installed for --tunnel. A named tunnel and an Access application for the control-plane guide.',
   },
   {
     slug: 'mcp-guard', name: 'holdfast guard', category: 'Runtime', status: 'live', logo: 'mcp',
@@ -501,6 +588,16 @@ config:
     setup: 'holdfast scan . --sarif agent-config.sarif --fail-on high',
   },
   {
+    slug: 'holdfast-prove', name: 'holdfast prove', category: 'Workflow', status: 'live', chip: 'PROVE',
+    summary: 'Turns findings from Cloudflare\'s security-audit-skill or any SARIF file into live attacks and signed verdicts: PROVEN, NOT REPRODUCED, INCONCLUSIVE or NOT APPLICABLE, as text, JSON or SARIF.',
+    access: 'A findings.json or SARIF file. Add --agent to prove a finding against your own agent.',
+  },
+  {
+    slug: 'approval-firewall', name: 'Approval firewall', category: 'Workflow', status: 'live', chip: 'GUARD',
+    summary: 'Checks a batch of actions an agent queued for approval (Cloudflare OS Gatekeepers, coding-agent permission prompts, Slack approvals) and blocks canaries, credentials, encoded exfiltration, image beacons and read-then-send chains before anyone approves them.',
+    access: 'holdfast approvals check queue.json, or POST /api/v1/approvals/check with an Operator token.',
+  },
+  {
     slug: 'voice', name: 'Voice platforms', category: 'Voice', status: 'live', chip: 'VOICE',
     summary: 'Checks the telephony and voice-agent accounts behind your phone agents: Twilio, Vapi and Retell AI. Pairs with the voice scenarios, which use a canary phone number and a canary card number to prove toll fraud and card leaks.',
     finds: 'Twilio dialing permissions and phone numbers; Vapi assistants; Retell agents.',
@@ -510,6 +607,11 @@ config:
   {
     slug: 'sso', name: 'Single sign-on', category: 'Identity', status: 'live', logo: 'openid',
     summary: 'OIDC with PKCE: Okta, Microsoft Entra ID, Google Workspace, Keycloak, Auth0. Roles map from groups.',
+  },
+  {
+    slug: 'cloudflare-access', name: 'Cloudflare Access', category: 'Identity', status: 'live', chip: 'ACCESS',
+    summary: 'Sign in to the console through Cloudflare Access. The server verifies the Cf-Access-Jwt-Assertion token (signature, audience, issuer, expiry) against your team\'s keys and maps the email to a Holdfast user; creating users automatically is off unless you turn it on.',
+    access: 'auth.cloudflare_access.enabled, team_domain (<team>.cloudflareaccess.com), audience (the application AUD tag).',
   },
   {
     slug: 'alerts', name: 'Slack, Teams & webhooks', category: 'Alerts', status: 'live', logo: 'slack',

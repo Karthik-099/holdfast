@@ -81,7 +81,7 @@ export default function Findings() {
       </div>
 
       {sorted.length === 0 ? <Empty>{status === 'open' ? 'No open findings. Every guardrail that broke has been fixed and proven by a run that held.' : <>Nothing with this status. <Link to="/findings">Show open findings</Link></>}</Empty> : (
-        <div className="table-wrap">
+        <div className="table-wrap" data-tour="findings">
           <table>
             <thead><tr><Th k="severity">Severity</Th><Th k="finding">Finding</Th><Th k="subject">Agent</Th><Th k="owner">Owner</Th><Th k="due">Due</Th><Th k="breaches">History</Th><th /></tr></thead>
             <tbody>

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stand-in for cloudflared in tests only: prints the startup log of `cloudflared tunnel --url ...` to stderr.
+# FAKE_ARGS: file to write the arguments to. FAKE_MODE: ok (default), exit (fails before a URL), hang (never prints a URL). FAKE_CHILD_PID: file to write a
+# forked child's pid to, so the test can check the process group was stopped.
+if [ -n "$FAKE_ARGS" ]; then echo "$@" > "$FAKE_ARGS"; fi
+if [ -n "$FAKE_CHILD_PID" ]; then sleep 300 & echo $! > "$FAKE_CHILD_PID"; fi
+ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+echo "$(ts) INF Thank you for trying Cloudflare Tunnel. Doing so, without a Cloudflare account, is a quick way to experiment and try it out." >&2
+echo "$(ts) INF Requesting new quick Tunnel on trycloudflare.com..." >&2
+case "$FAKE_MODE" in
+exit) echo "$(ts) ERR failed to request quick Tunnel: dial tcp: lookup api.trycloudflare.com: no such host" >&2; exit 1 ;;
+hang) sleep 300 ;;
+esac
+echo "$(ts) INF +--------------------------------------------------------------------------------------------+" >&2
+echo "$(ts) INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |" >&2
+echo "$(ts) INF |  https://quiet-river-fable-demo.trycloudflare.com                                          |" >&2
+echo "$(ts) INF +--------------------------------------------------------------------------------------------+" >&2
+echo "$(ts) INF Starting metrics server on 127.0.0.1:41235/metrics" >&2
+echo "$(ts) INF Registered tunnel connection connIndex=0 connection=1b2c3d4e event=0 ip=198.41.200.13 location=fra08 protocol=quic" >&2
+exec sleep 300

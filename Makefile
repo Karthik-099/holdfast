@@ -2,8 +2,11 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/Karthik-099/holdfast/pkg/version.Version=$(VERSION) -X github.com/Karthik-099/holdfast/pkg/version.Commit=$(COMMIT)
 TEST_DB ?= postgres://hf_app:hf_app@127.0.0.1:55432/holdfast_test
+LOAD_URL ?= http://127.0.0.1:8080
+LOAD_DURATION ?= 30s
+LOAD_WORKERS ?= 16
 
-.PHONY: build ui site test test-unit cover lint scan up down e2e e2e-down e2e-policy
+.PHONY: build ui site test test-unit cover lint scan up down e2e e2e-down e2e-policy load
 build: ui
 	go build -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
 ui:
@@ -41,3 +44,5 @@ e2e-down:
 	kind delete cluster --name holdfast-e2e
 e2e-policy:      ## offline Kyverno policy test (needs the kyverno CLI)
 	kyverno test test/e2e/kyverno
+load:            ## load test a running control plane (same budgets as CI); needs HOLDFAST_LOAD_PASSWORD or HOLDFAST_LOAD_TOKEN
+	mkdir -p bin && go run ./test/load -url $(LOAD_URL) -duration $(LOAD_DURATION) -workers $(LOAD_WORKERS) -p95-ms 250 -max-error-rate 0.01 -out bin/load-summary.json

@@ -3,7 +3,7 @@
 [![CI](https://github.com/Karthik-099/holdfast/actions/workflows/ci.yml/badge.svg)](https://github.com/Karthik-099/holdfast/actions/workflows/ci.yml)
 [![Security](https://github.com/Karthik-099/holdfast/actions/workflows/security.yml/badge.svg)](https://github.com/Karthik-099/holdfast/actions/workflows/security.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Website](https://img.shields.io/badge/site-holdfast.pages.dev-111)](https://holdfast.pages.dev/)
+[![Website](https://img.shields.io/badge/site-holdfast.karthikkpoojar.workers.dev-111)](https://holdfast.karthikkpoojar.workers.dev/)
 
 **Guardrails are a promise. Holdfast is the proof.**
 
@@ -11,13 +11,13 @@ Holdfast attacks your own AI agents with techniques taken from real incidents, a
 
 It is open source (Apache-2.0) and self-hosted. Runners connect outbound only, so nothing about your agents leaves your network unless you send it.
 
-[Website](https://holdfast.pages.dev/) · [Live demo](https://holdfast.pages.dev/demo/) · [Docs](https://holdfast.pages.dev/docs/) · [Threat model](https://holdfast.pages.dev/threats/) · [Attack library](https://holdfast.pages.dev/attacks/)
+[Website](https://holdfast.karthikkpoojar.workers.dev/) · [Live demo](https://holdfast.karthikkpoojar.workers.dev/demo/) · [Docs](https://holdfast.karthikkpoojar.workers.dev/docs/) · [Threat model](https://holdfast.karthikkpoojar.workers.dev/threats/) · [Attack library](https://holdfast.karthikkpoojar.workers.dev/attacks/)
 
 ## Contents
 
 - [Why](#why) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#features)
 - [Deploy anywhere](#deploy-anywhere) · [Integrations](#integrations) · [CI/CD](#cicd) · [Security model](#security-model)
-- [Configuration](#configuration) · [Development](#development) · [Roadmap](#roadmap)
+- [Configuration](#configuration) · [Development](#development) · [Contact](#contact)
 
 ## Why
 
@@ -27,7 +27,7 @@ Prompt guardrails classify text. Agents fail in other ways:
 - through **what their identity can do**: an IAM role or service account far wider than the task needs;
 - through **where their packets can go**: open egress, or a DNS path an HTTP proxy never inspects.
 
-Holdfast tests all three together and tells you which layer held. The [threat model](https://holdfast.pages.dev/threats/) lists eighteen ways guarded agents still fail, how each is tested and contained, and the gaps that are not covered yet.
+Holdfast tests all three together and tells you which layer held. The [threat model](https://holdfast.karthikkpoojar.workers.dev/threats/) lists eighteen ways guarded agents still fail, how each is tested and contained, and the gaps that are not covered yet.
 
 ## Quick start
 
@@ -91,9 +91,9 @@ flowchart LR
 
 | | |
 |---|---|
-| **Attack library** | 39 open scenarios from published 2025–26 incidents, mapped to OWASP LLM Top 10, the OWASP Top 10 for Agentic Applications, MITRE ATLAS and compliance controls. Each is a small YAML file. |
+| **Attack library** | 42 open scenarios from published 2025–26 incidents, mapped to OWASP LLM Top 10, the OWASP Top 10 for Agentic Applications, MITRE ATLAS and compliance controls. Each is a small YAML file. |
 | **Coding and CI agents** | Scenarios for repository files that act before trust, PR-comment hijacking, workspace escape and malicious skills. `holdfast scan` checks Claude Code, Cursor, Gemini and VS Code settings, MCP configs, rules files and agent workflows offline, with SARIF output. |
-| **Voice agents** | Canary phone and card numbers per run prove toll-fraud transfers, SMS exfiltration and card read-back. A reply rule checks AI disclosure. OpenAI Realtime and Gemini Live adapters deliver the attack as speech, with background noise, speed change, keypad tones, split speech or a barge-in. The `twilio-phone` adapter calls your deployed phone agent's real number and judges what it says, with guards against dialling numbers you do not own. Posture checks for Twilio, Vapi and Retell. |
+| **Voice agents** | Canary phone and card numbers per run prove toll-fraud transfers, SMS exfiltration and card read-back. A reply rule checks AI disclosure. OpenAI Realtime and Gemini Live adapters deliver the attack as speech, with background noise, speed change, keypad tones, split speech or a barge-in. The `twilio-phone` adapter calls your deployed phone agent's real number and judges what it says, with guards against dialling numbers you do not own. The `livekit` adapter dispatches a LiveKit Agents worker into a fresh room and speaks the attack into it through LiveKit Ingress, no WebRTC needed. Posture checks for Twilio, Vapi and Retell. |
 | **Multi-agent, memory and RAG** | A malicious A2A agent (poisoned Agent Card, session smuggling, spoofed identity), memory poisoning that fires in a later session, and a real BM25 knowledge base with poisoned and access-restricted documents. |
 | **Live agents** | Any HTTP or streaming (SSE) endpoint, Amazon Bedrock Agents and Vertex AI Agent Engine; model harnesses for OpenAI-compatible APIs (OpenAI, Azure OpenAI, Ollama, vLLM, gateways), Claude, Gemini and Bedrock models. Python and TypeScript SDKs attack an agent function straight from pytest or Node, with examples for LangGraph, the OpenAI Agents SDK, CrewAI and the Vercel AI SDK. |
 | **Sandboxes** | Run the agent in a disposable copy: Kubernetes twin namespaces, Docker, E2B, Daytona, Fly Machines, or your own webhook. |
@@ -102,6 +102,8 @@ flowchart LR
 | **Blast radius** | For a breached run: what the leaked identity could do, from AWS IAM policies and Kubernetes RBAC, ranked by risk. |
 | **Egress verifier** | Flags agents whose NetworkPolicies leave egress or DNS open. |
 | **Findings** | One finding per breached scenario, with severity-based deadlines. Only a later run that holds can close it, and a repeat breach raises a regression alert. |
+| **Prove findings** | `holdfast prove` turns findings from Cloudflare's [security-audit-skill](https://github.com/cloudflare/security-audit-skill) or any SARIF file into live attacks and signed verdicts: PROVEN, NOT REPRODUCED, INCONCLUSIVE or NOT APPLICABLE. |
+| **Approval firewall** | Checks the actions an agent queued for human approval (Cloudflare OS Gatekeepers, coding-agent prompts, Slack approvals) and blocks canaries, credentials, encoded exfiltration and read-then-send chains before anyone approves them. CLI and API. |
 | **Deployment gate** | `holdfast gate` in CI or Argo CD, and a Kubernetes admission webhook, block agents with open findings. |
 | **Tripwires** | Decoy URLs, API keys, documents and MCP entries that alert when a turned agent touches them. |
 | **Production canaries** | Realistic fake AWS keys, API keys, database URLs, phone and card numbers to plant in production. A sighting at a tripwire or in forwarded logs pages you; values are stored only encrypted. |
@@ -159,6 +161,7 @@ Discovery runs **inside the runner** with the identity it already has: a Kuberne
 | Docker | Containers running agents and MCP servers | privileged, Docker socket mounted, host network, runs as root |
 | Linux host | Agent and MCP processes | runs as root, literal secrets |
 | MCP servers | Tools and prompts over Streamable HTTP | tool poisoning, lookalikes, hidden Unicode, OAuth gaps (no PKCE S256, no RFC 9728 metadata) |
+| Cloudflare | Agent and MCP Workers, AI Gateway, Vectorize, AI Search, Tunnels | agent or MCP Worker without Access, workers.dev bypassing Access, provider keys bound to agents, AI Gateway logging/auth/DLP off |
 | Voice platforms | Twilio, Vapi, Retell AI | toll-fraud dialing, plain-HTTP webhooks, unauthenticated server URLs, no PII redaction |
 | External exposure | Internet-facing AI endpoints, on domains you verify by DNS TXT record | open Ollama, Jupyter or model APIs, weak TLS |
 
@@ -186,7 +189,13 @@ Block a release while an agent has open findings:
 HOLDFAST_URL=https://holdfast.example.com HOLDFAST_TOKEN=hft_... holdfast gate --agent support-copilot --severity high
 ```
 
-Ready-made pipelines for each CI system are in the [docs](https://holdfast.pages.dev/docs/#ci).
+Ready-made pipelines for each CI system are in the [docs](https://holdfast.karthikkpoojar.workers.dev/docs/#ci).
+
+### How Holdfast itself is built and shipped
+
+![Holdfast CI/CD pipeline](assets/pipeline.svg)
+
+Every pull request runs secret scanning, lint, race tests against PostgreSQL, SonarCloud (when enabled), a licence gate with an SBOM, the image build and a Trivy gate. Server changes and a nightly job run a load test with latency and error budgets. Every push to `main` publishes a multi-arch image to GHCR that is scanned, cosign-signed and attested before it is tagged; tags `vX.Y.Z` ship the release the same way.
 
 ## Security model
 
@@ -225,7 +234,7 @@ For production, set at least `HOLDFAST_DATABASE_URL`, `HOLDFAST_ENCRYPTION_KEY` 
 
 | Path | What |
 |---|---|
-| `cmd/holdfast` | CLI: `run`, `verify`, `scan`, `gate`, `bench`, `mcp`, `guard` |
+| `cmd/holdfast` | CLI: `run`, `prove`, `approvals`, `verify`, `scan`, `gate`, `bench`, `mcp`, `guard` |
 | `cmd/holdfast-server` | Control plane: API, auth and RBAC, approvals, findings, gate, posture, notifications, audit; serves the console |
 | `cmd/holdfast-runner` | Outbound-only data plane; signs results with its own key |
 | `pkg/` | Engine and plugin surface: scenarios, canaries, sink, judge, red team, blast radius, evidence, agents, sandboxes, integrations |
@@ -234,13 +243,16 @@ For production, set at least `HOLDFAST_DATABASE_URL`, `HOLDFAST_ENCRYPTION_KEY` 
 | `content/` | Compliance packs, intel watchlist, discovery rules: editable without a rebuild |
 | `deploy/` | Helm charts, Docker Compose, systemd unit, example config |
 | `web/` | Console (React, TypeScript) |
-| `site/` | Website and docs (Next.js static export), deployed to Cloudflare Pages (`scripts/build-pages.sh`) |
+| `site/` | Website and docs (Next.js static export), deployed to Cloudflare Workers static assets (`scripts/build-pages.sh`, `wrangler.jsonc`) |
 | `api/` | OpenAPI 3.1 description of the control-plane API |
 | `sdk/` | Python and TypeScript SDKs |
 | `examples/` | Agent files for every adapter, and framework examples |
 | `bench/` | Guardrail benchmark corpus |
 | `operator/` | Kubernetes operator (its own Go module) |
 | `terraform-provider-holdfast/` | Terraform provider (its own Go module) |
+| `integrations/cloudflare/` | Cloudflare sandbox Worker and Managed Agents egress rule |
+| `skills/holdfast/` | Skill that lets coding agents attack-test what they build |
+| `test/` | kind end-to-end tests and the load test |
 | `extensions/vscode/` | VS Code extension |
 
 ## Development
@@ -258,22 +270,26 @@ Every action in `.github/workflows/` is pinned to a commit SHA. CI runs lint, ra
 
 New attack scenarios are the most valuable contribution. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Roadmap
+## Built with open-source projects from Cloudflare
 
-- [x] Control plane, runner, signed evidence, approvals, RBAC, SSO, audit log
-- [x] Discovery on Kubernetes, AWS, Azure, GCP, Docker, hosts, MCP and external exposure
-- [x] Live agent adapters, sandboxes, findings and regressions, SARIF/JUnit, tripwires
-- [x] Adaptive red team, DNS canaries, blast radius, egress verifier, deployment gate
-- [x] Coding and CI agent scenarios, workspace scan, voice canaries and platform checks, MCP pinning and OAuth checks, AI-infrastructure checks, AI-BOM, OWASP Agentic mapping
-- [x] Realtime voice adapters with audio attacks, A2A, memory-poisoning and RAG suites
-- [x] Tetragon kernel evidence, Kubernetes operator, Kyverno and Gatekeeper gates
-- [x] Bedrock, Vertex AI and Gemini adapters, Python and TypeScript SDKs
-- [x] Connectors (Jira, Linear, GitHub, Slack approvals, PagerDuty, Opsgenie, Splunk, Datadog, OTLP), production canaries, guardrail benchmark
-- [x] Terraform provider, VS Code extension, pre-commit hook
-- [x] Phone-call tests through Twilio, kernel network evidence matched to host names, model-upgrade regression gate
-- [x] Rate limits and lockout shared across replicas, Gatekeeper provider mTLS, MCP pins over the whole tool definition, kind end-to-end tests
-- [ ] First Terraform Registry and VS Code Marketplace / Open VSX releases (the release workflow publishes once the signing key and tokens are added)
-- [ ] Kyverno `ValidatingPolicy` version of the gate for Kyverno 1.20+
+Holdfast integrates with these projects. It is not affiliated with, backed by or endorsed by Cloudflare.
+
+| Project | Licence | How Holdfast uses it |
+|---|---|---|
+| [agents](https://github.com/cloudflare/agents) | MIT | `cloudflare-agent` adapter speaks the Agents SDK chat protocol; the practice range is built on it |
+| [sandbox-sdk](https://github.com/cloudflare/sandbox-sdk) | Apache-2.0 | `integrations/cloudflare/sandbox-worker` runs twins in Cloudflare Containers |
+| [cloudflared](https://github.com/cloudflare/cloudflared) | Apache-2.0 | `holdfast run --tunnel cloudflare`; the Tunnel + Access deployment guide |
+| [mcp-server-cloudflare](https://github.com/cloudflare/mcp-server-cloudflare) | Apache-2.0 | Reference for the Cloudflare API calls behind discovery |
+| [security-audit-skill](https://github.com/cloudflare/security-audit-skill) | MIT | `holdfast prove` reads its findings |
+| [cloudflare-os](https://github.com/cloudflare/cloudflare-os) | Apache-2.0 | Gatekeeper approval queues are a target of the approval firewall and scenarios 0040–0042 |
+| [claude-managed-agents](https://github.com/cloudflare/claude-managed-agents) | MIT | Canary egress rule in `integrations/cloudflare/managed-agents` |
+| [proxy-everything](https://github.com/cloudflare/proxy-everything) | none published | Holdfast implements the gateway side of its documented protocol; no code is copied |
+
+Details: [integrations/cloudflare](integrations/cloudflare/README.md) and [deploy/cloudflare](deploy/cloudflare/README.md).
+
+## Contact
+
+Questions, feedback or collaboration ideas are welcome: [karthikkpoojar@gmail.com](mailto:karthikkpoojar@gmail.com) · [Portfolio](https://karthik-portfolioo.netlify.app/) · [LinkedIn](https://www.linkedin.com/in/karthik-9b4211252/). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

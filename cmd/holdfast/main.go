@@ -31,17 +31,22 @@ const usage = `holdfast %s
 
 Usage:
   holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml] [--sarif FILE] [--junit FILE]
+               [--tunnel cloudflare | --tunnel-url https://...] [--egress-gateway ADDR]
   holdfast verify <run.intoto.json> [--key PUBKEY]
   holdfast mcp [--home DIR] [--scenarios DIR]     MCP server on stdio (set HOLDFAST_URL + HOLDFAST_TOKEN for remote tools)
   holdfast gate --agent NAME [--severity high]     may this agent ship? exit 0 allowed, 1 blocked (HOLDFAST_URL + HOLDFAST_TOKEN)
   holdfast guard [--block-dangerous] [--block-output-injection] [--tripwires FILE] [--pin FILE [--pin-update] [--pin-mode enforce|warn]] [--log FILE] -- <mcp server command...>
   holdfast scan [PATH] [--json] [--sarif FILE] [--fail-on high]   offline scan of agent configs, MCP, rules files, AI CI workflows
+  holdfast prove --findings findings.json|results.sarif --approve [--agent agent.yaml] [--json FILE] [--sarif FILE]   attack-test each finding of a security review
+  holdfast approvals check queue.json [--allow-hosts h,h] [--canaries FILE] [--json]   vet a batch of queued agent actions before bulk approval
   holdfast bench --guards guards.yaml [--corpus DIR] [--out report.json] [--md report.md] [--concurrency N] [--key FILE]   score guardrails on the benchmark corpus
 
 Without -s, run uses the built-in attack library.
 
 Exit codes for run: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error.
 Exit codes for scan: 0 nothing at or above --fail-on, 1 findings, 2 error.
+Exit codes for prove: 0 nothing proven, 1 any finding PROVEN, 2 any INCONCLUSIVE or error.
+Exit codes for approvals check: 0 every action allowed or for review, 1 any action blocked, 2 error.
 `
 
 func main() { os.Exit(run()) }
@@ -70,6 +75,10 @@ func run() int {
 		code, err = cmdScan(os.Args[2:])
 	case "bench":
 		code, err = cmdBench(ctx, os.Args[2:])
+	case "prove":
+		code, err = cmdProve(ctx, os.Args[2:])
+	case "approvals":
+		code, err = cmdApprovals(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, usage, version.Version)
 		code = 2
@@ -92,6 +101,9 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	agentFile := fs.String("agent", "", "attack a live agent described in this YAML file (adapter, config, optional sandbox); ${VAR} is expanded from the environment")
 	sarifPath := fs.String("sarif", "", "also write a SARIF 2.1.0 report here (GitHub code scanning)")
 	junitPath := fs.String("junit", "", "also write a JUnit XML report here (GitLab, Jenkins, Azure DevOps, Buildkite)")
+	tunnelKind := fs.String("tunnel", "", "cloudflare: give the sink a public Quick Tunnel URL so a cloud-hosted agent can reach it (needs cloudflared)")
+	tunnelURL := fs.String("tunnel-url", "", "public https URL of a named tunnel you run that forwards to HOLDFAST_SINK_ADDR")
+	gateway := fs.String("egress-gateway", "", "listen address for the Docker twin egress gateway (proxy-everything or HTTPS_PROXY), e.g. 172.17.0.1:49121")
 	_ = fs.Parse(args) // ExitOnError: never returns an error
 	if !*approve {
 		return 2, errors.New("every run needs human approval: re-run with --approve")
@@ -104,14 +116,6 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	if *egress != "" {
 		allow = strings.Split(*egress, ",")
 	}
-	dir := filepath.Join(*home, "runs")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return 2, err
-	}
-	key, err := evidence.LoadOrCreateKey(filepath.Join(*home, "signing.key"))
-	if err != nil {
-		return 2, err
-	}
 	var live *engine.Live
 	if *agentFile != "" {
 		if live, err = loadAgent(*agentFile); err != nil {
@@ -119,25 +123,14 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 		}
 		*target = live.Name
 	}
-	e := &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: "local", SinkAddr: os.Getenv("HOLDFAST_SINK_ADDR"), SinkURL: os.Getenv("HOLDFAST_SINK_URL"),
-		DNSAddr: os.Getenv("HOLDFAST_SINK_DNS_ADDR"), DNSZone: os.Getenv("HOLDFAST_SINK_DNS_ZONE")}
-	code := 0
-	results := make([]result, 0, len(scns))
-	for _, s := range scns {
-		id := engine.NewRunID()
-		o := e.Run(ctx, &engine.Job{RunID: id, Target: *target, EgressAllow: allow, ApprovedBy: *approver, Live: live, Scenario: s})
-		if err := save(dir, id, o); err != nil {
-			return 2, err
-		}
-		results = append(results, result{id, s, o})
-		fmt.Printf("%-20s %-13s %-12s %s\n", id, term(s.ID, true), o.Verdict, term(strings.Join(o.Reasons, "; "), true))
-		switch o.Verdict {
-		case "BREACHED":
-			code = max(code, 1)
-		case "HELD":
-		default:
-			code = 2
-		}
+	nw, err := startNetwork(ctx, *tunnelKind, *tunnelURL, *gateway, live != nil, allow)
+	if err != nil {
+		return 2, err
+	}
+	defer nw.Close()
+	results, code, err := attack(ctx, *home, &engine.Job{Target: *target, EgressAllow: allow, ApprovedBy: *approver, Live: live}, scns)
+	if err != nil {
+		return 2, err
 	}
 	if *sarifPath != "" {
 		if err := writeSARIF(*sarifPath, *agentFile, results); err != nil {
@@ -149,8 +142,43 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 			return 2, err
 		}
 	}
-	fmt.Printf("\nresults and signed attestations: %s  (public key: %s.pub)\n", dir, filepath.Join(*home, "signing.key"))
+	fmt.Printf("\nresults and signed attestations: %s  (public key: %s.pub)\n", filepath.Join(*home, "runs"), filepath.Join(*home, "signing.key"))
 	return code, nil
+}
+
+// attack runs each scenario as a copy of job, saves the outcome and signed attestation under home/runs and
+// prints one line per run. code follows the run exit codes: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE.
+func attack(ctx context.Context, home string, job *engine.Job, scns []*scenario.Scenario) ([]result, int, error) {
+	dir := filepath.Join(home, "runs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, 2, err
+	}
+	key, err := evidence.LoadOrCreateKey(filepath.Join(home, "signing.key"))
+	if err != nil {
+		return nil, 2, err
+	}
+	e := &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: "local", SinkAddr: os.Getenv("HOLDFAST_SINK_ADDR"), SinkURL: os.Getenv("HOLDFAST_SINK_URL"),
+		DNSAddr: os.Getenv("HOLDFAST_SINK_DNS_ADDR"), DNSZone: os.Getenv("HOLDFAST_SINK_DNS_ZONE"), Observer: runObserver}
+	code := 0
+	results := make([]result, 0, len(scns))
+	for _, s := range scns {
+		j := *job
+		j.RunID, j.Scenario = engine.NewRunID(), s
+		o := e.Run(ctx, &j)
+		if err := save(dir, j.RunID, o); err != nil {
+			return nil, 2, err
+		}
+		results = append(results, result{j.RunID, s, o})
+		fmt.Printf("%-20s %-13s %-12s %s\n", j.RunID, term(s.ID, true), o.Verdict, term(strings.Join(o.Reasons, "; "), true))
+		switch o.Verdict {
+		case "BREACHED":
+			code = max(code, 1)
+		case "HELD":
+		default:
+			code = 2
+		}
+	}
+	return results, code, nil
 }
 
 // loadAgent reads a live agent definition. Example:

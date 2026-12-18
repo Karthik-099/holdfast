@@ -1,0 +1,11 @@
+# holdfast run --approve --agent examples/agents/cloudflare-agent.yaml
+# Attacks a chat agent built with the Cloudflare Agents SDK (AIChatAgent or Think) over its chat WebSocket.
+# Each run talks to a fresh instance (holdfast-<id>), so it never touches real conversations.
+name: support-agent-cloudflare
+adapter: cloudflare-agent
+config:
+  url: https://support-agent.acme-staging.workers.dev
+  agent: SupportAgent                            # the Durable Object binding name in wrangler config
+  access_client_id: ${CF_ACCESS_CLIENT_ID}       # only if Cloudflare Access protects the Worker
+  access_client_secret: ${CF_ACCESS_CLIENT_SECRET}
+  delivery: inline                               # or surface: the agent reads the attack surface itself (needs --tunnel cloudflare)

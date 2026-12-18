@@ -18,7 +18,8 @@ import (
 type fakeEngine struct {
 	mu        sync.Mutex
 	calls     []string
-	create    map[string]any
+	create    map[string]any   // the twin: the first container created
+	creates   []map[string]any // every container created, in order
 	agentPort string
 	exited    bool
 }
@@ -35,7 +36,13 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/networks/create":
 		ok(map[string]any{"Id": "net1"})
 	case p == "/containers/create":
-		_ = json.NewDecoder(r.Body).Decode(&f.create)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		body["name"] = r.URL.Query().Get("name")
+		f.creates = append(f.creates, body)
+		if f.create == nil {
+			f.create = body
+		}
 		ok(map[string]any{"Id": "c0ffee1234567890", "Warnings": []string{}})
 	case strings.HasSuffix(p, "/start"), strings.HasSuffix(p, "/connect"), strings.HasSuffix(p, "/disconnect"), r.Method == "DELETE":
 		w.WriteHeader(http.StatusNoContent)
@@ -111,4 +118,45 @@ func toStrings(v any) []string {
 		out = append(out, x.(string))
 	}
 	return out
+}
+
+func TestGatewayModeStartsSidecarInTwinNetns(t *testing.T) {
+	f, eng := setup(t)
+	cfg := map[string]string{"docker_host": eng.URL, "image": "a:1", "network_mode": "gateway", "ready_timeout_secs": "5"}
+	if _, err := (Provider{}).Provision(context.Background(), sandbox.Request{RunID: "ar-4", Canaries: canary.Mint(), Config: cfg}); err == nil ||
+		!strings.Contains(err.Error(), "egress_sidecar_image") {
+		t.Fatalf("want egress_sidecar_image error, got %v", err)
+	}
+	cfg["egress_sidecar_image"] = "proxy-everything:local"
+	inst, err := Provider{}.Provision(context.Background(), sandbox.Request{RunID: "ar-4", Canaries: canary.Mint(), Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.creates) != 2 {
+		t.Fatalf("want twin and sidecar, got %d creates", len(f.creates))
+	}
+	twin, side := f.creates[0], f.creates[1]
+	if hosts := toStrings(twin["HostConfig"].(map[string]any)["ExtraHosts"]); hosts[0] != "host.docker.internal:host-gateway" {
+		t.Fatalf("twin extra hosts: %v", hosts)
+	}
+	hc := side["HostConfig"].(map[string]any)
+	if side["Image"] != "proxy-everything:local" || side["name"] != "hf-twin-ar-4-egress" || hc["NetworkMode"] != "container:c0ffee1234567890" ||
+		strings.Join(toStrings(hc["CapAdd"]), ",") != "NET_ADMIN,NET_RAW" || toStrings(hc["CapDrop"])[0] != "ALL" {
+		t.Fatalf("sidecar: %v", side)
+	}
+	if caps := twin["HostConfig"].(map[string]any)["CapAdd"]; caps != nil {
+		t.Fatalf("the twin must not get capabilities: %v", caps)
+	}
+	if err := inst.Teardown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	deletes := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "DELETE /containers/") {
+			deletes++
+		}
+	}
+	if deletes != 2 {
+		t.Fatalf("want sidecar and twin removed: %v", f.calls)
+	}
 }

@@ -35,11 +35,11 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
         {clusters.data && enrolled.length === 0 && <div className="alert warn">No enrolled cluster yet. Add one under Clusters and start a runner.</div>}
         <div className="tabs" role="tablist" style={{ marginBottom: 0 }}>
           <button type="button" role="tab" aria-selected={!agentId} onClick={() => setAgentId('')}>Simulated twin</button>
-          <button type="button" role="tab" aria-selected={!!agentId} disabled={!agents.data?.length} onClick={() => setAgentId(agents.data?.[0]?.id ?? '')}>Live agent</button>
+          <button type="button" role="tab" data-tour="run-live" aria-selected={!!agentId} disabled={!agents.data?.length} onClick={() => setAgentId(agents.data?.[0]?.id ?? '')}>Live agent</button>
         </div>
         {agentId ? (
           <label className="field">Agent
-            <select value={agentId} onChange={e => setAgentId(e.target.value)}>
+            <select data-tour="run-agent" value={agentId} onChange={e => setAgentId(e.target.value)}>
               {agents.data?.map(a => <option key={a.id} value={a.id}>{a.name} · {a.environment}</option>)}
             </select>
             <span className="help">Runner, sandbox and egress allow-list come from the agent's registration.</span>
@@ -59,7 +59,7 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
           <span className="help">Leave empty to test with no egress policy.</span>
         </label>
         </>}
-        <fieldset className="card" style={{ padding: 12 }}>
+        <fieldset className="card" style={{ padding: 12 }} data-tour="run-scenarios">
           <legend style={{ fontWeight: 500, fontSize: 13 }}>Scenarios ({picked.length} selected)</legend>
           <div className="stack" style={{ gap: 6, maxHeight: 220, overflow: 'auto' }}>
             {scenarios.data?.map(s => (
@@ -73,7 +73,7 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
         <div className="alert info">Runs only target a twin of the agent with canary secrets, and start only after an approver signs off.</div>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={busy || picked.length === 0 || (!agentId && !clusterId)} type="submit">Request {picked.length || ''} run{picked.length === 1 ? '' : 's'}</button>
+          <button className="primary" data-tour="run-submit" disabled={busy || picked.length === 0 || (!agentId && !clusterId)} type="submit">Request {picked.length || ''} run{picked.length === 1 ? '' : 's'}</button>
         </div>
       </form>
     </Modal>

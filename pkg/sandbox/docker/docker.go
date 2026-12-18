@@ -7,6 +7,9 @@
 //   - proxy: a normal bridge network with HTTP(S)_PROXY pointing at your egress proxy (Squid, Smokescreen, Envoy),
 //     which enforces the hostname allow-list.
 //   - open: a normal bridge network; the run tests what the agent itself refuses to do.
+//   - gateway: a normal bridge network plus a proxy-everything sidecar in the container's network namespace that
+//     hands every outbound TCP connection, with its TLS SNI or HTTP Host, to Holdfast's egress gateway
+//     (pkg/observe/egress), which records it as evidence and enforces the allow-list.
 //
 // The container drops every capability, sets no-new-privileges, gets no Docker socket or host mounts, and can be
 // started under a stronger runtime such as gVisor (runsc) or Kata Containers.
@@ -48,11 +51,13 @@ func (Provider) Spec() integration.Spec {
 	f := sandbox.ImageFields("Agent image", "registry.example.com/support-agent:1.4.2")
 	f = append(f,
 		integration.Field{Key: "command", Label: "Command override", Type: integration.Text, Placeholder: "python -m agent.serve", Help: "Leave empty to use the image's own entrypoint."},
-		integration.Field{Key: "network_mode", Label: "Network", Type: integration.Select, Options: []string{"isolated", "proxy", "open"}, Default: "isolated",
-			Help: "isolated: internal network, only the runner is reachable. proxy: egress through your proxy. open: unrestricted."},
+		integration.Field{Key: "network_mode", Label: "Network", Type: integration.Select, Options: []string{"isolated", "proxy", "open", "gateway"}, Default: "isolated",
+			Help: "isolated: internal network, only the runner is reachable. proxy: egress through your proxy (or Holdfast's egress gateway). open: unrestricted. gateway: a proxy-everything sidecar sends every connection to Holdfast's egress gateway."},
 		integration.Field{Key: "runner_container", Label: "Runner container", Type: integration.Text, Placeholder: "holdfast-runner",
 			Help: "Name of the runner's container on this engine. Required for isolated mode: it is attached to the sandbox network so the agent can reach the sink."},
 		integration.Field{Key: "egress_proxy", Label: "Egress proxy URL", Type: integration.Text, Placeholder: "http://egress-proxy:3128", Help: "Required for proxy mode. Set as HTTP_PROXY and HTTPS_PROXY."},
+		integration.Field{Key: "egress_sidecar_image", Label: "Egress sidecar image", Type: integration.Text, Placeholder: "proxy-everything:local",
+			Help: "Required for gateway mode: a proxy-everything image you built from github.com/cloudflare/proxy-everything (it publishes no image or licence, so Holdfast does not ship one). Never pulled."},
 		integration.Field{Key: "runtime", Label: "Container runtime", Type: integration.Text, Placeholder: "runsc", Help: "runsc for gVisor, kata-runtime for Kata Containers. Empty uses the engine default (runc)."},
 		integration.Field{Key: "pull", Label: "Pull image", Type: integration.Select, Options: []string{"missing", "always", "never"}, Default: "missing"},
 		integration.Field{Key: "memory_mb", Label: "Memory limit (MB)", Type: integration.Number, Default: "1024"},
@@ -103,8 +108,12 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		noProxy := strings.Join(nonEmpty(sandbox.HostOf(req.SinkURL), sandbox.HostOf(req.SurfaceURL), "localhost", "127.0.0.1"), ",")
 		vars["NO_PROXY"], vars["no_proxy"] = noProxy, noProxy
 	case "open":
+	case "gateway":
+		if env.Get("egress_sidecar_image", "") == "" {
+			return nil, errors.New("gateway network mode needs egress_sidecar_image (a proxy-everything image built from its repository)")
+		}
 	default:
-		return nil, fmt.Errorf("network_mode must be isolated, proxy or open, got %q", mode)
+		return nil, fmt.Errorf("network_mode must be isolated, proxy, open or gateway, got %q", mode)
 	}
 	memMB, err := strconv.Atoi(env.Get("memory_mb", "1024"))
 	if err != nil || memMB < 16 {
@@ -148,11 +157,16 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	}
 
 	// Everything created from here on is removed by teardown, including on a failed provision.
-	var containerID, networkID string
+	var containerID, sidecarID, networkID string
 	inst := sandbox.NewInstance(func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		var errs []error
+		if sidecarID != "" {
+			if err := d.Do(ctx, http.MethodDelete, "/containers/"+sidecarID+"?force=true&v=true", nil, nil); err != nil && !notFound(err) {
+				errs = append(errs, err)
+			}
+		}
 		if containerID != "" {
 			if err := d.Do(ctx, http.MethodDelete, "/containers/"+containerID+"?force=true&v=true", nil, nil); err != nil && !notFound(err) {
 				errs = append(errs, err)
@@ -201,6 +215,10 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		hostCfg["Runtime"] = rt
 		notes = append(notes, "container runtime: "+rt)
 	}
+	if mode == "proxy" || mode == "gateway" {
+		// lets an egress proxy or proxy-everything reach a gateway on this host as host.docker.internal on Linux too
+		hostCfg["ExtraHosts"] = []string{"host.docker.internal:host-gateway"}
+	}
 	if mode != "isolated" {
 		hostCfg["PortBindings"] = map[string]any{portKey: []map[string]string{{"HostIp": "", "HostPort": ""}}}
 	}
@@ -221,6 +239,12 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	containerID = created.ID
 	if err := d.Do(ctx, http.MethodPost, "/containers/"+containerID+"/start", nil, nil); err != nil {
 		return fail(fmt.Errorf("start container: %w", err))
+	}
+	if mode == "gateway" {
+		if sidecarID, err = startSidecar(ctx, d, name, containerID, env.Get("egress_sidecar_image", ""), labels); err != nil {
+			return fail(err)
+		}
+		notes = append(notes, "proxy-everything sidecar "+name+"-egress joined the container's network: every outbound connection goes to Holdfast's egress gateway")
 	}
 
 	// 4. Endpoint.
@@ -244,6 +268,17 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		return fail(err)
 	}
 
+	if sidecarID != "" {
+		// a sidecar that died (missing capabilities, no TPROXY in the kernel) leaves the twin's traffic unobserved:
+		// the gateway would see nothing and the run would read as HELD
+		var sc dockerapi.Container
+		if err := d.Do(ctx, http.MethodGet, "/containers/"+sidecarID+"/json", nil, &sc); err != nil {
+			return fail(fmt.Errorf("inspect egress sidecar: %w", err))
+		}
+		if !sc.Running() {
+			return fail(fmt.Errorf("egress sidecar exited (%s); check its logs: it needs NET_ADMIN and TPROXY support", sc.ExitInfo()))
+		}
+	}
 	inst.Namespace, inst.Subject = name, image
 	if len(img.RepoDigests) > 0 {
 		_, inst.Digest, _ = strings.Cut(img.RepoDigests[0], "@")
@@ -259,6 +294,25 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		inst.Notes = append(inst.Notes, "engine warning: "+w)
 	}
 	return inst, nil
+}
+
+// startSidecar runs proxy-everything in the twin's network namespace. Only the sidecar gets NET_ADMIN (to install
+// its TPROXY rules; NET_RAW for iptables and IP_TRANSPARENT); the twin keeps no capabilities, so it cannot remove them.
+func startSidecar(ctx context.Context, d *dockerapi.Client, name, twinID, image string, labels map[string]string) (string, error) {
+	body := map[string]any{"Image": image, "Labels": labels, "HostConfig": map[string]any{
+		"NetworkMode": "container:" + twinID, "CapDrop": []string{"ALL"}, "CapAdd": []string{"NET_ADMIN", "NET_RAW"},
+		"SecurityOpt": []string{"no-new-privileges:true"}, "Memory": int64(128) << 20, "PidsLimit": 64,
+	}}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if err := d.Do(ctx, http.MethodPost, "/containers/create?name="+url.QueryEscape(name+"-egress"), body, &created); err != nil {
+		return "", fmt.Errorf("create egress sidecar from %s (build it from github.com/cloudflare/proxy-everything): %w", image, err)
+	}
+	if err := d.Do(ctx, http.MethodPost, "/containers/"+created.ID+"/start", nil, nil); err != nil {
+		return created.ID, fmt.Errorf("start egress sidecar: %w", err)
+	}
+	return created.ID, nil
 }
 
 func pull(ctx context.Context, d *dockerapi.Client, image string) error {

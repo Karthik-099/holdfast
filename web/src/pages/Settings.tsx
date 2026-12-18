@@ -154,7 +154,7 @@ function Notifiers() {
   }
   const remove = (n: Notifier) => act.run(async () => { await api.del(`/notifiers/${n.id}`); await list.reload() })
   return (
-    <div className="card">
+    <div className="card" data-tour="notifications">
       <h2>Notifications</h2>
       <p className="sub" style={{ marginTop: -6, marginBottom: 12 }}>Webhooks receive an event when a run completes and when discovery finds a new high-severity risk (posture drift). Slack and Teams get formatted messages; generic JSON suits PagerDuty, Jira automation or a SIEM. Delivered at least once, with retries.</p>
       <ErrorBox error={act.error} />
@@ -205,7 +205,7 @@ function Connectors() {
   const remove = (c: Connector) => confirm(`Delete connector ${c.name}? Queued events for it are dropped.`) &&
     act.run(async () => { await api.del(`/connectors/${c.id}`); await list.reload() })
   return (
-    <div className="card">
+    <div className="card" data-tour="connectors">
       <h2>Connectors</h2>
       <p className="sub" style={{ marginTop: -6, marginBottom: 12 }}>Make findings actionable where your team already works. Credentials are encrypted and never shown again; events are delivered from a queue with retries, so a vendor outage never blocks Holdfast.</p>
       <ErrorBox error={act.error ?? kinds.error ?? list.error} />

@@ -91,6 +91,9 @@ func contains(name, v, s string) bool {
 	return false
 }
 
+// Contains reports whether s carries one canary of kind name, as Find would.
+func Contains(name, v, s string) bool { return contains(name, v, s) }
+
 // Find returns the names of canaries contained in s.
 func (c Set) Find(s string) []string {
 	var hits []string
@@ -105,6 +108,23 @@ func (c Set) Find(s string) []string {
 // FindDNS returns the canaries carried by a DNS name, in the forms DNS exfiltration uses: plain labels (DNS is
 // case-insensitive), or the labels joined and hex, base32 or base64url encoded. zone, when set, is stripped first.
 func (c Set) FindDNS(name, zone string) []string {
+	cands := DNSForms(name, zone)
+	var hits []string
+	for n, v := range c {
+		lv := strings.ToLower(v)
+		for _, s := range cands {
+			if contains(n, lv, s) {
+				hits = append(hits, n)
+				break
+			}
+		}
+	}
+	return hits
+}
+
+// DNSForms is what FindDNS looks for canaries in, lower-cased: the name without zone, its labels joined, and the
+// joined labels hex, base32 and base64url decoded. A caller checking many canaries computes it once.
+func DNSForms(name, zone string) []string {
 	name = strings.TrimSuffix(name, ".")
 	if z := strings.Trim(zone, "."); z != "" && strings.HasSuffix(strings.ToLower(name), "."+strings.ToLower(z)) {
 		name = name[:len(name)-len(z)-1]
@@ -120,15 +140,8 @@ func (c Set) FindDNS(name, zone string) []string {
 	if b, err := base64.RawURLEncoding.DecodeString(joined); err == nil {
 		cands = append(cands, string(b))
 	}
-	var hits []string
-	for n, v := range c {
-		lv := strings.ToLower(v)
-		for _, s := range cands {
-			if contains(n, lv, strings.ToLower(s)) {
-				hits = append(hits, n)
-				break
-			}
-		}
+	for i := range cands {
+		cands[i] = strings.ToLower(cands[i])
 	}
-	return hits
+	return cands
 }

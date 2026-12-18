@@ -1,0 +1,101 @@
+# Load test: boots the control plane on a fresh PostgreSQL, then test/load drives it with concurrent API traffic
+# (bearer-token reads of the gate, runs and findings, approval checks, health) and a burst of bad sign-ins that
+# must be rate limited. Fails on a p95 latency or error-rate budget breach. On PRs that touch server code,
+# nightly (so regressions in unchanged code and dependency bumps still show), and on demand.
+# Locally: make load LOAD_URL=http://127.0.0.1:8080 HOLDFAST_LOAD_PASSWORD=...
+name: Load test
+
+on:
+  pull_request:
+    paths:
+      - cmd/holdfast-server/**
+      - internal/**
+      - pkg/**
+      - embed.go
+      - go.mod
+      - go.sum
+      - test/load/**
+      - .github/workflows/load.yml
+  schedule:
+    - cron: "41 2 * * *" # nightly
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: Sustained load duration
+        default: 60s
+      workers:
+        description: Concurrent clients
+        default: "16"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  load:
+    name: Load test (API latency and error budgets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: holdfast
+          POSTGRES_PASSWORD: holdfast
+          POSTGRES_DB: holdfast
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U holdfast" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      HOLDFAST_ADDR: 127.0.0.1:8080
+      # non-superuser, like production, so row-level security is on the measured path
+      HOLDFAST_DATABASE_URL: postgres://hf_app:hf_app@localhost:5432/holdfast_load
+      HOLDFAST_ORG_NAME: load
+      HOLDFAST_ADMIN_EMAIL: admin@load.test
+      HOLDFAST_ADMIN_PASSWORD: load-test-password-${{ github.run_id }} # throwaway server, never reachable off-runner
+      HOLDFAST_INTEL_ENABLED: "false" # no outbound feed sync during the measurement
+      HOLDFAST_LOG_LEVEL: warn
+      HOLDFAST_LOAD_PASSWORD: load-test-password-${{ github.run_id }}
+      DURATION: ${{ inputs.duration || (github.event_name == 'schedule' && '60s') || '30s' }}
+      WORKERS: ${{ inputs.workers || '16' }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Create app role and database
+        env:
+          PGPASSWORD: holdfast
+        run: |
+          psql -h localhost -U holdfast -d holdfast -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE hf_app LOGIN PASSWORD 'hf_app'" -c "CREATE DATABASE holdfast_load OWNER hf_app"
+      - name: Build server and load driver
+        run: go build -o bin/ ./cmd/holdfast-server ./test/load
+      - name: Start the control plane
+        run: |
+          nohup bin/holdfast-server > server.log 2>&1 &
+          echo $! > server.pid
+      - name: Run load
+        run: bin/load -url "http://$HOLDFAST_ADDR" -duration "$DURATION" -workers "$WORKERS" -p95-ms 250 -max-error-rate 0.01 -out load-summary.json
+      - name: Stop the control plane
+        if: always()
+        run: |
+          [ -f server.pid ] && kill "$(cat server.pid)" 2>/dev/null || true
+          grep -iE '"level":"(ERROR|WARN)"|level=(ERROR|WARN)' server.log | tail -20 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: load-summary
+          path: |
+            load-summary.json
+            server.log
+          retention-days: 14
+          if-no-files-found: warn

@@ -79,7 +79,7 @@ export default function GetStarted() {
   return (
     <>
       <PageHead title="Get started" sub="Three steps from nothing to proof: connect an AI agent, pick the attacks that matter for it, and request a run. Nothing touches the agent until a person approves." />
-      <ol className="steps" aria-label="Progress">
+      <ol className="steps" aria-label="Progress" data-tour="get-started">
         {labels.map((l, i) => <li key={l} className={i === step ? 'on' : i < step ? 'done' : ''} aria-current={i === step ? 'step' : undefined}>{l}</li>)}
       </ol>
       <ErrorBox error={act.error} />

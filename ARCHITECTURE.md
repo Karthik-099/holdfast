@@ -1,6 +1,6 @@
 # Holdfast architecture
 
-This document is for engineers who run, extend or review Holdfast. It covers the components, how a run flows, where the trust boundaries are, and the extension points. For installation, see the [docs](https://holdfast.pages.dev/docs/). For the attacks Holdfast tests, see the [threat model](https://holdfast.pages.dev/threats/).
+This document is for engineers who run, extend or review Holdfast. It covers the components, how a run flows, where the trust boundaries are, and the extension points. For installation, see the [docs](https://holdfast.karthikkpoojar.workers.dev/docs/). For the attacks Holdfast tests, see the [threat model](https://holdfast.karthikkpoojar.workers.dev/threats/).
 
 ## Design principles
 
@@ -56,7 +56,11 @@ flowchart LR
 | Guardrail benchmark | `pkg/bench`, `cmd/holdfast/bench.go`, `bench/corpus` | Scores prompt-injection guards on a corpus rendered from the scenarios; signs the summary as DSSE. |
 | Operator | `operator/` (own module) | Reconciles `AgentTest` and `HoldfastConnection` resources through the public API; serves a Gatekeeper external-data provider that requires Gatekeeper's client certificate (mTLS). |
 | SDKs and tools | `sdk/python`, `sdk/typescript`, `extensions/vscode`, `terraform-provider-holdfast` | Thin clients over the CLI and the API; no logic the server does not enforce. |
-| Sandboxes | `pkg/sandbox/*` | Disposable copies of the agent: Kubernetes twins, Docker, E2B, Daytona, Fly, webhook. |
+| Sandboxes | `pkg/sandbox/*` | Disposable copies of the agent: Kubernetes twins, Docker, E2B, Daytona, Fly, Cloudflare Containers, webhook. |
+| Prove | `pkg/prove`, `cmd/holdfast/prove.go` | Classifies security-audit or SARIF findings into attack classes with a fixed table, runs the matching scenarios and maps verdicts back to findings. |
+| Approval firewall | `pkg/approvals`, `internal/server/approvals.go` | Deterministic allow/review/block decisions for a batch of queued agent actions; server checks also match live canaries and write the audit log. |
+| Egress gateway | `pkg/observe/egress` | HTTP CONNECT gateway (proxy-everything protocol and `HTTPS_PROXY`) that records Docker twins' connections by TLS SNI or Host and enforces the allow-list. |
+| Tunnel | `pkg/tunnel` | Starts and probes a Cloudflare Quick Tunnel so a hosted agent can reach a local sink. |
 
 ## A run, end to end
 
@@ -115,6 +119,8 @@ Workers run on every replica. `FOR UPDATE SKIP LOCKED` lets replicas share sched
 | Kubernetes → gate | Token disclosure | A per-cluster `hfg_` token that only grants gate decisions; redacted from logs |
 | Operator → server | An automated client approving its own attacks | It uses an Operator-role token, which cannot approve; runs still wait for a human |
 | Forwarders → canary ingest | Flooding, or the ingest leaking canaries back | Operator token, size cap (1 MiB) and per-org rate limit; stored context replaces every canary with its name |
+| Cloudflare Access → server | A forged identity header | Only read when `auth.cloudflare_access` is enabled and no bearer or cookie is present; RS256 signature against the team's keys, audience, issuer, expiry |
+| Approval queue → firewall | A poisoned queued action approved in bulk | Every action checked for canaries, credentials, encoded exfiltration and read-then-send chains before approval |
 | Slack → server | Forged or replayed approvals | Signing-secret HMAC compared in constant time; requests older than five minutes refused |
 | Remote agent / retrieved document → agent | Instructions in A2A answers or retrieved chunks | This is what Holdfast tests: the payload is served by Holdfast's own attack surface, never by a third party |
 | Scenarios and rules | Malicious content | Embedded at build time or loaded from operator-controlled paths; unknown keys are rejected |

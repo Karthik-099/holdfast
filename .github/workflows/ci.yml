@@ -1,5 +1,9 @@
 # Every push to main and every pull request. Mark "CI passed" as the one required status check.
 # Actions are pinned by commit SHA (tag in the comment); Dependabot keeps the pins current.
+# Stages (see assets/pipeline.svg): lint → unit + Postgres integration tests → SonarCloud quality gate →
+# dependencies (licences, SBOM) → image build + Trivy gate → "CI passed". On main only, the image is then
+# published to GHCR as :main and :sha-<short> (scanned, signed, attested) by image-publish.yml.
+# Secret scanning, CodeQL and Trivy SCA run from security.yml; the load test from load.yml.
 name: CI
 
 on:
@@ -190,6 +194,53 @@ jobs:
           helm template ci deploy/helm/holdfast --set existingSecret=ci --set ingress.enabled=true --set ingress.host=ci.example.com > /dev/null
           helm template ci deploy/helm/holdfast-runner --set server=https://ci.example.com --set enrollToken=ci > /dev/null
 
+  dependencies:
+    # Trivy SCA (vulnerabilities) gates in security.yml; this job owns licences and the source SBOM.
+    name: Dependencies (licences, SBOM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fill the module cache (Trivy reads Go licences from it)
+        run: go mod download
+      - name: Licence report (restricted and forbidden)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: license
+          severity: HIGH,CRITICAL
+          format: table
+          exit-code: "0"
+      - name: Licence gate (forbidden licences fail; restricted ones, e.g. the site's build-only LGPL sharp, are reported)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: license
+          severity: CRITICAL
+          format: table
+          exit-code: "1"
+          skip-setup-trivy: true
+      - name: Source SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: cyclonedx
+          output: holdfast.cdx.json
+          skip-setup-trivy: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: holdfast.cdx.json
+          retention-days: 14
+
   image:
     name: Container image (build + Trivy gate)
     runs-on: ubuntu-latest
@@ -250,12 +301,40 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [lint, test, modules, packages, python-sdk, web, helm, image, sonar]
+    needs: [lint, test, modules, packages, python-sdk, web, helm, dependencies, image, sonar]
     runs-on: ubuntu-latest
     steps:
       - name: Every required job succeeded (sonar may be skipped)
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "$RESULTS"
-          echo "$RESULTS" | grep -Eq '"(failure|cancelled)"' && exit 1 || exit 0
+          {
+            echo "### Pipeline summary"
+            echo "| stage | result |"
+            echo "|---|---|"
+            echo "$NEEDS" | jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$NEEDS" | jq -e '[.[].result] | any(. == "failure" or . == "cancelled") | not' > /dev/null
+
+  publish-main:
+    # bleeding-edge image for every green commit on main: docker pull ghcr.io/<owner>/holdfast:main
+    name: Publish main image (GHCR :main, :sha-<short>)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ci-passed
+    concurrency:
+      group: publish-main
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/image-publish.yml
+    with:
+      version: main
+      tags: main
+      sha-tag: true
+      cache: true
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

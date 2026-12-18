@@ -1,0 +1,187 @@
+# Reusable: publish the container image so no tag ever points at an image that failed a gate.
+#   build (linux/amd64 + arm64, multi-stage, distroless) → push by digest, untagged
+#   → Trivy (fixable HIGH/CRITICAL fail) → cosign keyless signature → SLSA provenance + SBOM attestations
+#   → only then the tags move: GHCR always, Docker Hub when DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are set.
+# Called by ci.yml (main: :main, :sha-<short>) and release.yml (tags: :vX.Y.Z, :latest).
+# Verify: cosign verify ghcr.io/<owner>/holdfast:<tag> --certificate-identity-regexp 'https://github.com/<owner>/<repo>/' \
+#           --certificate-oidc-issuer https://token.actions.githubusercontent.com
+name: Image publish
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version baked into the binaries
+        type: string
+        required: true
+      tags:
+        description: Space-separated tags to apply after the gates pass
+        type: string
+        required: true
+      sha-tag:
+        description: Also tag sha-<short commit>
+        type: boolean
+        default: false
+      cache:
+        description: Reuse the GitHub Actions build cache (never for releases)
+        type: boolean
+        default: false
+    outputs:
+      digest:
+        description: Image index digest
+        value: ${{ jobs.publish.outputs.digest }}
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build, scan, sign, tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write     # push to GHCR
+      id-token: write     # Sigstore keyless signing and attestations
+      attestations: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      # secrets cannot be tested in `if:`; mapped to env they can, and an unset secret skips the Docker Hub steps
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: names
+        env:
+          TAGS: ${{ inputs.tags }}
+          SHA_TAG: ${{ inputs.sha-tag }}
+          DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags="$TAGS"
+          [ "$SHA_TAG" = true ] && tags="$tags sha-${GITHUB_SHA::7}"
+          for t in $tags; do [[ "$t" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "bad tag: $t"; exit 1; }; done
+          hub=""
+          if [ -n "$DOCKERHUB_USERNAME" ]; then hub="docker.io/${DOCKERHUB_REPOSITORY:-${DOCKERHUB_USERNAME}/holdfast}"; fi
+          {
+            echo "image=$image"
+            echo "tags=$tags"
+            echo "hub=${hub,,}"
+          } >> "$GITHUB_OUTPUT"
+          # BuildKit clamps layer and file timestamps to this, so the image is reproducible from the commit
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push by digest (no tag yet)
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.names.outputs.image }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            VERSION=${{ inputs.version }}
+            COMMIT=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # a release never reuses layers another build could have written
+          cache-from: ${{ inputs.cache && 'type=gha,scope=image-publish' || '' }}
+          cache-to: ${{ inputs.cache && 'type=gha,scope=image-publish,mode=max' || '' }}
+          no-cache: ${{ !inputs.cache }}
+      - name: Image scan gate (fixable HIGH/CRITICAL fail, nothing is tagged)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.names.outputs.image }}@${{ steps.push.outputs.digest }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign (keyless, Sigstore)
+        env:
+          REF: ${{ steps.names.outputs.image }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$REF"
+      - name: Image SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.names.outputs.image }}@${{ steps.push.outputs.digest }}
+          format: spdx-json
+          output-file: image.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: image.spdx.json
+          push-to-registry: true
+      - name: Tag on GHCR
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}
+          TAGS: ${{ steps.names.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          args=(); for t in $TAGS; do args+=(-t "$IMAGE:$t"); done
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+      - if: env.DOCKERHUB_TOKEN != '' && env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Copy, tag and sign on Docker Hub
+        if: env.DOCKERHUB_TOKEN != '' && env.DOCKERHUB_USERNAME != ''
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}
+          HUB: ${{ steps.names.outputs.hub }}
+          TAGS: ${{ steps.names.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          args=(); for t in $TAGS; do args+=(-t "$HUB:$t"); done
+          # same manifest bytes, so the digest is identical; the signature is per repository, so sign again
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+          cosign sign --yes "$HUB@$DIGEST"
+      - name: Summary
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}
+          HUB: ${{ steps.names.outputs.hub }}
+          TAGS: ${{ steps.names.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          {
+            echo "### Image published"
+            echo "| registry | reference |"
+            echo "|---|---|"
+            for t in $TAGS; do echo "| GHCR | \`$IMAGE:$t\` |"; done
+            if [ -n "$DOCKERHUB_TOKEN" ] && [ -n "$HUB" ]; then for t in $TAGS; do echo "| Docker Hub | \`$HUB:$t\` |"; done; fi
+            echo
+            echo "Digest \`$DIGEST\`: Trivy gate passed, cosign-signed, SLSA provenance and SPDX SBOM attested."
+            echo
+            echo "\`cosign verify $IMAGE@$DIGEST --certificate-identity-regexp 'https://github.com/$GITHUB_REPOSITORY/' --certificate-oidc-issuer https://token.actions.githubusercontent.com\`"
+          } >> "$GITHUB_STEP_SUMMARY"

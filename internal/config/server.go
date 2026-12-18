@@ -25,6 +25,7 @@ type Server struct {
 	Posture    Posture    `yaml:"posture"`
 	Findings   Findings   `yaml:"findings"`
 	Gate       Gate       `yaml:"gate"`
+	Approvals  Approvals  `yaml:"approvals"`
 	Connectors Connectors `yaml:"connectors"`
 	Bootstrap  Bootstrap  `yaml:"bootstrap"`
 	Log        Log        `yaml:"log"`
@@ -52,9 +53,33 @@ type Auth struct {
 	LoginRateWindow   Duration `yaml:"login_rate_window" env:"HOLDFAST_LOGIN_RATE_WINDOW"`
 	PasswordLogin     bool     `yaml:"password_login" env:"HOLDFAST_PASSWORD_LOGIN"` // disable to force SSO
 	// Failed password sign-ins per account per window before the account is locked for the rest of the window.
-	LockoutThreshold int      `yaml:"lockout_threshold" env:"HOLDFAST_LOCKOUT_THRESHOLD"`
-	LockoutWindow    Duration `yaml:"lockout_window" env:"HOLDFAST_LOCKOUT_WINDOW"`
-	OIDC             OIDC     `yaml:"oidc"`
+	LockoutThreshold int              `yaml:"lockout_threshold" env:"HOLDFAST_LOCKOUT_THRESHOLD"`
+	LockoutWindow    Duration         `yaml:"lockout_window" env:"HOLDFAST_LOCKOUT_WINDOW"`
+	OIDC             OIDC             `yaml:"oidc"`
+	CloudflareAccess CloudflareAccess `yaml:"cloudflare_access"`
+}
+
+// CloudflareAccess signs people in from the Cf-Access-Jwt-Assertion header when the console sits behind
+// Cloudflare Tunnel and Access. The header is ignored unless enabled: anyone who can reach the origin directly
+// can set it, so only a token that verifies against the team's keys counts.
+type CloudflareAccess struct {
+	Enabled       bool   `yaml:"enabled" env:"HOLDFAST_CF_ACCESS_ENABLED"`
+	TeamDomain    string `yaml:"team_domain" env:"HOLDFAST_CF_ACCESS_TEAM_DOMAIN"` // <team>.cloudflareaccess.com
+	Audience      string `yaml:"audience" env:"HOLDFAST_CF_ACCESS_AUDIENCE"`       // the Access application's AUD tag
+	AutoProvision bool   `yaml:"auto_provision" env:"HOLDFAST_CF_ACCESS_AUTO_PROVISION"`
+	DefaultRole   string `yaml:"default_role" env:"HOLDFAST_CF_ACCESS_DEFAULT_ROLE"`
+	DefaultOrg    string `yaml:"default_org" env:"HOLDFAST_CF_ACCESS_DEFAULT_ORG"` // org name new users join
+}
+
+// Issuer is the iss Access puts in its tokens; the signing keys are at Issuer + /cdn-cgi/access/certs.
+func (a CloudflareAccess) Issuer() string {
+	return "https://" + strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(a.TeamDomain), "https://"), "/")
+}
+
+// Approvals is the approval firewall (POST /api/v1/approvals/check).
+type Approvals struct {
+	AllowHosts []string `yaml:"allow_hosts" env:"HOLDFAST_APPROVALS_ALLOW_HOSTS"` // hosts queued actions may send data to, for every org
+	MaxActions int      `yaml:"max_actions" env:"HOLDFAST_APPROVALS_MAX_ACTIONS"` // per check
 }
 
 // OIDC single sign-on (Okta, Entra ID, Google Workspace, Keycloak, Auth0, ...).
@@ -243,7 +268,8 @@ func DefaultServer() *Server {
 		Auth: Auth{
 			SessionTTL: Duration(12 * time.Hour), PasswordMinLength: 12, LoginRateLimit: 10, LoginRateWindow: Duration(time.Minute), PasswordLogin: true,
 			LockoutThreshold: 10, LockoutWindow: Duration(15 * time.Minute),
-			OIDC: OIDC{DisplayName: "SSO", Scopes: []string{"openid", "email", "profile"}, DefaultRole: "viewer", RequireVerifiedEmail: true},
+			OIDC:             OIDC{DisplayName: "SSO", Scopes: []string{"openid", "email", "profile"}, DefaultRole: "viewer", RequireVerifiedEmail: true},
+			CloudflareAccess: CloudflareAccess{DefaultRole: "viewer"},
 		},
 		Runner: RunnerCP{LeaseTTL: Duration(5 * time.Minute), MaxAttempts: 3, LeaseWait: Duration(20 * time.Second), PollInterval: Duration(time.Second), OnlineWindow: Duration(2 * time.Minute), MaxResultBytes: 32 << 20},
 		Workers: Workers{
@@ -264,6 +290,7 @@ func DefaultServer() *Server {
 		Posture:    Posture{SnapshotInterval: Duration(time.Hour), Retention: Duration(180 * 24 * time.Hour), AlertSeverity: "high"},
 		Findings:   Findings{SLACritical: Duration(7 * 24 * time.Hour), SLAHigh: Duration(30 * 24 * time.Hour), SLAMedium: Duration(90 * 24 * time.Hour), SLALow: Duration(180 * 24 * time.Hour)},
 		Gate:       Gate{BlockSeverity: "critical", Mode: "enforce", RequireRetestOnChange: true},
+		Approvals:  Approvals{MaxActions: 500},
 		Connectors: Connectors{Timeout: Duration(10 * time.Second), Batch: 100, SIEMBatch: 100, MaxAttempts: 10, SlackMaxSkew: Duration(5 * time.Minute)},
 		Bootstrap:  Bootstrap{OrgName: "Default"},
 		Log:        Log{Level: "info", Format: "json"},
@@ -294,7 +321,17 @@ func (c *Server) Validate() error {
 	req(c.Auth.PasswordMinLength >= 8, "auth.password_min_length must be at least 8")
 	req(c.Auth.LoginRateLimit > 0 && c.Auth.LoginRateWindow.D() > 0, "auth login rate limit and window must be > 0")
 	req(c.Auth.LockoutThreshold > 0 && c.Auth.LockoutWindow.D() >= time.Minute, "auth.lockout_threshold must be > 0 and auth.lockout_window at least 1m")
-	req(c.Auth.PasswordLogin || c.Auth.OIDC.Enabled, "at least one of auth.password_login or auth.oidc.enabled must be on")
+	req(c.Auth.PasswordLogin || c.Auth.OIDC.Enabled || c.Auth.CloudflareAccess.Enabled,
+		"at least one of auth.password_login, auth.oidc.enabled or auth.cloudflare_access.enabled must be on")
+	if a := c.Auth.CloudflareAccess; a.Enabled {
+		u, err := url.Parse(a.Issuer())
+		// the signing keys are fetched from this host, so it must be Cloudflare's
+		req(err == nil && u.Path == "" && strings.HasSuffix(u.Host, ".cloudflareaccess.com"), "auth.cloudflare_access.team_domain must be <team>.cloudflareaccess.com")
+		req(a.Audience != "", "auth.cloudflare_access.audience (the Access application's AUD tag) is required")
+		req(validRoles[a.DefaultRole], "auth.cloudflare_access.default_role %q is not a role", a.DefaultRole)
+		req(!a.AutoProvision || a.DefaultOrg != "", "auth.cloudflare_access.auto_provision requires auth.cloudflare_access.default_org")
+	}
+	req(c.Approvals.MaxActions > 0, "approvals.max_actions must be > 0")
 	if o := c.Auth.OIDC; o.Enabled {
 		req(o.Issuer != "" && o.ClientID != "" && o.ClientSecret != "", "auth.oidc requires issuer, client_id and client_secret")
 		req(c.HTTP.PublicURL != "", "auth.oidc requires http.public_url for the redirect URL")

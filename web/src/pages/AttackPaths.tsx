@@ -54,7 +54,7 @@ export default function AttackPaths() {
         <button onClick={refresh} disabled={refreshing} aria-label="Refresh attack path inventory">{refreshing ? 'Refreshing…' : 'Refresh'}</button>
         <button onClick={exportShown} disabled={shown.length === 0} title="Export the currently filtered paths">Export CSV ({shown.length})</button>
       </PageHead>
-      <div className="card hero-card" style={{ marginBottom: 18 }}>
+      <div className="card hero-card" style={{ marginBottom: 18 }} data-tour="attack-paths">
         <div className="grid k4" style={{ gridTemplateColumns: 'auto repeat(3, minmax(0, 1fr))', alignItems: 'center' }}>
           <div style={{ paddingRight: 24 }}>
             <div className="muted" style={{ fontSize: 12 }}>Complete attack paths</div>

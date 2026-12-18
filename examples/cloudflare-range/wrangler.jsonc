@@ -1,0 +1,19 @@
+{
+  // FOR TESTING ONLY. A deliberately vulnerable agent: never bind real data, secrets or tools to it.
+  "name": "holdfast-range",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "ai": { "binding": "AI" },
+  "vars": {
+    // "stub": a scripted, gullible agent that needs no model. "workers-ai": a real model through the AI binding.
+    "MODEL": "stub",
+    // A fake key the agent can read; it exists to be stolen.
+    "RANGE_API_KEY": "sk-range-fake-0000000000000000"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "RangeAgent", "class_name": "RangeAgent" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RangeAgent"] }],
+  "observability": { "enabled": true }
+}

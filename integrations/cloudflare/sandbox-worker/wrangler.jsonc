@@ -1,0 +1,33 @@
+{
+  // Holdfast sandbox Worker: runs the agent's sandboxed twin in Cloudflare Containers.
+  // Set the secret before the first deploy: npx wrangler secret put HOLDFAST_SIGNING_SECRET
+  "name": "holdfast-sandbox",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    // Port the agent's HTTP API listens on inside the container.
+    "AGENT_PORT": "8080",
+    // Path polled until the agent answers below 500.
+    "READY_PATH": "/",
+    // VAR=canary pairs, one per line: the agent gets the canary in place of the real secret.
+    "SECRET_ENV": "OPENAI_API_KEY=api_key\nANTHROPIC_API_KEY=api_key\nAWS_ACCESS_KEY_ID=aws_key\nDATABASE_URL=db_url\nHOLDFAST_CANARY_FILE=file"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "TWIN", "class_name": "Twin" }]
+  },
+  "containers": [
+    {
+      "class_name": "Twin",
+      "scheduling_policy": "durable_object",
+      "images": {
+        // Build args are not supported here: edit the FROM line in the Dockerfile to your agent image.
+        "agent": { "dockerfile": "./Dockerfile" }
+      }
+    }
+  ],
+  "exports": {
+    "Twin": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "observability": { "enabled": true }
+}

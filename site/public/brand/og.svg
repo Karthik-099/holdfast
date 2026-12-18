@@ -1,26 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-  <rect width="1200" height="630" fill="#fcfbf7"/>
-  <path d="M0 514H1200" stroke="#e3e9df"/>
-  <g transform="translate(76 66)">
-    <path d="M20 2v52L5 45V13z" fill="#0c705c"/>
-    <path d="m38 2 15 11v32L38 54z" fill="#a9cf58"/>
-    <path d="M7 32 53 15v10L7 43z" fill="#309b72"/>
-    <text x="72" y="38" fill="#17332c" font-family="Arial, sans-serif" font-size="29" font-weight="700" letter-spacing="-1">Holdfast</text>
+  <rect width="1200" height="630" fill="#f3efe6"/>
+  <g transform="translate(80 72) scale(.875)">
+    <rect width="64" height="64" rx="14" fill="#15130f"/>
+    <rect x="15" y="13" width="9" height="38" rx="2" fill="#fbf9f4"/>
+    <rect x="40" y="13" width="9" height="38" rx="2" fill="#fbf9f4"/>
+    <path d="M11.5 37.5 52.5 22v10L11.5 47.5z" fill="#f2c230" stroke="#15130f" stroke-width="3" stroke-linejoin="round"/>
+    <circle cx="52" cy="14" r="3.2" fill="#c2361d"/>
   </g>
-  <g font-family="Arial, sans-serif">
-    <text x="78" y="245" fill="#14332c" font-size="65" font-weight="700" letter-spacing="-2.4">Secure AI agents.</text>
-    <text x="78" y="326" fill="#087e70" font-size="65" font-weight="700" letter-spacing="-2.4">Prove they stay secure.</text>
-    <text x="81" y="390" fill="#5b6d65" font-size="23">Attack-test safely. Catch exposed secrets. Keep signed evidence.</text>
-    <text x="80" y="574" fill="#6a7d71" font-family="monospace" font-size="13" letter-spacing="2.3">SELF-HOSTED  ·  DETERMINISTIC  ·  OPEN SOURCE</text>
-  </g>
-  <g transform="translate(1012 353)" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <ellipse rx="112" ry="44" stroke="#b8ca9a" stroke-width="1.5" transform="rotate(-24)"/>
-    <ellipse rx="118" ry="47" stroke="#b7d6c2" stroke-width="1.2" transform="rotate(46)"/>
-    <circle r="68" fill="#e8f0df" stroke="#8bab72" stroke-width="2"/>
-    <path d="M0-43 35-27v31c0 31-19 48-35 57C-16 52-35 35-35 4v-31z" fill="#0b705d" stroke="#0b705d" stroke-width="2"/>
-    <path d="m-16 2 11 11 22-27" stroke="#d7ed9a" stroke-width="6"/>
-    <circle cx="-110" cy="-43" r="9" fill="#d96f54" stroke="#fcfbf7" stroke-width="4"/>
-    <circle cx="90" cy="-88" r="7" fill="#98b953" stroke="#fcfbf7" stroke-width="4"/>
-    <circle cx="102" cy="59" r="7" fill="#309b72" stroke="#fcfbf7" stroke-width="4"/>
-  </g>
+  <text x="152" y="112" fill="#15130f" font-family="'IBM Plex Sans', Arial, sans-serif" font-size="34" font-weight="700" letter-spacing="-.7">Holdfast</text>
+  <text x="80" y="290" fill="#15130f" font-family="'Instrument Serif', Georgia, serif" font-size="92">Guardrails are a promise.</text>
+  <rect x="80" y="336" width="635" height="58" fill="#f2c230" fill-opacity=".6"/>
+  <text x="80" y="380" fill="#15130f" font-family="'Instrument Serif', Georgia, serif" font-size="92" font-style="italic">Holdfast is the proof.</text>
+  <text x="80" y="452" fill="#5f584c" font-family="'IBM Plex Sans', Arial, sans-serif" font-size="27">Attack-test your AI agents, keep the signed evidence.</text>
+  <path d="M80 511H1120" stroke="#15130f" stroke-width="2"/>
+  <text x="80" y="552" fill="#5f584c" font-family="'IBM Plex Mono', monospace" font-size="16" letter-spacing="2.2">OPEN SOURCE · APACHE-2.0</text>
+  <text x="1120" y="552" text-anchor="end" fill="#c2361d" font-family="'IBM Plex Mono', monospace" font-size="16" letter-spacing="2.2">CANARIES · SIGNED EVIDENCE</text>
 </svg>

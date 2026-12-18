@@ -1,0 +1,38 @@
+# cloudflared configuration for a named tunnel in front of the Holdfast control plane.
+# Keys checked against cloudflared 2026.11 (config/configuration.go, ingress/rule.go). Replace every example value.
+#
+#   cloudflared tunnel login
+#   cloudflared tunnel create holdfast                 # writes <tunnel-id>.json; keep it secret
+#   cloudflared tunnel route dns holdfast holdfast.example.com
+#
+# cloudflared connects out to Cloudflare; nothing listens on the internet. Rules are matched top to bottom.
+
+tunnel: 00000000-0000-4000-8000-000000000000          # the id `tunnel create` printed (fictional here)
+credentials-file: /etc/cloudflared/holdfast-tunnel.json
+
+originRequest:
+  connectTimeout: 10s
+
+ingress:
+  # 1. Paths that cannot sign in to Access. Each must also have an Access "Bypass" application (README).
+  #    /t/                   tripwire and canary links: whoever trips them is, by design, not a user
+  #    /runner/v1/           runners: authenticated by their enrollment and runner tokens
+  #    /integrations/slack/  Slack button callbacks: verified by Slack's request signature
+  #    path is a Go regular expression matched against the URL path, so anchor it.
+  - hostname: holdfast.example.com
+    path: ^/(t|runner/v1|integrations/slack)/
+    service: http://server:8080
+
+  # 2. Everything else: the console and API. cloudflared itself refuses any request without a valid Access token
+  #    for this application, so a missing Access policy fails closed. Holdfast verifies the token again
+  #    (auth.cloudflare_access) to sign the person in.
+  - hostname: holdfast.example.com
+    service: http://server:8080
+    originRequest:
+      access:
+        required: true
+        teamName: example-team                         # <team>.cloudflareaccess.com
+        audTag: ["0000000000000000000000000000000000000000000000000000000000000000"]  # the application's AUD tag
+
+  # 3. Required catch-all: any other hostname gets a 404.
+  - service: http_status:404

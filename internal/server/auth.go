@@ -68,6 +68,9 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 		}
 	}
 	if tok == "" {
+		if jwt := r.Header.Get(accessHeader); jwt != "" && s.access != nil {
+			return s.accessPrincipal(r, jwt)
+		}
 		return nil, errf(http.StatusUnauthorized, "authentication required")
 	}
 	var p Principal

@@ -9,6 +9,9 @@
 //
 // with "Authorization: Bearer <token>" when token is set and "X-Holdfast-Signature: sha256=<hex HMAC-SHA256 of the
 // body keyed with signing_secret>" when signing_secret is set (GET and DELETE requests sign the empty body).
+// Signed requests also carry "X-Holdfast-Timestamp: <unix seconds>" and "X-Holdfast-Signature-V2: sha256=<hex
+// HMAC-SHA256 of timestamp, method, path and body, joined by newlines>". Verify V2 and reject stale timestamps: the
+// body-only signature never changes for GET and DELETE, so a captured one can be replayed against any sandbox.
 // The sandbox must start the agent with the canaries in place of its real secrets and answer 200/201 with
 //
 //	{"endpoint": "https://...", "sandbox_id": "...", "subject": "...", "digest": "...", "ready": true}
@@ -76,6 +79,14 @@ type client struct {
 	token, secret string
 }
 
+// SignV2 is the hex HMAC-SHA256 behind X-Holdfast-Signature-V2.
+func SignV2(secret, ts, method, path string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(ts + "\n" + method + "\n" + path + "\n"))
+	mac.Write(body)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (c *client) do(ctx context.Context, method, u string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
@@ -90,6 +101,9 @@ func (c *client) do(ctx context.Context, method, u string, body []byte, out any)
 		mac := hmac.New(sha256.New, []byte(c.secret))
 		mac.Write(body)
 		req.Header.Set("X-Holdfast-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		req.Header.Set("X-Holdfast-Timestamp", ts)
+		req.Header.Set("X-Holdfast-Signature-V2", "sha256="+SignV2(c.secret, ts, method, req.URL.EscapedPath(), body))
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

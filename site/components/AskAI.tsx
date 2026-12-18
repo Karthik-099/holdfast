@@ -29,11 +29,25 @@ export default function AskAI({ path, md = false }: { path: string; md?: boolean
   }
 
   return (
-    <div className="ask-ai" role="group" aria-label="Use this page with AI" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', margin: '28px 0' }}>
-      <span className="eyebrow" style={{ margin: 0 }}>Ask AI about this page</span>
-      {md && <button type="button" className="btn btn-sm" onClick={copy} aria-live="polite">{state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy page as Markdown'}</button>}
-      {md && <a className="btn btn-sm" href={mdPath}>View as Markdown</a>}
-      {vendors.map(([name, href]) => <a key={name} className="btn btn-sm" href={href} target="_blank" rel="noopener noreferrer">Open in {name}</a>)}
+    <div className="ask-ai" role="group" aria-label="Use this page with AI">
+      <span className="ask-label"><Spark /> Ask AI about this page</span>
+      <div className="ask-actions">
+        {md && <button type="button" className="ask-btn" onClick={copy} aria-live="polite"><CopyIcon />{state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy page as Markdown'}</button>}
+        {md && <a className="ask-btn" href={mdPath}><DocIcon />View as Markdown</a>}
+        {vendors.map(([name, href]) => (
+          <a key={name} className="ask-btn" href={href} target="_blank" rel="noopener noreferrer">
+            <Chat />Open in {name}<Ext />
+          </a>
+        ))}
+      </div>
     </div>
   )
 }
+
+// plain line icons; vendors share one neutral chat icon rather than their logos
+const svg = { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const
+const Spark = () => <svg {...svg}><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" /></svg>
+const CopyIcon = () => <svg {...svg}><path d="M9 9h11v11H9zM5 15H4V4h11v1" /></svg>
+const Chat = () => <svg {...svg}><path d="M4 5h16v11H9l-5 4z" /></svg>
+const DocIcon = () => <svg {...svg}><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6" /></svg>
+const Ext = () => <svg {...svg} width={12} height={12} className="ask-ext"><path d="M7 17 17 7M8 7h9v9" /></svg>

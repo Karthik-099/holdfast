@@ -41,7 +41,8 @@ export const viewport: Viewport = { themeColor: '#f3efe6', colorScheme: 'light' 
 const ld = {
   '@context': 'https://schema.org',
   '@graph': [
-    { '@type': 'Organization', '@id': `${siteUrl}/#org`, name: 'Holdfast', url: siteUrl + '/', logo: `${siteUrl}/icon-512.png`, sameAs: [repo] },
+    { '@type': 'Organization', '@id': `${siteUrl}/#org`, name: 'Holdfast', url: siteUrl + '/', logo: `${siteUrl}/icon-512.png`, sameAs: [repo],
+      contactPoint: { '@type': 'ContactPoint', contactType: 'general enquiries', email: 'karthikkpoojar@gmail.com', availableLanguage: 'en' } },
     { '@type': 'WebSite', '@id': `${siteUrl}/#website`, name: 'Holdfast', url: siteUrl + '/', description, inLanguage: 'en', publisher: { '@id': `${siteUrl}/#org` } },
     {
       '@type': 'SoftwareApplication', '@id': `${siteUrl}/#software`, name: 'Holdfast', applicationCategory: 'SecurityApplication',

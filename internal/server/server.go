@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Karthik-099/holdfast/internal/config"
@@ -39,8 +40,9 @@ type Server struct {
 	box            *secretbox.Box // nil when no encryption key is configured: secret fields are then refused
 	rules          atomic.Pointer[integration.Rules]
 	oidc           ssoClient
-	ai             *assistant      // nil when assistant.enabled is false
-	ctx            context.Context // server lifetime; background work started by requests outlives the request
+	access         *oidc.IDTokenVerifier // Cloudflare Access tokens; nil unless auth.cloudflare_access.enabled
+	ai             *assistant            // nil when assistant.enabled is false
+	ctx            context.Context       // server lifetime; background work started by requests outlives the request
 }
 
 func (s *Server) baseCtx() context.Context {
@@ -76,6 +78,9 @@ func New(d *db.DB, log *slog.Logger, cfg *config.Server) (*Server, error) {
 		sighting: newLimiter(d, "canary-ingest", 120, time.Minute),
 	}
 	s.rules.Store(&integration.Rules{})
+	if a := cfg.Auth.CloudflareAccess; a.Enabled {
+		s.access = newAccessVerifier(a.Issuer(), a.Issuer()+"/cdn-cgi/access/certs", a.Audience)
+	}
 	s.ai = newAssistant(s)
 	return s, nil
 }
@@ -197,6 +202,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/canaries/sightings", s.wrap(Viewer, s.listCanarySightings))
 	m.HandleFunc("POST /api/v1/canaries/sightings", s.wrap(Operator, s.ingestSightings))
 	m.HandleFunc("PATCH /api/v1/canaries/sightings/{id}", s.wrap(Operator, s.updateCanarySighting))
+	m.HandleFunc("POST /api/v1/approvals/check", s.wrap(Operator, s.checkApprovals))
 	m.HandleFunc("GET /api/v1/agents/catalog", s.wrap(Viewer, s.agentCatalog))
 	m.HandleFunc("GET /api/v1/agents", s.wrap(Viewer, s.listAgents))
 	m.HandleFunc("POST /api/v1/agents", s.wrap(Admin, s.createAgent))

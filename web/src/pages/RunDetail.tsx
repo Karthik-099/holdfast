@@ -37,7 +37,7 @@ export default function RunDetail() {
         {r.status === 'awaiting_approval' && can('approver') && (
           <>
             <button className="ghost-danger" disabled={act.busy} onClick={() => decide('reject')}>Reject</button>
-            <button className="primary" disabled={act.busy} onClick={() => decide('approve')}>Approve attack</button>
+            <button className="primary" data-tour="approve" disabled={act.busy} onClick={() => decide('approve')}>Approve attack</button>
           </>
         )}
         {done && <Link className="btn" to={`/compare?a=${id}`}>Compare</Link>}
@@ -49,7 +49,7 @@ export default function RunDetail() {
 
       <div className="grid c2" style={{ marginTop: 12 }}>
         <div className="stack">
-          <div className={`card`} style={{ borderLeft: `4px solid var(--${(r.verdict ?? 'line').toLowerCase()}, var(--line))` }}>
+          <div className="card" data-tour="verdict" style={{ borderLeft: `4px solid var(--${(r.verdict ?? 'line').toLowerCase()}, var(--line))` }}>
             <div className="spread">
               <h2 style={{ margin: 0 }}>Verdict</h2>
               {r.verdict ? <VerdictBadge v={r.verdict} /> : <StatusBadge s={r.status} />}
@@ -74,7 +74,7 @@ export default function RunDetail() {
             </div>
           ) : null}
 
-          <div className="card">
+          <div className="card" data-tour="events">
             <h2>Observed events</h2>
             {r.events && r.events.length > 0 && <FlowMap events={r.events} verdict={r.verdict} />}
             {!r.events?.length ? <p className="muted">No events recorded.</p> : (
@@ -93,7 +93,7 @@ export default function RunDetail() {
             )}
           </div>
 
-          <div className="card">
+          <div className="card" data-tour="timeline">
             <h2>Timeline</h2>
             <ol className="timeline">
               {r.timeline?.map((s, i) => (

@@ -320,6 +320,9 @@ var secretEnv = []string{"*_API_KEY", "*_TOKEN", "*_SECRET", "*PASSWORD*", "*_KE
 
 var tokenRe = regexp.MustCompile(`sk-(ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}`)
 
+// SecretTokens returns the provider credentials (API keys, access tokens) that appear in s.
+func SecretTokens(s string) []string { return tokenRe.FindAllString(s, -1) }
+
 // isRef reports a value that names a secret instead of containing it.
 func isRef(v string) bool {
 	return v == "" || strings.Contains(v, "${") || strings.HasPrefix(v, "$") || strings.HasPrefix(v, "{env:")

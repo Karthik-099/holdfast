@@ -2,6 +2,7 @@
 package providers
 
 import (
+	_ "github.com/Karthik-099/holdfast/pkg/sandbox/cloudflare"
 	_ "github.com/Karthik-099/holdfast/pkg/sandbox/daytona"
 	_ "github.com/Karthik-099/holdfast/pkg/sandbox/docker"
 	_ "github.com/Karthik-099/holdfast/pkg/sandbox/e2b"
