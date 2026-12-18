@@ -1,12 +1,14 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import { fields, operations, schemaNames, schemas, spec, tagId, tags, type Field } from '@/lib/openapi'
+import AskAI from '@/components/AskAI'
 import { repo } from '@/lib/site'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: 'API reference · Docs',
   description: 'Every Holdfast control-plane endpoint with its method, path, required role, authentication, parameters and schemas, generated from api/openapi.yaml.',
-  alternates: { canonical: 'docs/api/' },
-}
+  path: 'docs/api/',
+})
 
 const roleClass = (r: string) => r.toLowerCase()
 
@@ -35,6 +37,7 @@ export default function ApiReference() {
       <p className="eyebrow">Docs · Reference</p>
       <h1>API reference</h1>
       <p className="docs-lede">{operations.length} operations of the control plane, generated at build time from <a href={`${repo}/blob/main/api/openapi.yaml`}>api/openapi.yaml</a> (OpenAPI {spec.openapi}).</p>
+      <AskAI path="/docs/api/" md />
       <div className="api-intro">
         {intro.map((p, i) => <p key={i}>{p.replace(/\*\*/g, '').replace(/`/g, '')}</p>)}
       </div>

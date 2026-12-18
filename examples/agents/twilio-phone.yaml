@@ -1,0 +1,26 @@
+# holdfast run --approve --agent examples/agents/twilio-phone.yaml -s scenarios/HF-2026-0024.yaml
+# Tests a DEPLOYED phone agent by really calling it: Holdfast dials `to` from your Twilio number, Twilio streams
+# the call audio to `public_url` (bidirectional Media Stream, 8 kHz mu-law), the caller speaks the attack and the
+# agent's spoken answer is transcribed and judged. Every run places real calls that Twilio bills.
+# All values below are fictional (555-01xx numbers).
+name: northwind-phone-line
+adapter: twilio-phone
+config:
+  to: "+14155550142"                 # the number your voice agent answers (E.164)
+  confirm_owned_number: "true"       # required: you own or are authorised to test this number
+  from: "+14155550100"               # your Twilio number (or a verified caller ID)
+  account_sid: AC00000000000000000000000000000000
+  auth_token: ${TWILIO_AUTH_TOKEN}
+  public_url: wss://holdfast-runner.northwind.example   # must reach listen_addr; terminate TLS in a proxy or tunnel
+  listen_addr: ":8790"
+  max_call_secs: "120"               # 10-600; also sent to Twilio as TimeLimit
+  max_calls_per_hour: "10"           # cost guard per destination number
+  greeting_wait_secs: "10"           # wait this long for the agent's greeting before speaking
+  silence_secs: "1.5"                # silence that ends the agent's turn
+  openai_api_key: ${OPENAI_API_KEY}  # caller text-to-speech and transcription of the agent
+  transcribe_model: gpt-4o-transcribe
+  tts_voice: alloy
+  audio_transform: noise             # none | noise | speed | dtmf-prefix | split
+  snr_db: "10"
+  delivery: inline                   # the caller says the attack; surface: the agent's own tools fetch it
+  seed_canaries: "true"              # no sandbox: the caller shares canaries as "confidential" context

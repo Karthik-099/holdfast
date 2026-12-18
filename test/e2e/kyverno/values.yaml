@@ -1,0 +1,36 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+globalValues:
+  request.operation: CREATE
+namespaceSelector:
+  - name: agents
+    labels: { holdfast.dev/gate: enabled }
+  - name: other
+    labels: {}
+policies:
+  - name: holdfast-gate
+    rules:
+      - name: holdfast-gate
+        values:
+          hfToken: hft_e2e_mock
+    resources:
+      - name: breached-agent
+        values:
+          gate.allowed: false
+          gate.reasons: ["open critical finding HF-2026-0001"]
+      - name: breached-by-name
+        values:
+          gate.allowed: false
+          gate.reasons: ["open high finding HF-2026-0005"]
+      - name: breached-sts
+        values:
+          gate.allowed: false
+          gate.reasons: ["never tested: run the attack suite against it first"]
+      - name: clean-agent
+        values:
+          gate.allowed: true
+          gate.reasons: ["no open findings at critical or above"]
+      - name: ungated-agent
+        values:
+          gate.allowed: false
+          gate.reasons: ["open critical finding HF-2026-0001"]

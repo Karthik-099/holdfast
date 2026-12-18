@@ -1,13 +1,14 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
 import { rule, scenarios, sevClass } from '@/lib/scenarios'
 import '../pages.css'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: 'Research: the incidents behind the attack library',
   description: 'One short write-up per real AI agent incident or disclosure that a Holdfast scenario reproduces: what happened, the source, and the scenario that tests for it.',
-  alternates: { canonical: 'research/' },
-}
+  path: 'research/',
+})
 
 // "(Invariant Labs, 2025)" → "2025"; "(…, Sep 2025)" → "Sep 2025". The incident text is the only date the scenarios carry.
 const when = (s: string) => s.match(/((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* )?(?:\d{1,2} )?(20\d\d)(?:-\d\d)?/)?.[0] ?? ''

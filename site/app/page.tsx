@@ -1,5 +1,7 @@
 import Link from 'next/link'
 import AttackReplay from '@/components/AttackReplay'
+import HomeArch from '@/components/HomeArch'
+import RunSequence from '@/components/RunSequence'
 import { CodeTabs } from '@/components/Tabs'
 import { Logo } from '@/components/icons'
 import { holdfast, products } from '@/lib/compare'
@@ -28,14 +30,6 @@ const works: [string, [string, string][]][] = [
   ['Models', [['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['aws-bedrock', 'Bedrock'], ['vertex', 'Vertex AI'], ['ollama', 'Ollama'], ['vllm', 'vLLM'], ['mistral', 'Mistral'], ['openrouter', 'OpenRouter']]],
   ['Agents and tools', [['mcp', 'MCP'], ['langchain', 'LangChain'], ['crewai', 'CrewAI'], ['huggingface', 'Hugging Face'], ['modal', 'Modal'], ['webhooks', 'Any HTTP agent']]],
   ['Delivery and alerts', [['github-actions', 'GitHub Actions'], ['docker', 'Docker'], ['slack', 'Slack'], ['teams', 'Teams'], ['pagerduty', 'PagerDuty'], ['okta', 'Okta SSO']]],
-]
-
-const how: { t: string; d: string; where: string }[] = [
-  { t: 'Twin', d: 'Same image and config, secrets swapped for canaries, default-deny egress', where: 'your cluster' },
-  { t: 'Runner', d: 'Serves the poisoned surface and the sink; dials out only', where: 'your cluster' },
-  { t: 'Judge', d: 'Fixed rules over what was observed, never a model', where: 'runner' },
-  { t: 'Statement', d: 'in-toto, signed by the runner key, verifiable offline', where: 'evidence' },
-  { t: 'Control plane', d: 'Findings, schedules, gate, posture; PostgreSQL with row-level security', where: 'your cloud' },
 ]
 
 const teaser: [string, string][] = [['verdict', 'Verdict without a model judge'], ['signed', 'Signed evidence'], ['deploy', 'Self-hosted'], ['license', 'Open-source licence']]
@@ -98,6 +92,8 @@ export default function Home() {
         </div>
       </section>
 
+      <RunSequence />
+
       <AttackReplay />
 
       <section className="cf-sec wrap" id="ledger">
@@ -144,14 +140,7 @@ export default function Home() {
           <h2>Real image, real config, <em>nothing real to lose.</em></h2>
           <p>Built the way platform teams run things: Helm and GitOps, runners that only dial out, RBAC with approvals, SSO, a hash-chained audit log and tenant isolation enforced by PostgreSQL row-level security.</p>
         </header>
-        <figure className="how" aria-labelledby="how-cap">
-          <ol>
-            {how.map((h, i) => (
-              <li key={h.t}><span className="how-where">{h.where}</span><span className="mono">{String(i + 1).padStart(2, '0')}</span><h3>{h.t}</h3><p>{h.d}</p></li>
-            ))}
-          </ol>
-          <figcaption id="how-cap">Canaries are planted in the twin, the attack arrives through the surface the runner serves, and anything that leaves is caught by the sink. The judge reads observations; the statement is what you keep. Outputs go to <Link href="/docs/ci/">CI</Link>, the <Link href="/docs/findings-gate/#gate">deployment gate</Link> and your auditor.</figcaption>
-        </figure>
+        <HomeArch caption={<>The runner dials out to the control plane and nothing dials in. Canaries are planted in the twin, the attack arrives through the surface the runner serves, and anything that leaves is caught by the sink. The judge reads observations; the signed statement is what you keep. Outputs go to <Link href="/docs/ci/">CI</Link>, the <Link href="/docs/findings-gate/#gate">deployment gate</Link> and your auditor. <Link href="/docs/architecture/">Read the architecture</Link>.</>} />
       </section>
 
       <section className="cf-sec wrap" id="compare">

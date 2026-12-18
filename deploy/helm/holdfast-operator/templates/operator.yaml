@@ -2,6 +2,7 @@
 {{- $gp := .Values.gatekeeperProvider }}
 {{- if $gp.enabled }}
 {{- if or (not $gp.connection) (not $gp.tlsSecret) }}{{ fail "gatekeeperProvider needs connection (namespace/name) and tlsSecret" }}{{ end }}
+{{- if eq (empty $gp.clientCA.secretName) (empty $gp.clientCA.configMapName) }}{{ fail "gatekeeperProvider.clientCA needs exactly one of secretName or configMapName (Gatekeeper's CA, for mTLS)" }}{{ end }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -41,6 +42,10 @@ spec:
             - --gatekeeper-provider-address=:{{ $gp.port }}
             - --gatekeeper-provider-connection={{ $gp.connection }}
             - --gatekeeper-provider-cert-dir=/etc/holdfast/tls
+            - --gatekeeper-provider-client-ca=/etc/holdfast/gatekeeper-ca/ca.crt
+            {{- with $gp.clientName }}
+            - --gatekeeper-provider-client-name={{ . }}
+            {{- end }}
             {{- end }}
           ports:
             - { name: health, containerPort: 8081 }
@@ -57,11 +62,18 @@ spec:
           {{- if $gp.enabled }}
           volumeMounts:
             - { name: tls, mountPath: /etc/holdfast/tls, readOnly: true }
+            - { name: gatekeeper-ca, mountPath: /etc/holdfast/gatekeeper-ca, readOnly: true }
           {{- end }}
       {{- if $gp.enabled }}
       volumes:
         - name: tls
           secret: { secretName: {{ $gp.tlsSecret }} }
+        - name: gatekeeper-ca
+          {{- if $gp.clientCA.secretName }}
+          secret: { secretName: {{ $gp.clientCA.secretName }}, items: [{ key: {{ $gp.clientCA.key }}, path: ca.crt }] }
+          {{- else }}
+          configMap: { name: {{ $gp.clientCA.configMapName }}, items: [{ key: {{ $gp.clientCA.key }}, path: ca.crt }] }
+          {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}

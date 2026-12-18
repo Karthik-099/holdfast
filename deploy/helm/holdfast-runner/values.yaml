@@ -60,12 +60,18 @@ gate:
 
 # Kernel-level evidence from Cilium Tetragon (installed separately, with its default export-stdout container). During
 # a sandboxed run the runner reads the export-stdout logs of the Tetragon pods (every node) through the Kubernetes
-# API and adds the twin's execs and file opens to what the judge sees. Needs: get/list pods and get pods/log in
-# tetragon.namespace only. tracingPolicy installs the file-open and tcp_connect hooks for twin pods.
+# API and adds the twin's execs, file opens and TCP connects to what the judge sees. Connects carry IPs: the runner
+# maps them back to the host names connect rules list by resolving those hosts (and the sink) during the run; an IP
+# it cannot name is recorded as "unresolved" and breaches only rules with breach_unresolved: true. Needs: get/list
+# pods and get pods/log in tetragon.namespace only. tracingPolicy installs the file-open and tcp_connect hooks.
 tetragon:
   enabled: false
   namespace: kube-system
   tracingPolicy: true
+  # Optional: a Cilium Hubble flow export file on the node (hubble-export-file-path), mounted read-only, so the
+  # twin's own DNS answers name its connect IPs too. Needs Hubble DNS visibility on twin pods, and only sees the
+  # runner's node: pin the runner (nodeSelector) on single-node or node-pinned twins. Empty: off.
+  hubbleExportPath: ""
 
 podLabels: {}
 podAnnotations: {}

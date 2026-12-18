@@ -1,12 +1,13 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import IntegrationGrid from '@/components/IntegrationGrid'
 import { categories, integrations } from '@/lib/integrations'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: 'Integrations',
-  description: 'Attack live agents over HTTP, OpenAI-compatible and Anthropic APIs; sandbox them in a Kubernetes twin or your own sandbox; discover agents across Kubernetes, AWS, Azure, Google Cloud, Linux and MCP; alert in Slack and Teams.',
-  alternates: { canonical: 'integrations/' },
-}
+  description: 'Test agents over HTTP, OpenAI-compatible and Anthropic APIs, sandbox them in Kubernetes or your own sandbox, discover agents across clouds and MCP, alert in Slack.',
+  path: 'integrations/',
+})
 
 export default function Integrations() {
   const order = (c: string) => categories.indexOf(c as (typeof categories)[number])

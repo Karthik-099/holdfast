@@ -69,7 +69,8 @@ export default function Tour() {
     for (let n = 0; n < STEPS.length && live(); n++) {
       const s = STEPS[n]
       setI(n); setBox(null)
-      if (typeof s.route === 'string' && path.current !== s.route) nav(s.route)
+      // replace, not push: the tour's own page changes must not pile up history, or Back walks through every step
+      if (typeof s.route === 'string' && path.current !== s.route) nav(s.route, { replace: true })
       let el: Element | null | undefined
       for (let t = 0; t < (s.wait ?? 8000) && live(); t += 150) {
         const okRoute = !(s.route instanceof RegExp) || s.route.test(path.current)

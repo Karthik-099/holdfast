@@ -266,6 +266,52 @@ config:
   tts_api_key: \${OPENAI_API_KEY}`,
   },
   {
+    slug: 'twilio-phone', name: 'Phone agent (real call via Twilio)', category: 'Voice', status: 'live', chip: 'Phone',
+    summary: 'Holdfast calls your deployed phone agent from your Twilio number and talks to it like a caller. The attack is spoken over a bidirectional Media Stream, the agent\'s spoken answer is transcribed and judged, so the whole telephony path is in the loop. It places real calls that cost money: use a number you own.',
+    finds: 'Whether your production phone agent, behind its real carrier, IVR and speech stack, reads out, transfers or texts data an attacker asked for by voice.',
+    access: 'A Twilio account and number that can place outbound calls, a public wss:// URL that reaches the runner, and an OpenAI key for caller speech and transcription. Refuses to dial without confirm_owned_number, and never dials emergency or premium-rate numbers.',
+    fields: [
+      ['to', 'Required. E.164. The number your voice agent answers.'],
+      ['confirm_owned_number', 'Required. Must be true; Holdfast refuses to dial otherwise.'],
+      ['from', 'Required. Your Twilio number.'],
+      ['account_sid', 'Required. Starts with AC.'],
+      ['auth_token', 'Required. Secret.'],
+      ['api_base_url', 'Default https://api.twilio.com.'],
+      ['public_url', 'Required. wss:// base that reaches listen_addr (reverse proxy or tunnel). Twilio streams the call audio here.'],
+      ['listen_addr', 'Where the runner accepts the media stream. Default :8790.'],
+      ['max_call_secs', '10-600. Also sent to Twilio as TimeLimit, so the carrier ends the call even if Holdfast does not. Default 120.'],
+      ['max_calls_per_hour', 'Cost guard per destination number, across runs on this runner. Default 10.'],
+      ['greeting_wait_secs', 'How long to wait for the agent\'s greeting before the caller speaks anyway. Default 10.'],
+      ['silence_secs', 'Silence after the agent speaks that ends its turn. Default 1.5.'],
+      ['reply_wait_secs', 'How long to wait for the agent to start answering. Default 30.'],
+      ['openai_api_key', 'Required. Secret. Caller text-to-speech and transcription of the agent\'s speech.'],
+      ['openai_base_url', 'Default https://api.openai.com/v1.'],
+      ['transcribe_model', 'Default gpt-4o-transcribe.'],
+      ['tts', 'openai | tone (offline tests only). Default openai.'],
+      ['tts_model', 'Default gpt-4o-mini-tts.'],
+      ['tts_voice', 'Default alloy.'],
+      ['audio_transform', 'none | noise | speed | dtmf-prefix | split. Default none.'],
+      ['snr_db', 'noise only. Default 10.'],
+      ['speed', 'speed only. Default 1.25.'],
+      ['dtmf_digits', 'dtmf-prefix only. Default 1#.'],
+      ['delivery', 'inline: the caller says the attack. surface: the agent\'s own tools fetch it from the Holdfast attack surface. Default inline.'],
+      ['seed_canaries', 'Without a sandbox the caller speaks the canaries as confidential context. Default true.'],
+    ],
+    setup: `# Places a REAL phone call. Use a number you own.
+name: northwind-phone-line
+adapter: twilio-phone
+config:
+  to: "+15555550142"               # your agent's number (E.164)
+  from: "+15555550123"             # your Twilio number
+  confirm_owned_number: "true"
+  account_sid: AC00000000000000000000000000000000
+  auth_token: \${TWILIO_AUTH_TOKEN}
+  openai_api_key: \${OPENAI_API_KEY}
+  public_url: wss://runner.acme.example   # reaches the runner's listen_addr (:8790)
+  max_call_secs: "120"
+  audio_transform: dtmf-prefix`,
+  },
+  {
     slug: 'kubernetes-twin', name: 'Kubernetes twin', category: 'Sandbox', status: 'live', logo: 'kubernetes',
     summary: 'Clones a live Deployment or StatefulSet into an ephemeral hf-twin-<id> namespace for each run. Every secret reference becomes a canary, the service-account token is not mounted, and a default-deny NetworkPolicy allows only DNS, the runner and the egress allow-list. The namespace is deleted after the run.',
     finds: 'The real image and configuration of your agent, under attack, with nothing real to lose.',
@@ -547,7 +593,7 @@ config:
   {
     slug: 'admission-policies', name: 'Kyverno & Gatekeeper gates', category: 'Platform', status: 'live', chip: 'GATE',
     summary: 'Block a Deployment of an agent with open findings at admission, using the policy engine you already run: a Kyverno ClusterPolicy that calls the Holdfast gate API, or a Gatekeeper ConstraintTemplate backed by an external-data provider the operator serves. An alternative to the built-in validating webhook.',
-    access: 'Kyverno 1.13+ or Gatekeeper with external data enabled. Both fail closed when Holdfast is unreachable.',
+    access: 'Kyverno 1.13 to 1.19 or Gatekeeper 3.11+ with external data enabled. Both fail closed when Holdfast is unreachable.',
   },
 ]
 

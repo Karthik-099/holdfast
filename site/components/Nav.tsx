@@ -22,8 +22,11 @@ export default function Nav() {
   useEffect(() => setOpen(false), [path])
   useEffect(() => {
     const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    // a tap anywhere outside the open menu closes it
+    const outside = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.nav')) setOpen(false) }
     window.addEventListener('keydown', close)
-    return () => window.removeEventListener('keydown', close)
+    window.addEventListener('pointerdown', outside)
+    return () => { window.removeEventListener('keydown', close); window.removeEventListener('pointerdown', outside) }
   }, [])
   return (
     <header className={`nav${scrolled || open ? ' scrolled' : ''}${open ? ' open' : ''}`}>

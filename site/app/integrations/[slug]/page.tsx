@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { CodeTabs } from '@/components/Tabs'
@@ -12,7 +13,7 @@ export const generateStaticParams = () => integrations.map(i => ({ slug: i.slug 
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const i = bySlug((await params).slug)
-  return i ? { title: `${i.name} integration`, description: i.summary, alternates: { canonical: `integrations/${i.slug}/` } } : {}
+  return i ? pageMeta({ title: `${i.name} integration`, description: i.summary, path: `integrations/${i.slug}/` }) : {}
 }
 
 export default async function IntegrationPage({ params }: Props) {

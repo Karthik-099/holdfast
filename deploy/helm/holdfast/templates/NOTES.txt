@@ -1,0 +1,36 @@
+{{- $np := .Values.networkPolicy }}
+Holdfast {{ .Chart.AppVersion }} is installed as {{ include "holdfast.name" . }} in namespace {{ .Release.Namespace }}.
+{{- if .Values.ingress.enabled }}
+URL: http{{ if .Values.ingress.tlsSecret }}s{{ end }}://{{ .Values.ingress.host }}/
+{{- end }}
+{{ if not $np.enabled }}
+NetworkPolicy: off. Any pod in the cluster can reach the server.
+{{- else if ne .Values.service.type "ClusterIP" }}
+NetworkPolicy: service type {{ .Values.service.type }}, so the server port is open to any source (traffic arrives
+from outside the cluster). Egress is still restricted.
+{{- else }}
+NetworkPolicy: the server port accepts connections only from
+  - holdfast-runner pods (app.kubernetes.io/name=holdfast-runner) in any namespace
+  {{- range $np.ingressNamespaces }}
+  - every pod in namespace {{ . }}
+  {{- end }}
+  {{- if .Values.ingress.enabled }}
+  {{- range $np.ingressControllerSelectors }}
+  - every pod in namespaces matching {{ toJson . }}
+  {{- end }}
+  {{- end }}
+  {{- range $np.ingressFrom }}
+  - {{ toJson . }}
+  {{- end }}
+
+WARNING: traffic from anywhere else is dropped (on a CNI that enforces NetworkPolicy). If the UI or API times out
+through your ingress, check that your ingress controller's namespace is listed above, then either label it
+  kubectl label namespace <controller-namespace> holdfast.dev/ingress-controller=true
+{{- if not .Values.ingress.enabled }}
+  (labels apply only with ingress.enabled; otherwise add it to networkPolicy.ingressNamespaces)
+{{- else }}
+or add it to networkPolicy.ingressNamespaces.
+{{- end }}
+A load balancer that sends traffic straight to pod IPs (GKE container-native/NEG, AWS ALB target-type ip) needs its
+source ranges in networkPolicy.ingressFrom: see values.yaml.
+{{- end }}

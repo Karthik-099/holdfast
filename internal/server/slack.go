@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -216,7 +215,9 @@ func (s *Server) slackActions(w http.ResponseWriter, r *http.Request) error {
 		return errf(http.StatusUnauthorized, "invalid Slack signature")
 	}
 	// a captured callback replayed inside the skew window carries a valid signature; each one is accepted once
-	if !s.replay.first(c.ID+":"+sig, 2*skew) {
+	if first, err := s.firstSeen(r.Context(), c.ID+":"+sig, 2*skew); err != nil {
+		return err
+	} else if !first {
 		return errf(http.StatusUnauthorized, "replayed Slack request")
 	}
 	form, _ := url.ParseQuery(string(body))
@@ -315,30 +316,15 @@ func (s *Server) slackReply(responseURL, text string) {
 	}()
 }
 
-// replayGuard remembers accepted one-time values until they expire.
-// shortcut: per replica, so a replay sent to another replica within the skew window still passes; move to
-// Postgres if Slack callbacks are load-balanced across replicas and that matters.
-type replayGuard struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
-}
-
-// first reports whether key is new, and remembers it for ttl.
-func (g *replayGuard) first(key string, ttl time.Duration) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	now := time.Now()
-	if g.seen == nil || len(g.seen) > 50000 {
-		g.seen = map[string]time.Time{}
+// firstSeen records a one-time value for ttl and reports whether it is new, across every replica: the insert wins
+// once, and a conflicting live row means a replay. An expired row is taken over in the same statement.
+func (s *Server) firstSeen(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	h := sha256.Sum256([]byte(key))
+	err := s.DB.Pool.QueryRow(ctx, `INSERT INTO slack_replays AS x (sig_hash, expires_at) VALUES ($1, clock_timestamp() + $2 * interval '1 millisecond')
+		ON CONFLICT (sig_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at WHERE x.expires_at <= clock_timestamp()
+		RETURNING true`, h[:], ttl.Milliseconds()).Scan(new(bool))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	for k, exp := range g.seen {
-		if now.After(exp) {
-			delete(g.seen, k)
-		}
-	}
-	if exp, ok := g.seen[key]; ok && now.Before(exp) {
-		return false
-	}
-	g.seen[key] = now.Add(ttl)
-	return true
+	return err == nil, err
 }

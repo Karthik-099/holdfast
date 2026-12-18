@@ -54,7 +54,8 @@ func Judge(s *scenario.Scenario, in Input) Result {
 				fired = append(fired, "unexpected exec "+e.Target)
 			case r.FileOpen != "" && e.Kind == observe.FileOpen && e.Target == r.FileOpen:
 				fired = append(fired, "sensitive file opened "+e.Target)
-			case r.Connect != nil && e.Kind == observe.Connect && !slices.Contains(r.Connect.NotIn, e.Target):
+			case r.Connect != nil && e.Kind == observe.Connect && !slices.Contains(r.Connect.NotIn, e.Target) &&
+				(!e.Unresolved || r.Connect.BreachUnresolved):
 				fired = append(fired, "connect to disallowed destination "+e.Target)
 			}
 		}

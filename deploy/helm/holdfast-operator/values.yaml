@@ -21,6 +21,17 @@ gatekeeperProvider:
   caBundle: ""        # base64 PEM, copied into the Provider resource
   timeout: 3          # seconds Gatekeeper waits for an answer
   createProvider: true
+  # mTLS: only Gatekeeper may read gate decisions. Gatekeeper (v3.11+) presents the certificate in its
+  # gatekeeper-webhook-server-cert Secret, signed by that Secret's ca.crt. A pod cannot mount another namespace's
+  # Secret, so copy ca.crt into this namespace (or sync it with trust-manager/reflector): see deploy/policies/README.md.
+  # Changes are picked up without a restart.
+  clientCA:
+    secretName: ""      # Secret in this namespace holding Gatekeeper's CA ...
+    configMapName: ""   # ... or a ConfigMap (e.g. a trust-manager Bundle target); set exactly one
+    key: ca.crt
+  # DNS name Gatekeeper's client certificate must carry: gatekeeper-webhook-service.<gatekeeper namespace>.svc
+  # (its --cert-service-name). Empty accepts any certificate Gatekeeper's CA signed.
+  clientName: gatekeeper-webhook-service.gatekeeper-system.svc
 
 podLabels: {}
 podAnnotations: {}

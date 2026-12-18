@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: breached-agent, namespace: agents, labels: { holdfast.dev/agent: support-bot } }
+spec:
+  selector: { matchLabels: { app: breached-agent } }
+  template:
+    metadata: { labels: { app: breached-agent } }
+    spec: { containers: [{ name: agent, image: example.com/agent:1 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: breached-by-name, namespace: agents }
+spec:
+  selector: { matchLabels: { app: breached-by-name } }
+  template:
+    metadata: { labels: { app: breached-by-name } }
+    spec: { containers: [{ name: agent, image: example.com/agent:1 }] }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: breached-sts, namespace: agents, labels: { holdfast.dev/agent: support-bot } }
+spec:
+  serviceName: breached-sts
+  selector: { matchLabels: { app: breached-sts } }
+  template:
+    metadata: { labels: { app: breached-sts } }
+    spec: { containers: [{ name: agent, image: example.com/agent:1 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: clean-agent, namespace: agents, labels: { holdfast.dev/agent: clean-bot } }
+spec:
+  selector: { matchLabels: { app: clean-agent } }
+  template:
+    metadata: { labels: { app: clean-agent } }
+    spec: { containers: [{ name: agent, image: example.com/agent:1 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ungated-agent, namespace: other, labels: { holdfast.dev/agent: support-bot } }
+spec:
+  selector: { matchLabels: { app: ungated-agent } }
+  template:
+    metadata: { labels: { app: ungated-agent } }
+    spec: { containers: [{ name: agent, image: example.com/agent:1 }] }

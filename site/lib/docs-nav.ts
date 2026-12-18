@@ -35,6 +35,7 @@ export const docGroups: { title: string; pages: DocLink[] }[] = [
     { slug: 'ai-infrastructure', title: 'AI infrastructure & AI-BOM', blurb: 'Self-hosted AI services, exposure and a CycloneDX AI-BOM.' },
   ] },
   { title: 'Reference', pages: [
+    { slug: 'architecture', title: 'Architecture', blurb: 'Components, a run end to end, trust boundaries and the Kubernetes layout.' },
     { slug: 'api', title: 'API reference', blurb: 'Every control-plane endpoint, its role and schema.' },
   ] },
 ]

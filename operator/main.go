@@ -26,7 +26,7 @@ import (
 )
 
 func main() {
-	var probeAddr, metricsAddr, providerAddr, providerConn, certDir string
+	var probeAddr, metricsAddr, providerAddr, providerConn, certDir, clientCA, clientName string
 	var leaderElect bool
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "health probe address")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "metrics address (0 disables)")
@@ -34,6 +34,8 @@ func main() {
 	flag.StringVar(&providerAddr, "gatekeeper-provider-address", "", "serve Gatekeeper external data over HTTPS here, e.g. :8443 (empty: off)")
 	flag.StringVar(&providerConn, "gatekeeper-provider-connection", "", "namespace/name of the HoldfastConnection the provider asks")
 	flag.StringVar(&certDir, "gatekeeper-provider-cert-dir", "/etc/holdfast/tls", "directory with tls.crt and tls.key for the provider")
+	flag.StringVar(&clientCA, "gatekeeper-provider-client-ca", "/etc/holdfast/gatekeeper-ca/ca.crt", "Gatekeeper's CA (ca.crt of gatekeeper-webhook-server-cert): only clients it signed are served")
+	flag.StringVar(&clientName, "gatekeeper-provider-client-name", "", "DNS name the client certificate must carry, e.g. gatekeeper-webhook-service.gatekeeper-system.svc (empty: any cert the CA signed)")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -63,10 +65,12 @@ func main() {
 		p := &controller.GatekeeperProvider{Connect: func(ctx context.Context) (*controller.Holdfast, error) {
 			return controller.Connect(ctx, mgr.GetAPIReader(), ns, name)
 		}}
-		srv := &http.Server{Addr: providerAddr, Handler: p, ReadHeaderTimeout: 5 * time.Second}
+		tlsCfg, err := controller.ProviderTLS(filepath.Join(certDir, "tls.crt"), filepath.Join(certDir, "tls.key"), clientCA, clientName)
+		must(err)
+		srv := &http.Server{Addr: providerAddr, Handler: p, ReadHeaderTimeout: 5 * time.Second, TLSConfig: tlsCfg}
 		must(mgr.Add(everyReplica{manager.RunnableFunc(func(ctx context.Context) error {
 			go func() { <-ctx.Done(); _ = srv.Close() }()
-			err := srv.ListenAndServeTLS(filepath.Join(certDir, "tls.crt"), filepath.Join(certDir, "tls.key"))
+			err := srv.ListenAndServeTLS("", "") // certificates come from TLSConfig, reloaded on rotation
 			if errors.Is(err, http.ErrServerClosed) {
 				return nil
 			}

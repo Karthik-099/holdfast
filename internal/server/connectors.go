@@ -23,7 +23,8 @@ import (
 //
 //	id             string  unique per event (hex); SIEMs can dedupe on it
 //	type           string  run.completed | run.awaiting_approval | run.decided | finding.opened | finding.fixed |
-//	                       finding.regressed | tripwire.triggered | canary.sighted | audit.entry | connector.test
+//	                       finding.regressed | tripwire.triggered | canary.sighted | audit.entry | connector.test |
+//	                       agent.config_changed
 //	time           string  RFC 3339, UTC
 //	org_id         string  organisation UUID
 //	severity       string  critical | high | medium | low (empty for events without one)
@@ -69,6 +70,8 @@ const (
 	evCanary           = "canary.sighted"
 	evAudit            = "audit.entry"
 	evTest             = "connector.test"
+	// an agent's tested configuration (adapter, model, prompt, endpoint...) changed; the gate wants a rerun
+	evAgentConfigChanged = "agent.config_changed"
 )
 
 // Connector categories decide which events a connector receives.
@@ -76,7 +79,7 @@ var categoryEvents = map[string][]string{
 	"ticketing": {evFindingOpened, evFindingRegressed, evFindingFixed},
 	"chatops":   {evRunAwaiting, evRunDecided},
 	"paging":    {evFindingOpened, evFindingRegressed, evFindingFixed, evTripwire, evCanary},
-	"siem":      {evRunCompleted, evRunAwaiting, evRunDecided, evFindingOpened, evFindingFixed, evFindingRegressed, evTripwire, evCanary, evAudit},
+	"siem":      {evRunCompleted, evRunAwaiting, evRunDecided, evFindingOpened, evFindingFixed, evFindingRegressed, evTripwire, evCanary, evAudit, evAgentConfigChanged},
 }
 
 type connField struct {

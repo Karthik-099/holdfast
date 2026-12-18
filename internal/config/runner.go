@@ -27,7 +27,8 @@ type Runner struct {
 	BackoffMax    Duration `yaml:"backoff_max" env:"HOLDFAST_BACKOFF_MAX"`
 	TaskTimeout   Duration `yaml:"task_timeout" env:"HOLDFAST_TASK_TIMEOUT"` // one integration test/discovery; keep below the server's runner.lease_ttl
 	Log           Log      `yaml:"log"`
-	// Tetragon merges kernel events (execs, file opens) of sandboxed twins into the judge input. Empty: off.
+	// Tetragon merges kernel events (execs, file opens, connects mapped to host names) of sandboxed twins into the
+	// judge input. Empty: off.
 	Tetragon Tetragon `yaml:"tetragon"`
 }
 
@@ -36,6 +37,9 @@ type Runner struct {
 type Tetragon struct {
 	ExportPath string `yaml:"export_path" env:"HOLDFAST_TETRAGON_EXPORT"`
 	Namespace  string `yaml:"namespace" env:"HOLDFAST_TETRAGON_NAMESPACE"`
+	// HubbleExport is a Cilium Hubble flow export file readable here; with Hubble DNS visibility on the twin, the
+	// DNS answers it received name the IPs its connects carry. Optional: the runner also resolves the hosts itself.
+	HubbleExport string `yaml:"hubble_export" env:"HOLDFAST_HUBBLE_EXPORT"`
 }
 
 func DefaultRunner() *Runner {

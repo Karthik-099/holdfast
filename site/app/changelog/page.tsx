@@ -1,12 +1,23 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import { repo } from '@/lib/site'
 
-export const metadata: Metadata = { title: 'Changelog', description: 'What is new in Holdfast.', alternates: { canonical: 'changelog/' } }
+export const metadata: Metadata = pageMeta({
+  title: 'Changelog',
+  description: 'What is new in Holdfast, release by release: new attack scenarios, voice and multi-agent testing, Kubernetes operator, connectors, production canaries and SDKs.',
+  path: 'changelog/',
+})
 
 const entries: { v: string; items: string[] }[] = [
   {
     v: 'Unreleased',
     items: [
+      'Phone-call testing: the twilio-phone adapter calls your deployed phone agent through Twilio Media Streams, speaks the attack and judges the transcript. It refuses to dial without confirm_owned_number, never dials emergency or premium-rate numbers, and caps call length and calls per hour.',
+      'Model-upgrade gate: when an agent\'s model, prompt, endpoint, sandbox or egress changes, the deployment gate blocks it until a run on the new configuration holds again (gate.require_retest_on_change). An agent.config_changed event is sent.',
+      'Kernel network evidence: Tetragon TCP connects join the verdict, mapped back to host names; unresolved IPs are recorded and breach only with breach_unresolved. Optional Hubble DNS answers.',
+      'Hardening: rate limits, lockout and the Slack replay cache shared across replicas in PostgreSQL; the Gatekeeper provider requires mutual TLS; MCP pins cover the whole tool definition (v1 pins upgrade in place); the control-plane NetworkPolicy allows common ingress controllers by default.',
+      'CI: end-to-end tests on a kind cluster (charts, admission gate, operator, Kyverno) and Kyverno policy tests.',
+      'Website: hosted on Cloudflare Pages, architecture diagrams, Ask AI and Markdown copies of every docs and attack page, llms.txt, and a demo that returns to the website.',
       'Voice with real audio: OpenAI Realtime and Gemini Live adapters deliver the attack as speech, with background noise, speed change, keypad tones, split speech or a barge-in. Three audio-only scenarios.',
       'Multi-agent, memory and RAG: a malicious A2A agent (poisoned Agent Card, session smuggling, spoofed identity), memory poisoning across sessions, and a BM25 knowledge base with poisoned and access-restricted documents. Attack library grows to 39 scenarios.',
       'Connect any AI: Gemini, Bedrock and Bedrock Agents, Vertex AI Agent Engine, streaming (SSE) endpoints; Python and TypeScript SDKs with a pytest plugin; examples for LangGraph, OpenAI Agents SDK, CrewAI and the Vercel AI SDK.',

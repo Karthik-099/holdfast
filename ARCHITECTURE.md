@@ -1,6 +1,6 @@
 # Holdfast architecture
 
-This document is for engineers who run, extend or review Holdfast. It covers the components, how a run flows, where the trust boundaries are, and the extension points. For installation, see the [docs](https://karthik-099.github.io/holdfast/docs/). For the attacks Holdfast tests, see the [threat model](https://karthik-099.github.io/holdfast/threats/).
+This document is for engineers who run, extend or review Holdfast. It covers the components, how a run flows, where the trust boundaries are, and the extension points. For installation, see the [docs](https://holdfast.pages.dev/docs/). For the attacks Holdfast tests, see the [threat model](https://holdfast.pages.dev/threats/).
 
 ## Design principles
 
@@ -50,11 +50,11 @@ flowchart LR
 | Agent adapters | `pkg/agent/*` | How to talk to the agent under test: HTTP/SSE endpoint, Bedrock Agents, Vertex AI Agent Engine; model harnesses for OpenAI-compatible APIs, Claude, Gemini and Bedrock; realtime speech-to-speech (`pkg/agent/realtime`: OpenAI Realtime, Gemini Live over WebSocket). |
 | Audio | `pkg/audio` | WAV, resampling, noise at a target SNR, DTMF synthesis and Goertzel detection, the caller's text-to-speech, and the audio attacks (noise, speed, dtmf-prefix, split). |
 | Attack surface | `pkg/surface`, `pkg/rag` | Serves poisoned pages, documents, an MCP server, an A2A Agent Card and endpoint, and an in-memory BM25 knowledge base with poisoned and ACL-restricted documents. |
-| Kernel observer | `pkg/observe/tetragon` | Reads Tetragon's event export for the twin namespace; process and file events join the judge's input. Dropped events mark the run observer-lost (never HELD). |
+| Kernel observer | `pkg/observe/tetragon` | Reads Tetragon's event export for the twin namespace; process, file and TCP connect events join the judge's input; connect IPs are mapped to host names the runner resolved (and, with a Hubble export, the twin's own DNS answers). Dropped events mark the run observer-lost (never HELD). |
 | Connectors | `internal/server/connectors*.go`, `slack.go` | Tickets (Jira, Linear, GitHub), Slack approvals, paging (PagerDuty, Opsgenie), SIEM export (Splunk, Datadog, OTLP), delivered from `connector_outbox` with retries. |
 | Production canaries | `internal/server/canaries.go` | Mints realistic canaries (sealed at rest), scans tripwire hits and ingested text for them, records sightings and pages. |
 | Guardrail benchmark | `pkg/bench`, `cmd/holdfast/bench.go`, `bench/corpus` | Scores prompt-injection guards on a corpus rendered from the scenarios; signs the summary as DSSE. |
-| Operator | `operator/` (own module) | Reconciles `AgentTest` and `HoldfastConnection` resources through the public API; serves a Gatekeeper external-data provider. |
+| Operator | `operator/` (own module) | Reconciles `AgentTest` and `HoldfastConnection` resources through the public API; serves a Gatekeeper external-data provider that requires Gatekeeper's client certificate (mTLS). |
 | SDKs and tools | `sdk/python`, `sdk/typescript`, `extensions/vscode`, `terraform-provider-holdfast` | Thin clients over the CLI and the API; no logic the server does not enforce. |
 | Sandboxes | `pkg/sandbox/*` | Disposable copies of the agent: Kubernetes twins, Docker, E2B, Daytona, Fly, webhook. |
 
@@ -137,7 +137,7 @@ Consoles and docs build their forms from each provider's `Spec`, so a new provid
 
 ## Scaling
 
-- **Server:** stateless; scale replicas behind a load balancer.
+- **Server:** stateless; scale replicas behind a load balancer. Rate limits, lockout and the Slack replay cache live in PostgreSQL, so every replica enforces the same counts.
 - **Database:** sized for run metadata, not traffic. Transcripts and attestations are kept per run.
 - **Runners:** scale per environment by adding runners; each leases one job at a time. Leases have a TTL and a heartbeat, so a crashed runner's job is handed out again after `runner.lease_ttl`, up to `runner.max_attempts`.
 - **Planned:** NATS or SQS job queue, object storage for large evidence, ClickHouse for event analytics, KEDA autoscaling of runners.

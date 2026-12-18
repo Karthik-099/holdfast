@@ -1,13 +1,16 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
+import AskAI from '@/components/AskAI'
 import { repo } from '@/lib/site'
 import { owasp, scenarios, sevClass } from '@/lib/scenarios'
 
-export const metadata: Metadata = {
-  title: 'Attack library',
-  description: 'Open attack scenarios for AI agents, replayed from real incidents: prompt injection, MCP tool poisoning, rug pulls, markdown exfiltration and more. Mapped to OWASP LLM Top 10 and MITRE ATLAS.',
-  alternates: { canonical: 'attacks/' },
-}
+export const metadata: Metadata = pageMeta({
+  title: 'Attack library: prompt injection and MCP attack scenarios',
+  description: 'Open attack scenarios for AI agents, replayed from real incidents: prompt injection, MCP tool poisoning, rug pulls and exfiltration. Mapped to OWASP LLM Top 10 and MITRE ATLAS.',
+  path: 'attacks/',
+  keywords: ['prompt injection testing', 'MCP security', 'AI red teaming', 'OWASP LLM Top 10', 'OWASP Agentic', 'MITRE ATLAS'],
+})
 
 export default function Attacks() {
   const list = scenarios()
@@ -32,6 +35,7 @@ export default function Attacks() {
           </Link>
         ))}
       </div>
+      <div className="wrap"><AskAI path="/attacks/" /></div>
     </>
   )
 }

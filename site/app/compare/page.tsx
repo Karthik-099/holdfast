@@ -1,15 +1,16 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
 import { alternatives, holdfast, lastChecked, limits, products, rows, type Cell } from '@/lib/compare'
 import { repo } from '@/lib/site'
 import '../pages.css'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: 'Holdfast compared with Promptfoo, garak, PyRIT, Lakera, Cisco AI Defense and Mindgard',
-  description: `A sourced, side-by-side comparison of AI agent security testing tools: deployment, licence, how verdicts are decided, signed evidence, MCP, voice, CI and runtime controls. Last checked ${lastChecked}.`,
-  alternates: { canonical: 'compare/' },
-  openGraph: { title: 'Holdfast compared', url: 'compare/' },
-}
+  description: `A sourced comparison of AI agent security testing tools: deployment, licence, how verdicts are decided, signed evidence, MCP, voice and CI. Checked ${lastChecked}.`,
+  path: 'compare/',
+  keywords: ['Promptfoo alternative', 'garak', 'PyRIT', 'Lakera', 'AI red teaming tools', 'LLM security testing'],
+})
 
 const label = { yes: 'Yes', part: 'Partly', no: 'No', nd: 'Not documented' } as const
 const all = [holdfast, ...products]

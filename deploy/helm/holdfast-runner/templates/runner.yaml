@@ -82,6 +82,9 @@ spec:
             {{- end }}
             {{- if .Values.tetragon.enabled }}
             - { name: HOLDFAST_TETRAGON_NAMESPACE, value: {{ .Values.tetragon.namespace | quote }} }
+            {{- if .Values.tetragon.hubbleExportPath }}
+            - { name: HOLDFAST_HUBBLE_EXPORT, value: {{ .Values.tetragon.hubbleExportPath | quote }} }
+            {{- end }}
             {{- end }}
             {{- range $k, $v := .Values.env }}
             - { name: {{ $k }}, value: {{ $v | quote }} }
@@ -99,6 +102,9 @@ spec:
             {{- if .Values.caConfigMap }}
             - { name: ca, mountPath: /etc/holdfast/ca, readOnly: true }
             {{- end }}
+            {{- if and .Values.tetragon.enabled .Values.tetragon.hubbleExportPath }}
+            - { name: hubble, mountPath: {{ dir .Values.tetragon.hubbleExportPath | quote }}, readOnly: true }
+            {{- end }}
       volumes:
         - name: state
           persistentVolumeClaim: { claimName: {{ $name }}-state }
@@ -107,6 +113,10 @@ spec:
         {{- if .Values.caConfigMap }}
         - name: ca
           configMap: { name: {{ .Values.caConfigMap }} }
+        {{- end }}
+        {{- if and .Values.tetragon.enabled .Values.tetragon.hubbleExportPath }}
+        - name: hubble
+          hostPath: { path: {{ dir .Values.tetragon.hubbleExportPath | quote }}, type: Directory }
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}

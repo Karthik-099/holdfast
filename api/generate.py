@@ -85,6 +85,7 @@ schemas = {
         "mode": {"type": "string", "enum": ["simulated", "live"]},
         "regression": B,
         "transcript": ARR(R("Turn")) | {"description": "Detail view only (live runs)."},
+        "config_fingerprint": NS | {"description": "SHA-256 of the agent configuration this live run tested, stamped at lease."},
     }),
     "CreateRunsRequest": obj({
         "cluster_id": S,
@@ -151,6 +152,9 @@ schemas = {
         "secret_keys": {"type": "array", "items": S, "description": "Secret fields that are set; values are never returned."},
         "egress_allow": SARR, "created_by": S, "created_at": DT, "updated_at": DT,
         "runs": I, "breached": I, "held": I, "last_verdict": NS, "last_run_at": NDT,
+        "config_fingerprint": NS | {"description": "SHA-256 over the canonical JSON of the non-secret, behaviour-relevant configuration "
+                                    "(adapter, sandbox, config fields such as model, system_prompt and base_url, egress_allow). Secrets and red-team settings are excluded."},
+        "config_changed_at": NDT | {"description": "When the fingerprint last changed; the gate then wants a passing rerun (gate.require_retest_on_change)."},
     }),
     "AgentRequest": obj({
         "cluster_id": S, "name": {"type": "string", "maxLength": 63}, "description": S, "owner": S,
@@ -191,6 +195,7 @@ schemas = {
         "agent": S, "known": {"type": "boolean", "description": "A registered agent; unknown workloads are always allowed."},
         "allowed": B, "reasons": SARR,
         "blocking": {"type": "array", "items": S, "description": "Scenario ids of the open findings that block it."},
+        "retest": {"type": "array", "items": S, "description": "Scenario ids that must hold again on the current configuration after it changed."},
         "mode": {"type": "string", "description": "Gate mode from server config (e.g. enforce or warn)."},
     }),
     "AdmissionReview": obj({

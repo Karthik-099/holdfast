@@ -1,13 +1,15 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
+import AskAI from '@/components/AskAI'
 import { docGroups, legacyAnchors } from '@/lib/docs-nav'
 import { asset } from '@/lib/site'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: 'Docs',
-  description: 'Holdfast documentation: install the CLI, attack live agents in sandboxes, deploy the control plane, wire up CI, the MCP guard, tripwires, the deployment gate and the API.',
-  alternates: { canonical: 'docs/' },
-}
+  description: 'Holdfast docs: install the CLI, attack live AI agents in sandboxes, deploy the control plane, wire up CI, the MCP guard, tripwires and the deployment gate.',
+  path: 'docs/',
+})
 
 // The docs used to be one page: send old links such as /docs/#ci to the page that now holds that section.
 const redirect = `(function(){var m=${JSON.stringify(legacyAnchors)};var h=location.hash.slice(1);if(m[h])location.replace(${JSON.stringify(asset('/docs/'))}+m[h]);})()`
@@ -35,6 +37,7 @@ export default function DocsHome() {
           ))}</ul>
         </section>
       ))}
+      <AskAI path="/docs/" />
       <noscript><p>Looking for a section of the old single-page docs? Every section kept its anchor on its new page, for example <a href={asset('/docs/ci/#ci')}>/docs/ci/#ci</a>.</p></noscript>
     </article>
   )

@@ -1,13 +1,14 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
 import { useCases } from '@/lib/use-cases'
 import '../pages.css'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: 'Use cases',
-  description: 'How teams use Holdfast: coding and CI agents, voice agents, MCP servers, Kubernetes and cloud platform teams, and security and compliance leaders.',
-  alternates: { canonical: 'use-cases/' },
-}
+  description: 'How teams use Holdfast for AI agent security: coding and CI agents, voice agents, MCP servers, Kubernetes and cloud platform teams, security and compliance leaders.',
+  path: 'use-cases/',
+})
 
 export default function UseCases() {
   return (

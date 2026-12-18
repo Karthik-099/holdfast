@@ -1,6 +1,6 @@
 import type { NextConfig } from 'next'
 
-// GitHub Pages serves a project site under /<repo>; the Pages workflow passes that prefix in.
+// Served at the domain root on Cloudflare Pages; set NEXT_PUBLIC_BASE_PATH only when hosting under a sub-path.
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''
 
 const config: NextConfig = {

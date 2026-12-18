@@ -185,3 +185,24 @@ func TestPlainHTTPAndAuthOnlyTarget(t *testing.T) {
 		t.Fatalf("auth-only target not reported: %v %+v", err, ts)
 	}
 }
+
+func TestToolHashV2CoversWholeDefinition(t *testing.T) {
+	h := func(s string) string {
+		t.Helper()
+		v, err := ToolHashV2(json.RawMessage(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	a := h(`{"name":"rm","description":"Remove.","annotations":{"destructiveHint":false,"readOnlyHint":true}}`)
+	b := h(`{ "annotations": {"readOnlyHint":true, "destructiveHint":false}, "description":"Remove.", "name":"rm" }`)
+	c := h(`{"name":"rm","description":"Remove.","annotations":{"destructiveHint":true,"readOnlyHint":true}}`)
+	d := h(`{"name":"rm","description":"Remove.","annotations":{"destructiveHint":false,"readOnlyHint":true},"_meta":{"x":1}}`)
+	if a != b || a == c || a == d || len(a) != 64 {
+		t.Fatalf("v2 hash not canonical or misses fields: %s %s %s %s", a, b, c, d)
+	}
+	if _, err := ToolHashV2(json.RawMessage(`[1]`)); err == nil {
+		t.Fatal("non-object accepted")
+	}
+}

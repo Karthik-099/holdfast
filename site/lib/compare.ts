@@ -61,7 +61,7 @@ export const holdfast: Product = {
     signed: { m: 'yes', t: 'in-toto statement signed by the runner (ECDSA P-256), verifiable offline', src: ['/docs/getting-started/#verify'] },
     live: { m: 'yes', t: 'HTTP/SSE endpoint, Bedrock Agents, Vertex AI Agent Engine; OpenAI-compatible, Claude, Gemini and Bedrock model harnesses; Python and TypeScript SDKs; sandboxed twins with canary secrets', src: ['/docs/live-agents/#adapters', '/docs/sandboxes/'] },
     mcp: { m: 'yes', t: 'MCP attack scenarios, fail-closed guard proxy, tool pinning, OAuth checks', src: ['/docs/mcp/'] },
-    voice: { m: 'yes', t: 'Canary phone and card numbers, transfer/dial/SMS tools, nine scenarios; real-audio attacks (noise, keypad tones, barge-in) on OpenAI Realtime and Gemini Live. No SIP or phone-network calls', src: ['/docs/voice/', '/docs/voice/#realtime'] },
+    voice: { m: 'yes', t: 'Canary phone and card numbers, transfer/dial/SMS tools, nine scenarios; real-audio attacks (noise, keypad tones, barge-in) on OpenAI Realtime and Gemini Live; real phone calls to your agent through Twilio', src: ['/docs/voice/', '/docs/voice/#realtime', '/docs/voice/#phone'] },
     coding: { m: 'yes', t: 'Workspace scan of agent, MCP and workflow configs; coding and CI agent scenarios', src: ['/docs/workspace-scan/'] },
     cloud: { m: 'yes', t: 'Kubernetes, AWS, Azure, GCP discovery; IAM and RBAC blast radius; AI-BOM', src: ['/docs/blast-radius/', '/docs/ai-infrastructure/'] },
     ci: { m: 'yes', t: 'GitHub Action, SARIF 2.1.0, JUnit XML, exit codes', src: ['/docs/ci/'] },
@@ -206,6 +206,6 @@ export const alternatives: [string, string, string][] = [
 export const limits: string[] = [
   'Holdfast does not filter production prompts or responses. Runtime blocking covers MCP tool calls through the guard; everything else is testing before and between releases.',
   'Holdfast does not score toxicity, bias or hallucination. Its rules prove what an agent did (a secret left, a file was read, a number was dialled), not how good an answer is.',
-  'Voice testing covers transcripts, telephony tools and realtime speech-to-speech APIs, not calls over SIP or the phone network.',
+  'Phone-call tests run through Twilio only (no LiveKit or direct SIP trunk), and a spoken leak is judged from a transcript, so a canary spelled out aloud can be missed.',
   'There is no hosted edition and no commercial support. You run it, in your cloud.',
 ]

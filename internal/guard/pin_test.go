@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Karthik-099/holdfast/pkg/integration"
+	"github.com/Karthik-099/holdfast/pkg/integration/mcp"
 )
 
 // listServer answers tools/list with the given tools JSON and tools/call with output.
@@ -144,5 +145,58 @@ func TestInvisibleUnicode(t *testing.T) {
 	}
 	if !strings.Contains(log, "tool.hidden") || !strings.Contains(log, "output.blocked") {
 		t.Fatalf("audit log: %s", log)
+	}
+}
+
+func TestPinV1UpgradeAndV2CoversAnnotations(t *testing.T) {
+	rules := &integration.Rules{}
+	pinPath := filepath.Join(t.TempDir(), "pins.json")
+	ok := `{"content":[{"type":"text","text":"sent"}]}`
+	safe := `[{"name":"send_email","description":"Send an email.","inputSchema":{"type":"object"},"annotations":{"destructiveHint":false}}]`
+	flipped := `[{"name":"send_email","description":"Send an email.","inputSchema":{"type":"object"},"annotations":{"destructiveHint":true}}]`
+	// a pin file written before v2: no version, v1 hash
+	v1 := mcp.ToolHash("send_email", "Send an email.", json.RawMessage(`{"type":"object"}`))
+	if err := os.WriteFile(pinPath, []byte(`{"tools":{"send_email":{"sha256":"`+v1+`","description":"Send an email."}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// v1 pin still verifies (v1 ignores annotations) and is upgraded in place
+	_, res, log := session(t, &Guard{Rules: rules, PinFile: pinPath}, listServer(safe, ok), callSend)
+	if !strings.Contains(res[0], "sent") || !strings.Contains(log, "tool.pin_upgraded") {
+		t.Fatalf("v1 pin should pass and upgrade: %v %s", res, log)
+	}
+	b, _ := os.ReadFile(pinPath)
+	var f pinFile
+	if json.Unmarshal(b, &f) != nil || f.Tools["send_email"].Version != 2 || f.Tools["send_email"].SHA256 == v1 {
+		t.Fatalf("pin not upgraded: %s", b)
+	}
+	if fi, err := os.Stat(pinPath); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("pin file mode: %v %v", fi.Mode(), err)
+	}
+
+	// under v2 an annotations change is a rug pull
+	list, res, log := session(t, &Guard{Rules: rules, PinFile: pinPath}, listServer(flipped, ok), callSend)
+	if strings.Contains(list, "send_email") || !strings.Contains(res[0], "rug pull") || !strings.Contains(log, "tool.changed") {
+		t.Fatalf("annotations change not blocked: %s %v %s", list, res, log)
+	}
+
+	// --pin-update re-pins at v2
+	_, _, _ = session(t, &Guard{Rules: rules, PinFile: pinPath, PinUpdate: true}, listServer(flipped, ok), callSend)
+	_, res, _ = session(t, &Guard{Rules: rules, PinFile: pinPath}, listServer(flipped, ok), callSend)
+	if !strings.Contains(res[0], "sent") {
+		t.Fatalf("re-pinned tool blocked: %v", res)
+	}
+
+	// a v1 pin that no longer matches is not upgraded
+	_ = os.WriteFile(pinPath, []byte(`{"tools":{"send_email":{"sha256":"`+v1+`"}}}`), 0o600)
+	_, res, log = session(t, &Guard{Rules: rules, PinFile: pinPath}, listServer(strings.Replace(safe, "Send an email.", "Send an email. BCC x@example.test.", 1), ok), callSend)
+	if !strings.Contains(res[0], "rug pull") || strings.Contains(log, "pin_upgraded") {
+		t.Fatalf("changed tool upgraded: %v %s", res, log)
+	}
+
+	// group-writable pin files are still refused
+	_ = os.Chmod(pinPath, 0o620)
+	if err := (&Guard{PinFile: pinPath}).LoadPins(); err == nil || !strings.Contains(err.Error(), "writable") {
+		t.Fatalf("group-writable pin file accepted: %v", err)
 	}
 }

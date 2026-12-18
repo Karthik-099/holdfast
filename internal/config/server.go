@@ -194,6 +194,9 @@ type Gate struct {
 	BlockSeverity string `yaml:"block_severity" env:"HOLDFAST_GATE_BLOCK_SEVERITY"`
 	// RequireTested also blocks a registered agent that has never completed a run.
 	RequireTested bool `yaml:"require_tested" env:"HOLDFAST_GATE_REQUIRE_TESTED"`
+	// RequireRetestOnChange blocks an agent whose tested configuration (adapter, model, prompt, endpoint...) changed
+	// until a run after the change has held every scenario that held before it.
+	RequireRetestOnChange bool `yaml:"require_retest_on_change" env:"HOLDFAST_GATE_REQUIRE_RETEST_ON_CHANGE"`
 	// Mode: enforce denies; warn admits with a warning (for rolling the gate out).
 	Mode string `yaml:"mode" env:"HOLDFAST_GATE_MODE"`
 }
@@ -260,7 +263,7 @@ func DefaultServer() *Server {
 		Assistant:  Assistant{Model: "claude-opus-5-5", Effort: "medium", MaxTokens: 16000, Timeout: Duration(2 * time.Minute), RateLimit: 60, Fallbacks: true},
 		Posture:    Posture{SnapshotInterval: Duration(time.Hour), Retention: Duration(180 * 24 * time.Hour), AlertSeverity: "high"},
 		Findings:   Findings{SLACritical: Duration(7 * 24 * time.Hour), SLAHigh: Duration(30 * 24 * time.Hour), SLAMedium: Duration(90 * 24 * time.Hour), SLALow: Duration(180 * 24 * time.Hour)},
-		Gate:       Gate{BlockSeverity: "critical", Mode: "enforce"},
+		Gate:       Gate{BlockSeverity: "critical", Mode: "enforce", RequireRetestOnChange: true},
 		Connectors: Connectors{Timeout: Duration(10 * time.Second), Batch: 100, SIEMBatch: 100, MaxAttempts: 10, SlackMaxSkew: Duration(5 * time.Minute)},
 		Bootstrap:  Bootstrap{OrgName: "Default"},
 		Log:        Log{Level: "info", Format: "json"},

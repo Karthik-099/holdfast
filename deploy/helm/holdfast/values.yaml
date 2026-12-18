@@ -62,10 +62,33 @@ serviceAccount:
 # (Calico, Cilium, AWS VPC CNI with network policy, GKE Dataplane V2, ...); elsewhere they are inert.
 networkPolicy:
   enabled: true
-  # Namespaces whose pods may reach the server: your ingress controller, and wherever in-cluster runners live.
+  # Namespaces whose pods may reach the server: your ingress controller, wherever in-cluster runners live, and the
+  # kyverno / holdfast-operator namespaces if they call the server by its Service.
   # Runner pods (label app.kubernetes.io/name=holdfast-runner) are allowed from any namespace on top of this.
   ingressNamespaces: [ingress-nginx, kube-system]
-  ingressFrom: []   # extra NetworkPolicyPeer entries, e.g. [{ipBlock: {cidr: 10.0.0.0/8}}]
+  # With ingress.enabled, also allow namespaces matching any of these selectors: the default install namespaces of
+  # common controllers (kubernetes.io/metadata.name is set by the API server, so it cannot be forged by a namespace
+  # owner), or any namespace you label holdfast.dev/ingress-controller=true. Set [] to rely on the list above only.
+  ingressControllerSelectors:
+    - matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            - ingress-nginx          # ingress-nginx (kubernetes/ingress-nginx)
+            - nginx-ingress          # F5 NGINX Ingress Controller
+            - traefik                # Traefik Helm chart (k3s runs it in kube-system)
+            - haproxy-controller     # HAProxy Kubernetes Ingress Controller
+            - projectcontour         # Contour + Envoy
+            - istio-system           # Istio ingress gateway (default profile)
+            - istio-ingress          # Istio gateway installed with Helm
+            - envoy-gateway-system   # Envoy Gateway proxies
+            - kong                   # Kong Ingress Controller
+    - matchLabels: { holdfast.dev/ingress-controller: "true" }
+  # Extra NetworkPolicyPeer entries. Load balancers that send traffic straight to pod IPs do not come from a pod:
+  #   GKE container-native (NEG) Ingress/Gateway: [{ipBlock: {cidr: 130.211.0.0/22}}, {ipBlock: {cidr: 35.191.0.0/16}}]
+  #     (Google Front End and health-check ranges; regional/internal L7 LBs use your proxy-only subnet instead)
+  #   AWS Load Balancer Controller, target-type ip: the ALB's subnets, e.g. [{ipBlock: {cidr: <VPC CIDR>}}]
+  ingressFrom: []
   egress:
     dns: true
     # Managed PostgreSQL endpoint(s). Empty allows TCP 5432 to any address except link-local (cloud metadata).

@@ -1,0 +1,106 @@
+# End-to-end tests on a real Kubernetes cluster (kind), plus an offline test of the Kyverno policy.
+# The kind job builds the images from this checkout, installs the three charts and drives the product through
+# its API, the admission webhook, the operator's CRDs, Kyverno and Gatekeeper: see test/e2e/run.sh.
+# Actions are pinned by commit SHA (tag in the comment); downloaded tools by version and SHA-256.
+name: E2E
+
+on:
+  pull_request:
+    paths:
+      - deploy/**
+      - operator/**
+      - internal/**
+      - pkg/**
+      - cmd/**
+      - scenarios/**
+      - test/e2e/**
+      - Dockerfile
+      - go.mod
+      - go.sum
+      - .github/workflows/e2e.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d # kind-linux-amd64
+  # v1.19.x: Kyverno 1.20 no longer runs kyverno.io/v1 ClusterPolicy, which deploy/policies/kyverno still is
+  KYVERNO_CLI_VERSION: v1.19.2
+  KYVERNO_CLI_SHA256: 357eaf1df8bc24ddd5a73979fadeaae6a032e8710f11af264229756e4956bf4a # kyverno-cli_v1.19.2_linux_x86_64.tar.gz
+
+jobs:
+  kyverno-cli:
+    name: Kyverno policy (kyverno test, offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Kyverno CLI (pinned, checksum verified)
+        run: |
+          f="kyverno-cli_${KYVERNO_CLI_VERSION}_linux_x86_64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_CLI_VERSION}/$f"
+          echo "${KYVERNO_CLI_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/bin" kyverno
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: kyverno test test/e2e/kyverno --detailed-results
+
+  kind:
+    name: Kind cluster (charts, gate webhook, operator, Kyverno, Gatekeeper)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: Install kind (pinned, checksum verified)
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build server and runner image (one image, two entrypoints)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: holdfast:e2e
+          build-args: |
+            VERSION=e2e
+            COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=e2e-server
+          cache-to: type=gha,scope=e2e-server,mode=max
+      - name: Build operator image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: operator
+          load: true
+          push: false
+          tags: holdfast-operator:e2e
+          cache-from: type=gha,scope=e2e-operator
+          cache-to: type=gha,scope=e2e-operator,mode=max
+      - name: Create cluster and load images
+        run: |
+          kind create cluster --name holdfast-e2e --wait 2m
+          kind load docker-image holdfast:e2e holdfast-operator:e2e --name holdfast-e2e
+      - name: Run e2e
+        env:
+          SERVER_IMAGE: holdfast:e2e
+          OPERATOR_IMAGE: holdfast-operator:e2e
+        run: test/e2e/run.sh

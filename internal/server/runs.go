@@ -46,13 +46,15 @@ type Run struct {
 	Mode         string          `db:"mode" json:"mode"`
 	Regression   bool            `db:"regression" json:"regression"`
 	Transcript   json.RawMessage `db:"transcript" json:"transcript,omitempty"`
+	// ConfigFingerprint is the agent configuration this run tested, stamped when a runner leased it (live runs only)
+	ConfigFingerprint *string `db:"config_fingerprint" json:"config_fingerprint"`
 }
 
 const runSelect = `
 SELECT r.id, r.cluster_id, c.name AS cluster_name, r.scenario_id, s.name AS scenario_name, r.scenario_sha256, s.severity,
        r.target, r.egress_allow, r.status, r.verdict, r.reasons, r.events, r.timeline, r.requested_by, r.approved_by,
        r.schedule_id, r.attempts, r.error, r.created_at, r.approved_at, r.started_at, r.finished_at,
-       r.agent_id::text AS agent_id, a.name AS agent_name, r.mode, r.regression, r.transcript
+       r.agent_id::text AS agent_id, a.name AS agent_name, r.mode, r.regression, r.transcript, r.config_fingerprint
 FROM runs r
 JOIN clusters c ON c.id = r.cluster_id
 LEFT JOIN agents a ON a.id = r.agent_id
@@ -402,6 +404,9 @@ func (s *Server) LoadContent(ctx context.Context) error {
 		return fmt.Errorf("integration rules: %w", err)
 	}
 	s.rules.Store(rules)
+	if err := s.backfillFingerprints(ctx); err != nil {
+		return fmt.Errorf("agent fingerprints: %w", err)
+	}
 	s.Log.Info("content loaded", "scenarios", n, "frameworks", len(fw), "controls", len(known))
 	return nil
 }

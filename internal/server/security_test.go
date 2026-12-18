@@ -104,8 +104,8 @@ func TestTripwireRecordsNonJSONBodies(t *testing.T) {
 
 func TestLoginLockoutAndRehash(t *testing.T) {
 	s, _, ts, ctx := connectorServer(t)
-	s.limit = newLimiter(1000, time.Minute) // isolate the per-account lockout from the per-IP limit
-	s.lockout = newLimiter(3, time.Minute)
+	s.limit = newLimiter(s.DB, "login-ip", 1000, time.Minute) // isolate the per-account lockout from the per-IP limit
+	s.lockout = newLimiter(s.DB, "login-account", 3, time.Minute)
 
 	// a user from before Argon2id, with a bcrypt hash
 	old, _ := bcrypt.GenerateFromPassword([]byte(adminPW), bcrypt.MinCost)
@@ -246,10 +246,6 @@ func TestSlackSignatureAndReplay(t *testing.T) {
 	}
 	if slackSignatureOK("", ts, slackSig("", ts, body), body, now, 5*time.Minute) {
 		t.Fatal("empty signing secret must never verify")
-	}
-	var g replayGuard
-	if !g.first("c:"+sig, time.Minute) || g.first("c:"+sig, time.Minute) {
-		t.Fatal("a signature must be accepted exactly once")
 	}
 }
 

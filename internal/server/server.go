@@ -35,7 +35,7 @@ type Server struct {
 	limit *limiter
 	// lockout counts failed password sign-ins per account; catch limits per-IP work on the public decoy endpoints
 	lockout, catch *limiter
-	replay         replayGuard    // Slack signatures already accepted, refused if sent again
+	sighting       *limiter       // canary ingest calls per org
 	box            *secretbox.Box // nil when no encryption key is configured: secret fields are then refused
 	rules          atomic.Pointer[integration.Rules]
 	oidc           ssoClient
@@ -68,11 +68,12 @@ func New(d *db.DB, log *slog.Logger, cfg *config.Server) (*Server, error) {
 	}
 	s := &Server{
 		DB: d, Log: log, Cfg: cfg, box: box,
-		hooks:   webhookClient(cfg.Workers.AllowPrivateWebhooks, cfg.Workers.AllowedPrivateCIDRs, cfg.Workers.WebhookTimeout.D()),
-		conn:    webhookClient(cfg.Workers.AllowPrivateWebhooks, cfg.Workers.AllowedPrivateCIDRs, cfg.Connectors.Timeout.D()),
-		limit:   newLimiter(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow.D()),
-		lockout: newLimiter(cfg.Auth.LockoutThreshold, cfg.Auth.LockoutWindow.D()),
-		catch:   newLimiter(120, time.Minute),
+		hooks:    webhookClient(cfg.Workers.AllowPrivateWebhooks, cfg.Workers.AllowedPrivateCIDRs, cfg.Workers.WebhookTimeout.D()),
+		conn:     webhookClient(cfg.Workers.AllowPrivateWebhooks, cfg.Workers.AllowedPrivateCIDRs, cfg.Connectors.Timeout.D()),
+		limit:    newLimiter(d, "login-ip", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow.D()),
+		lockout:  newLimiter(d, "login-account", cfg.Auth.LockoutThreshold, cfg.Auth.LockoutWindow.D()),
+		catch:    newLimiter(d, "catch-ip", 120, time.Minute),
+		sighting: newLimiter(d, "canary-ingest", 120, time.Minute),
 	}
 	s.rules.Store(&integration.Rules{})
 	s.ai = newAssistant(s)

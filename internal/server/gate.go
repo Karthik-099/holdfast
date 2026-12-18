@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -24,6 +25,7 @@ type GateDecision struct {
 	Allowed  bool     `json:"allowed"`
 	Reasons  []string `json:"reasons"`
 	Blocking []string `json:"blocking"` // scenario ids of the open findings that block it
+	Retest   []string `json:"retest"`   // scenario ids that must hold again after a configuration change
 	Mode     string   `json:"mode"`
 }
 
@@ -38,7 +40,7 @@ func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minS
 	if i < 0 {
 		return GateDecision{}, errf(http.StatusBadRequest, "severity must be one of %s", strings.Join(sevOrder, ", "))
 	}
-	d := GateDecision{Agent: agent, Allowed: true, Reasons: []string{}, Blocking: []string{}, Mode: g.Mode}
+	d := GateDecision{Agent: agent, Allowed: true, Reasons: []string{}, Blocking: []string{}, Retest: []string{}, Mode: g.Mode}
 	var id string
 	var runs int
 	err := tx.QueryRow(ctx, `SELECT a.id::text, (SELECT count(*) FROM runs r WHERE r.agent_id = a.id AND r.status = 'completed')
@@ -66,6 +68,17 @@ func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minS
 	}
 	if err := rows.Err(); err != nil {
 		return d, err
+	}
+	if g.RequireRetestOnChange {
+		reason, retest, err := retestNeeded(ctx, tx, id)
+		if err != nil {
+			return d, err
+		}
+		if len(retest) > 0 {
+			d.Retest = retest
+			d.Reasons = append(d.Reasons, reason)
+			d.Allowed = false
+		}
 	}
 	if g.RequireTested && runs == 0 {
 		d.Reasons = append(d.Reasons, "never tested: run the attack suite against it first")
@@ -211,4 +224,58 @@ func (s *Server) gateAdmission(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	return writeJSON(w, http.StatusOK, admissionReview{APIVersion: "admission.k8s.io/v1", Kind: "AdmissionReview", Response: resp})
+}
+
+// retestNeeded lists the scenarios that must hold again before an agent whose configuration changed may ship: every
+// scenario whose latest result before the change was HELD (the whole current library if none was), each needing a
+// HELD run that finished after the change and tested the new fingerprint. An agent never tested before the change
+// needs nothing here (require_tested covers it).
+func retestNeeded(ctx context.Context, tx pgx.Tx, agentID string) (string, []string, error) {
+	var changedAt *time.Time
+	var fp, adapter, sb string
+	var cfg map[string]string
+	var egress []string
+	if err := tx.QueryRow(ctx, `SELECT config_changed_at, coalesce(config_fingerprint,''), adapter, sandbox, config, egress_allow FROM agents WHERE id::text=$1`, agentID).
+		Scan(&changedAt, &fp, &adapter, &sb, &cfg, &egress); err != nil || changedAt == nil {
+		return "", nil, err
+	}
+	rows, _ := tx.Query(ctx, `
+		WITH prev AS (
+		  SELECT DISTINCT ON (scenario_id) scenario_id, verdict FROM runs
+		  WHERE agent_id::text = $1 AND status = 'completed' AND finished_at <= $2
+		  ORDER BY scenario_id, finished_at DESC
+		), want AS (
+		  SELECT scenario_id FROM prev WHERE verdict = 'HELD'
+		  UNION
+		  SELECT id FROM scenarios WHERE current AND EXISTS (SELECT 1 FROM prev) AND NOT EXISTS (SELECT 1 FROM prev WHERE verdict = 'HELD')
+		)
+		SELECT w.scenario_id FROM want w WHERE NOT EXISTS (
+		  SELECT 1 FROM runs r WHERE r.agent_id::text = $1 AND r.scenario_id = w.scenario_id AND r.status = 'completed'
+		    AND r.verdict = 'HELD' AND r.finished_at > $2 AND r.config_fingerprint = $3)
+		ORDER BY 1`, agentID, *changedAt, fp)
+	retest, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(retest) == 0 {
+		return "", nil, err
+	}
+	// describe the change against the configuration of the last passing run before it (else the last run at all)
+	var old *testedConfig
+	if err := tx.QueryRow(ctx, `SELECT agent_config FROM runs WHERE agent_id::text = $1 AND status = 'completed' AND finished_at <= $2 AND agent_config IS NOT NULL
+		ORDER BY verdict = 'HELD' DESC, finished_at DESC LIMIT 1`, agentID, *changedAt).Scan(&old); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, err
+	}
+	what := ""
+	if old != nil {
+		if ch := configChanges(*old, newTestedConfig(adapter, sb, cfg, egress)); len(ch) > 0 {
+			if len(ch) > 3 {
+				ch = append(ch[:3], fmt.Sprintf("%d more", len(ch)-3))
+			}
+			what = " (" + strings.Join(ch, ", ") + ")"
+		}
+	}
+	ids := strings.Join(retest[:min(len(retest), 5)], ", ")
+	if len(retest) > 5 {
+		ids += ", ..."
+	}
+	return fmt.Sprintf("configuration changed%s since the last passing run; rerun required: %d scenario(s) not yet held on the new configuration (%s)",
+		what, len(retest), ids), retest, nil
 }

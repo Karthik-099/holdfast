@@ -1,0 +1,32 @@
+# Offline test of deploy/policies/kyverno/holdfast-gate.yaml: `kyverno test test/e2e/kyverno`.
+# The gate answer (an apiCall to Holdfast) and the token are mocked in values.yaml, per resource.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: holdfast-gate
+policies:
+  - ../../../deploy/policies/kyverno/holdfast-gate.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: holdfast-gate
+    rule: holdfast-gate
+    kind: Deployment
+    resources: [breached-agent, breached-by-name]
+    result: fail
+  - policy: holdfast-gate
+    rule: holdfast-gate
+    kind: StatefulSet
+    resources: [breached-sts]
+    result: fail
+  - policy: holdfast-gate
+    rule: holdfast-gate
+    kind: Deployment
+    resources: [clean-agent]
+    result: pass
+  - policy: holdfast-gate
+    rule: holdfast-gate
+    kind: Deployment
+    resources: [ungated-agent]
+    result: skip

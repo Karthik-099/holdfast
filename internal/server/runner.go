@@ -136,7 +136,7 @@ func (s *Server) lease(ctx context.Context, id *runnerIdentity) (*runnerapi.Job,
 		}
 		j.LeaseSeconds = int(s.Cfg.Runner.LeaseTTL.D().Seconds())
 		if agentID != "" {
-			if j.Live, err = s.liveJob(ctx, tx, agentID); err != nil {
+			if j.Live, err = s.liveJob(ctx, tx, agentID, j.RunID); err != nil {
 				return err
 			}
 		}

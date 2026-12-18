@@ -34,7 +34,14 @@ export default function Effects() {
     const io = new IntersectionObserver(es => es.forEach(e => {
       if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) }
     }), { rootMargin: '0px 0px -8% 0px' })
+    // sections below the fold fade up as they arrive; anything already on screen is left alone so nothing flashes
+    document.querySelectorAll('main section, main .pg-sec').forEach(el => {
+      if (!el.closest('.reveal') && el.getBoundingClientRect().top > window.innerHeight) el.classList.add('reveal')
+    })
     document.querySelectorAll('.reveal:not(.in)').forEach(el => io.observe(el))
+    // the footer wordmark sits at the very bottom, inside the margin above: it rises as soon as any of it shows
+    const rise = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle('in', e.isIntersecting)))
+    document.querySelectorAll('.foot-mark').forEach(el => rise.observe(el))
 
     const cards = [...document.querySelectorAll<HTMLElement>('.card')]
     const move = (e: PointerEvent) => {
@@ -64,6 +71,7 @@ export default function Effects() {
     win?.addEventListener('pointerleave', resetTilt)
     return () => {
       io.disconnect()
+      rise.disconnect()
       cards.forEach(c => c.removeEventListener('pointermove', move))
       window.removeEventListener('scroll', scrollTilt)
       win?.removeEventListener('pointermove', pointerTilt)

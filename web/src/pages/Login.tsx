@@ -21,7 +21,7 @@ export default function Login() {
     const sso = q.get('sso_error')
     if (sso) {
       setError(sso)
-      window.history.replaceState(null, '', '/')
+      window.history.replaceState(null, '', window.location.pathname) // drop the query, keep the page
     }
   }, [setError])
 

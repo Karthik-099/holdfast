@@ -363,6 +363,9 @@ func TestEndToEnd(t *testing.T) {
 	if agents[0].Breached != 1 || agents[0].LastVerdict == nil {
 		t.Fatalf("agent stats: %+v", agents[0])
 	}
+	if live.ConfigFingerprint == nil || agents[0].ConfigFingerprint == nil || *live.ConfigFingerprint != *agents[0].ConfigFingerprint {
+		t.Fatalf("the leased run must record the agent configuration it tested: run %v agent %v", live.ConfigFingerprint, agents[0].ConfigFingerprint)
+	}
 	var paths []AttackPath
 	admin.must("GET", "/api/v1/attack-paths", nil, &paths)
 

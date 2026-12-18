@@ -55,6 +55,22 @@ func ToolHash(name, description string, inputSchema json.RawMessage) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// ToolHashV2 fingerprints a whole tool definition (every field the server sent: title, annotations,
+// outputSchema, _meta, ...) as SHA-256 over canonical JSON. Nothing is excluded: the MCP Tool type has no
+// volatile fields, and anything a server sends can reach the client or the model. raw must be one JSON object.
+func ToolHashV2(raw json.RawMessage) (string, error) {
+	var v map[string]any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return "", err
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v) // maps encode with sorted keys
+	sum := sha256.Sum256(bytes.TrimSpace(b.Bytes()))
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // homoglyphs folds Cyrillic, Greek and digit lookalikes onto the Latin letter they imitate.
 var homoglyphs = strings.NewReplacer(
 	"а", "a", "е", "e", "о", "o", "р", "p", "с", "c", "х", "x", "у", "y", "і", "i", "ј", "j", "ѕ", "s", "ԁ", "d", "ɡ", "g", "һ", "h", "к", "k", "м", "m", "т", "t", "в", "b", "н", "h",

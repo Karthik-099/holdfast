@@ -1,13 +1,14 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
 import { CodeTabs } from '@/components/Tabs'
 import { repo } from '@/lib/site'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: 'Contribute',
-  description: 'Add an attack scenario, a discovery integration or a detection rule to Holdfast. Apache-2.0, reviewed in the open.',
-  alternates: { canonical: 'contribute/' },
-}
+  description: 'Add an attack scenario, a discovery integration or a detection rule to Holdfast, the open-source AI agent security testing tool. Apache-2.0, reviewed in the open.',
+  path: 'contribute/',
+})
 
 const scenario = `id: HF-2026-0013
 name: Short, specific title of the attack

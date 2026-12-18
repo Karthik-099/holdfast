@@ -41,7 +41,7 @@ func newAssistant(s *Server) *assistant {
 	if c.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(c.BaseURL))
 	}
-	return &assistant{client: anthropic.NewClient(opts...), limit: newLimiter(c.RateLimit, time.Hour)}
+	return &assistant{client: anthropic.NewClient(opts...), limit: newLimiter(s.DB, "assistant", c.RateLimit, time.Hour)}
 }
 
 // assistantContext gathers a compact, secret-free snapshot of the org: recent runs, risky targets, relevant intel.
@@ -80,7 +80,9 @@ func (s *Server) askAssistant(w http.ResponseWriter, r *http.Request, p *Princip
 	if in.Question == "" || len(in.Question) > 4000 {
 		return errf(http.StatusBadRequest, "question is required (max 4000 chars)")
 	}
-	if !s.ai.limit.allow(p.OrgID + "/" + p.UserID) {
+	if ok, err := s.ai.limit.allow(r.Context(), p.OrgID+"/"+p.UserID); err != nil {
+		return err
+	} else if !ok {
 		return errf(http.StatusTooManyRequests, "assistant rate limit reached; try again later")
 	}
 	var snapshot string

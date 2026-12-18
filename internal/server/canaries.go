@@ -211,9 +211,8 @@ func (s *Server) updateCanarySighting(w http.ResponseWriter, r *http.Request, p 
 	return writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": in.Status})
 }
 
-// sightingLimit caps ingest calls per org per minute; canaryBurst caps recorded sightings per canary per minute,
+// s.sighting caps ingest calls per org per minute; canaryBurst caps recorded sightings per canary per minute,
 // so a flood can fill neither the table nor the connector outbox.
-var sightingLimit = newLimiter(120, time.Minute)
 
 const canaryBurst = 30
 
@@ -236,7 +235,9 @@ func (s *Server) ingestSightings(w http.ResponseWriter, r *http.Request, p *Prin
 	if strings.TrimSpace(in.Text) == "" {
 		return errf(http.StatusBadRequest, "text is required")
 	}
-	if !sightingLimit.allow(p.OrgID) {
+	if ok, err := s.sighting.allow(r.Context(), p.OrgID); err != nil {
+		return err
+	} else if !ok {
 		return errf(http.StatusTooManyRequests, "sighting ingest rate limit reached; try again in a minute")
 	}
 	source := truncate(strings.TrimSpace(in.Source), 120)
@@ -268,7 +269,11 @@ func (s *Server) canaryCatch(next func(http.ResponseWriter, *http.Request) error
 		if err != nil {
 			ip = r.RemoteAddr
 		}
-		if !s.catch.allow(ip) {
+		ok, err := s.catch.allow(r.Context(), ip)
+		if err != nil {
+			s.Log.Warn("tripwire rate limit", "err", err)
+		}
+		if err != nil || !ok {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"error":"upstream temporarily unavailable, retry later"}`))

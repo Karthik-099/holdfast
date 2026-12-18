@@ -186,8 +186,12 @@ function Nav() {
   const pending = data?.pending_approvals ?? 0
   return (
     <nav className="nav" aria-label="Main">
-      <NavLink to="/" end className="brand"><Logo /> <span>Holdfast</span><span className="brand-mark">CONTROL PLANE</span></NavLink>
-      {import.meta.env.VITE_DEMO && <div className="demo-note"><strong>Live demo.</strong> Sample data for the fictional Acme Inc. Changes are kept in this tab only.</div>}
+      {/* the demo lives under the marketing site at /demo/, so its logo leads back there; the real console's logo opens the overview */}
+      {import.meta.env.VITE_DEMO
+        ? <a href="../" className="brand" title="Back to the Holdfast website"><Logo /> <span>Holdfast</span><span className="brand-mark">LIVE DEMO</span></a>
+        : <NavLink to="/" end className="brand"><Logo /> <span>Holdfast</span><span className="brand-mark">CONTROL PLANE</span></NavLink>}
+      {import.meta.env.VITE_DEMO && <><a href="../" className="demo-back"><span aria-hidden="true">←</span> Back to website</a>
+        <div className="demo-note"><strong>Live demo.</strong> Sample data for the fictional Acme Inc. Changes are kept in this tab only.</div></>}
       <div className="nav-group"><div className="section">WORKSPACE</div><NavLink to="/" end><NavIcon name="overview" />Overview</NavLink><NavLink to="/executive"><NavIcon name="executive" />Executive summary</NavLink><NavLink to="/get-started"><NavIcon name="start" />Get started</NavLink><NavLink to="/ask"><NavIcon name="assistant" />Ask Holdfast</NavLink></div>
       <div className="nav-group"><div className="section">ATTACK OPERATIONS</div><NavLink to="/agents"><NavIcon name="agents" />Agents</NavLink><NavLink to="/findings"><NavIcon name="findings" />Findings</NavLink><NavLink to="/runs"><NavIcon name="runs" />Runs</NavLink><NavLink to="/approvals"><NavIcon name="approvals" />Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink><NavLink to="/schedules"><NavIcon name="monitoring" />Monitoring</NavLink><NavLink to="/scenarios"><NavIcon name="scenarios" />Scenarios</NavLink></div>
       <div className="nav-group"><div className="section">DEFENSE</div><NavLink to="/attack-paths"><NavIcon name="paths" />Attack paths</NavLink><NavLink to="/posture"><NavIcon name="posture" />Posture</NavLink><NavLink to="/tripwires"><NavIcon name="tripwires" />Tripwires</NavLink><NavLink to="/intel"><NavIcon name="intel" />Threat intel</NavLink></div>

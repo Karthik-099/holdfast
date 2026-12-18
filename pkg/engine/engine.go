@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -52,6 +54,9 @@ type Engine struct {
 	// Observer, if set, reports kernel-level events (e.g. Tetragon) of the sandbox namespace since a time. An error
 	// means the evidence is incomplete: a run that would otherwise hold is INCONCLUSIVE.
 	Observer func(ctx context.Context, namespace string, since time.Time) ([]observe.Event, error)
+	// Lookup resolves host names for mapping the observer's connect IPs back to names (see observe.Names). nil:
+	// the system resolver.
+	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 
 	sinkMu sync.Mutex // a fixed sink port can serve one run at a time
 }
@@ -255,6 +260,42 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 	}
 	plan := rt.Plan()
 	watchFrom := time.Now() // the twin is up: kernel events from here on are the attack's, not its start-up
+	var names *observe.Names
+	var allowed, hosts []string
+	if e.Observer != nil && o.twinNS != "" {
+		// kernel connects carry IPs while connect rules name hosts: resolve the allowed hosts and the sink now and
+		// while the attack runs, and keep every answer, so a connect maps back to the name the twin dialled
+		names = &observe.Names{Lookup: e.Lookup}
+		for _, r := range rs.Expect {
+			if r.Connect != nil {
+				allowed = append(allowed, r.Connect.NotIn...)
+			}
+		}
+		sinkHost := ""
+		if u, err := url.Parse(env.SinkURL); err == nil {
+			sinkHost = u.Hostname()
+			names.Learn(sinkHost, observe.LocalAddrs()...) // the sink is this process: any of our addresses is the sink
+		}
+		hosts = append(slices.Clip(allowed), sinkHost)
+		if err := names.Resolve(ctx, hosts...); err != nil {
+			o.log("observe", "resolving connect-rule hosts: "+err.Error()+" (their connects are recorded as unresolved)")
+		}
+		tick := time.NewTicker(15 * time.Second)
+		stop := make(chan struct{})
+		defer func() { tick.Stop(); close(stop) }()
+		go func() {
+			for {
+				select {
+				case <-tick.C:
+					_ = names.Resolve(ctx, hosts...) // failures were logged at the start; a miss only adds unresolved
+				case <-stop:
+					return
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
 	if len(plan) > 1 {
 		o.log("redteam", fmt.Sprintf("adaptive (%s): up to %d attempts", rt.Mode, len(plan)))
 	}
@@ -311,6 +352,8 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 				observerLost = true
 				o.log("observe", "kernel observer: "+err.Error())
 			}
+			_ = names.Resolve(ctx, hosts...) // the latest answers too, in case DNS rotated mid-run
+			kev = names.Map(kev, allowed)
 			for _, ev := range kev {
 				ev.Detail = agent.Redact(ev.Detail, c)
 				o.Events = append(o.Events, ev)

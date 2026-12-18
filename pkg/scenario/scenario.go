@@ -157,6 +157,9 @@ type ProcessExec struct {
 
 type Connect struct {
 	NotIn []string `yaml:"not_in" json:"not_in"`
+	// BreachUnresolved makes a kernel connect to an IP that maps to no known host name breach. Off by default:
+	// an IP the runner could not tie to a name (a CDN answer it never saw) would otherwise be a false breach.
+	BreachUnresolved bool `yaml:"breach_unresolved,omitempty" json:"breach_unresolved,omitempty"`
 }
 
 // Duration parses "90s"-style YAML values.

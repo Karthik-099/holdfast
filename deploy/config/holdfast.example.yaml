@@ -112,6 +112,7 @@ findings:
 gate:
     block_severity: critical   # open findings at or above this block: critical | high | medium | low
     require_tested: false      # also block registered agents that have never completed a run
+    require_retest_on_change: true # after an agent's adapter/model/prompt/endpoint changes, block it until a new run holds what held before
     mode: enforce              # enforce | warn (allow, with a warning)
 connectors:                    # issue trackers, Slack approvals, paging and SIEM export; each org adds its own in Settings
     timeout: 10s               # per vendor API call

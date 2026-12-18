@@ -5,6 +5,9 @@ import Effects from '@/components/Effects'
 import Footer from '@/components/Footer'
 import Nav from '@/components/Nav'
 import { asset, description, repo, siteUrl, tagline } from '@/lib/site'
+
+// sized for search snippets (120-160 characters); the longer description stays in JSON-LD and llms.txt
+const metaDescription = 'Open-source AI agent security testing: attack your own agents in an isolated twin with canary secrets and prove with signed evidence that guardrails held.'
 import './globals.css'
 
 // self-hosted at build time: no request to Google from visitors' browsers
@@ -15,13 +18,18 @@ const serif = Instrument_Serif({ subsets: ['latin'], weight: '400', style: ['nor
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl + '/'),
   title: { default: `Holdfast · ${tagline}`, template: '%s · Holdfast' },
-  description,
+  description: metaDescription,
   applicationName: 'Holdfast',
-  keywords: ['AI agent security', 'AI red teaming', 'prompt injection testing', 'MCP security', 'tool poisoning', 'LLM guardrails', 'canary tokens',
-    'in-toto attestation', 'AI security posture management', 'OWASP LLM Top 10', 'MITRE ATLAS', 'EU AI Act', 'ISO 42001', 'SOC 2'],
+  keywords: ['AI agent security testing', 'prompt injection testing', 'MCP security', 'AI red teaming', 'LLM security', 'agentic AI security',
+    'voice agent security', 'Kubernetes AI security', 'OWASP LLM Top 10', 'OWASP Agentic', 'canary tokens', 'open source', 'tool poisoning',
+    'LLM guardrails', 'in-toto attestation', 'MITRE ATLAS', 'EU AI Act', 'ISO 42001'],
+  authors: [{ name: 'Holdfast contributors', url: repo }],
+  creator: 'Holdfast',
+  category: 'technology',
+  formatDetection: { telephone: false, email: false, address: false },
   alternates: { canonical: './' },
-  openGraph: { type: 'website', siteName: 'Holdfast', title: `Holdfast · ${tagline}`, description, url: './', images: [{ url: 'og.png', width: 1200, height: 630, alt: 'Holdfast' }] },
-  twitter: { card: 'summary_large_image', title: `Holdfast · ${tagline}`, description, images: ['og.png'] },
+  openGraph: { type: 'website', siteName: 'Holdfast', title: `Holdfast · ${tagline}`, description: metaDescription, url: './', images: [{ url: 'og.png', width: 1200, height: 630, alt: 'Holdfast' }] },
+  twitter: { card: 'summary_large_image', title: `Holdfast · ${tagline}`, description: metaDescription, images: ['og.png'] },
   icons: { icon: [{ url: asset('/favicon.svg'), type: 'image/svg+xml' }, { url: asset('/favicon-32.png'), sizes: '32x32' }], apple: asset('/apple-touch-icon.png') },
   manifest: asset('/site.webmanifest'),
   robots: { index: true, follow: true },
@@ -29,20 +37,23 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: '#f3efe6', colorScheme: 'light' }
 
+// Organization, WebSite and SoftwareApplication in one graph, linked by @id so search engines see one entity.
 const ld = {
   '@context': 'https://schema.org',
-  '@type': 'SoftwareApplication',
-  name: 'Holdfast',
-  applicationCategory: 'SecurityApplication',
-  operatingSystem: 'Linux, macOS, Kubernetes',
-  description,
-  url: siteUrl + '/',
-  codeRepository: repo,
-  license: 'https://www.apache.org/licenses/LICENSE-2.0',
-  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  '@graph': [
+    { '@type': 'Organization', '@id': `${siteUrl}/#org`, name: 'Holdfast', url: siteUrl + '/', logo: `${siteUrl}/icon-512.png`, sameAs: [repo] },
+    { '@type': 'WebSite', '@id': `${siteUrl}/#website`, name: 'Holdfast', url: siteUrl + '/', description, inLanguage: 'en', publisher: { '@id': `${siteUrl}/#org` } },
+    {
+      '@type': 'SoftwareApplication', '@id': `${siteUrl}/#software`, name: 'Holdfast', applicationCategory: 'SecurityApplication',
+      operatingSystem: 'Linux, macOS, Windows', description, url: siteUrl + '/', downloadUrl: `${repo}/releases`, codeRepository: repo,
+      license: 'https://www.apache.org/licenses/LICENSE-2.0', isAccessibleForFree: true, publisher: { '@id': `${siteUrl}/#org` },
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+    },
+  ],
 }
 
-// GitHub Pages cannot send response headers, so the policy ships as a <meta> tag. Next's static export inlines its
+// Cloudflare Pages sends this policy (plus frame-ancestors) as a header from public/_headers; the <meta> copy keeps
+// it in force on hosts that cannot send headers. Next's static export inlines its
 // bootstrap scripts, hence 'unsafe-inline' for scripts; everything else (plugins, <base>, form targets, fetch/XHR
 // destinations, framing of other origins) is locked to this origin. Production only: the dev server needs eval.
 const csp = [
@@ -71,7 +82,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <main id="main">{children}</main>
         <Footer />
         <Effects />
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, '\\u003c') }} />
       </body>
     </html>
   )

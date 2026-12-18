@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,10 +9,11 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Karthik-099/holdfast/internal/db"
 )
 
 type Role string
@@ -93,7 +95,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return errf(http.StatusForbidden, "password sign-in is disabled; use single sign-on")
 	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !s.limit.allow(ip) {
+	if ok, err := s.limit.allow(r.Context(), ip); err != nil {
+		return err
+	} else if !ok {
 		return errf(http.StatusTooManyRequests, "too many login attempts, try again in a minute")
 	}
 	var in struct{ Email, Password string }
@@ -102,7 +106,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	// per-account lockout, counted for unknown emails too so it reveals nothing about which accounts exist
-	if s.lockout.blocked(email) {
+	if locked, err := s.lockout.blocked(r.Context(), email); err != nil {
+		return err
+	} else if locked {
 		return errf(http.StatusTooManyRequests, "too many failed sign-ins for this account; try again later")
 	}
 	var userID, orgID, hash string
@@ -113,7 +119,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		checkPassword(dummyHash, in.Password) // equalise timing for unknown emails
-		s.lockout.allow(email)
+		if _, err := s.lockout.allow(r.Context(), email); err != nil {
+			return err
+		}
 		return errf(http.StatusUnauthorized, "invalid email or password")
 	}
 	if err != nil {
@@ -121,12 +129,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	ok, rehash := checkPassword(hash, in.Password)
 	if disabled || !ok {
-		if !s.lockout.allow(email) {
+		if ok, err := s.lockout.allow(r.Context(), email); err != nil {
+			return err
+		} else if !ok {
 			s.Log.Warn("account locked after failed sign-ins", "user", userID, "ip", ip)
 		}
 		return errf(http.StatusUnauthorized, "invalid email or password")
 	}
-	s.lockout.reset(email)
+	if err := s.lockout.reset(r.Context(), email); err != nil {
+		return err
+	}
 	if rehash { // transparent upgrade of bcrypt (or weaker Argon2id) hashes
 		if err := s.DB.InOrg(r.Context(), orgID, func(tx pgx.Tx) error {
 			_, err := tx.Exec(r.Context(), `UPDATE users SET password_hash=$2 WHERE id=$1 AND password_hash=$3`, userID, argonHash(in.Password), hash)
@@ -179,50 +191,44 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, p *Principal) error 
 	return writeJSON(w, http.StatusOK, p)
 }
 
-// limiter is a fixed-window per-key rate limit.
-// shortcut: in-memory, so limits are per replica; move to Postgres or Redis if brute force across replicas matters.
+// limiter is a fixed-window per-key rate limit shared by every replica through Postgres (rate_counters). Each
+// check is one atomic statement, so concurrent attempts on any replica count against the same window.
 type limiter struct {
-	mu     sync.Mutex
+	db     *db.DB
+	name   string // namespaces keys, so limiters never share a counter
 	max    int
 	window time.Duration
-	seen   map[string]*bucket
 }
 
-type bucket struct {
-	n     int
-	start time.Time
+func newLimiter(d *db.DB, name string, max int, window time.Duration) *limiter {
+	return &limiter{db: d, name: name, max: max, window: window}
 }
 
-func newLimiter(max int, window time.Duration) *limiter {
-	return &limiter{max: max, window: window, seen: map[string]*bucket{}}
+func (l *limiter) key(k string) []byte {
+	h := sha256.Sum256([]byte(l.name + "\x00" + k)) // bounded size, and no raw emails or IPs at rest
+	return h[:]
 }
 
-func (l *limiter) allow(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	b := l.seen[key]
-	if b == nil || now.Sub(b.start) > l.window {
-		if len(l.seen) > 10000 { // bound memory under a spray of IPs
-			l.seen = map[string]*bucket{}
-		}
-		l.seen[key] = &bucket{1, now}
-		return true
-	}
-	b.n++
-	return b.n <= l.max
+// allow counts one hit and reports whether key is still within its window's budget.
+func (l *limiter) allow(ctx context.Context, key string) (bool, error) {
+	var n int
+	err := l.db.Pool.QueryRow(ctx, `INSERT INTO rate_counters AS c (key, count, expires_at) VALUES ($1, 1, clock_timestamp() + $2 * interval '1 millisecond')
+		ON CONFLICT (key) DO UPDATE SET
+		  count = CASE WHEN c.expires_at <= clock_timestamp() THEN 1 ELSE c.count + 1 END,
+		  expires_at = CASE WHEN c.expires_at <= clock_timestamp() THEN EXCLUDED.expires_at ELSE c.expires_at END
+		RETURNING count`, l.key(key), l.window.Milliseconds()).Scan(&n)
+	return n <= l.max, err
 }
 
 // blocked reports whether key has used up its window, without counting this call.
-func (l *limiter) blocked(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b := l.seen[key]
-	return b != nil && time.Since(b.start) <= l.window && b.n >= l.max
+func (l *limiter) blocked(ctx context.Context, key string) (bool, error) {
+	var b bool
+	err := l.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM rate_counters WHERE key=$1 AND expires_at > clock_timestamp() AND count >= $2)`,
+		l.key(key), l.max).Scan(&b)
+	return b, err
 }
 
-func (l *limiter) reset(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.seen, key)
+func (l *limiter) reset(ctx context.Context, key string) error {
+	_, err := l.db.Pool.Exec(ctx, `DELETE FROM rate_counters WHERE key=$1`, l.key(key))
+	return err
 }

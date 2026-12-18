@@ -57,7 +57,8 @@ type msg struct {
 
 type pin struct {
 	SHA256      string `json:"sha256"`
-	Description string `json:"description"` // what was approved, for review in the file
+	Version     int    `json:"version,omitempty"` // hash version: absent or 1 = ToolHash, 2 = ToolHashV2
+	Description string `json:"description"`       // what was approved, for review in the file
 	PinnedAt    string `json:"pinned_at"`
 }
 
@@ -95,7 +96,8 @@ func (g *Guard) LoadPins() error {
 }
 
 func (g *Guard) savePins() error {
-	b, _ := json.MarshalIndent(pinFile{Comment: "Holdfast guard tool pins: SHA-256 of canonical {name, description, inputSchema}. " +
+	b, _ := json.MarshalIndent(pinFile{Comment: "Holdfast guard tool pins: SHA-256 of the canonical tool definition (version 2: every field; " +
+		"version 1: name, description, inputSchema). " +
 		"Review changes before re-pinning with --pin-update.", Tools: g.pins}, "", "  ")
 	// a fresh, unpredictable temp file: a planted "<pin>.tmp" symlink cannot redirect the write
 	f, err := os.CreateTemp(filepath.Dir(g.PinFile), ".pins-*.tmp")
@@ -114,16 +116,28 @@ func (g *Guard) savePins() error {
 }
 
 // checkPin compares a listed tool with its pin; it returns a reason to hide the tool, or "". Caller holds mu.
-func (g *Guard) checkPin(name, desc, hash string) (reason string, changed bool) {
+// hashV1 is mcp.ToolHash, hashV2 mcp.ToolHashV2; a pin is checked with the version it was made with.
+func (g *Guard) checkPin(name, desc, hashV1, hashV2 string) (reason string, changed bool) {
 	if g.PinFile == "" {
 		return "", false
 	}
 	old, ok := g.pins[name]
+	hash := hashV2
+	if ok && old.Version < 2 {
+		hash = hashV1
+	}
 	if ok && old.SHA256 == hash {
-		return "", false
+		if old.Version >= 2 {
+			return "", false
+		}
+		// v1 pin still matches: upgrade it. This approves only fields v1 never checked and already passed,
+		// and from now on a change to them (annotations, title, outputSchema, _meta) is caught.
+		g.pins[name] = pin{SHA256: hashV2, Version: 2, Description: old.Description, PinnedAt: old.PinnedAt}
+		g.audit("tool.pin_upgraded", map[string]any{"tool": name, "old_sha256": old.SHA256, "sha256": hashV2, "version": 2})
+		return "", true
 	}
 	if !ok && g.recording {
-		g.pins[name] = pin{SHA256: hash, Description: desc, PinnedAt: time.Now().UTC().Format(time.RFC3339)}
+		g.pins[name] = pin{SHA256: hash, Version: 2, Description: desc, PinnedAt: time.Now().UTC().Format(time.RFC3339)}
 		g.audit("tool.pinned", map[string]any{"tool": name, "sha256": hash})
 		return "", true
 	}
@@ -445,7 +459,8 @@ func (g *Guard) filterList(m *msg, line []byte) []byte {
 		name, _ := t["name"].(string)
 		desc, _ := t["description"].(string)
 		schema, _ := json.Marshal(t["inputSchema"])
-		pinReason, pinned := g.checkPin(name, desc, mcp.ToolHash(name, desc, schema))
+		hashV2, _ := mcp.ToolHashV2(raw) // raw is a JSON object: object() checked it
+		pinReason, pinned := g.checkPin(name, desc, mcp.ToolHash(name, desc, schema), hashV2)
 		newPins = newPins || pinned
 		// a client may show the model more than the description: title, annotations, output schema
 		extra, _ := json.Marshal([]any{t["title"], t["annotations"], t["outputSchema"]})

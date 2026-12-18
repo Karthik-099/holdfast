@@ -27,7 +27,6 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/providers"
-	"github.com/Karthik-099/holdfast/pkg/observe"
 	"github.com/Karthik-099/holdfast/pkg/observe/tetragon"
 	_ "github.com/Karthik-099/holdfast/pkg/sandbox/providers"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
@@ -69,8 +68,8 @@ func New(ctx context.Context, cfg *config.Runner, log *slog.Logger) (*Runner, er
 	}
 	r.engine = &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: r.creds.ClusterName, SinkAddr: cfg.SinkAddr, SinkURL: cfg.SinkURL, DNSAddr: cfg.DNSAddr, DNSZone: cfg.DNSZone}
 	if t := cfg.Tetragon; t.ExportPath != "" || t.Namespace != "" {
-		// kernel connects name IPs while connect rules name hosts: merging them would breach every allowed call
-		src := &tetragon.Source{ExportPath: t.ExportPath, Namespace: t.Namespace, Kinds: []observe.Kind{observe.Exec, observe.FileOpen}}
+		// connects carry IPs; the engine maps them back to host names (observe.Names) before judging
+		src := &tetragon.Source{ExportPath: t.ExportPath, Namespace: t.Namespace, HubblePath: t.HubbleExport}
 		r.engine.Observer = src.Observe
 		log.Info("tetragon kernel observer on", "export_path", t.ExportPath, "namespace", t.Namespace)
 	}

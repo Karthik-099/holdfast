@@ -1,0 +1,198 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Karthik-099/holdfast/internal/config"
+)
+
+// twoReplicas starts two servers on one database, as two replicas behind a load balancer would run.
+func twoReplicas(t *testing.T) (a, b *Server, urls [2]string) {
+	d := testDB(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var srv [2]*Server
+	for i := range srv {
+		cfg := testConfig()
+		cfg.Auth.LoginRateLimit = 7
+		s, err := New(d, log, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(s.Handler())
+		t.Cleanup(ts.Close)
+		srv[i], urls[i] = s, ts.URL
+	}
+	return srv[0], srv[1], urls
+}
+
+func TestLoginRateLimitSharedAcrossReplicas(t *testing.T) {
+	_, _, urls := twoReplicas(t)
+	var wg sync.WaitGroup
+	var passed, limited atomic.Int32
+	for i := 0; i < 30; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// a different unknown account each time, so only the per-IP limit can refuse
+			body := fmt.Sprintf(`{"email":"nobody%d@acme.test","password":"wrong-password!"}`, i)
+			resp, err := http.Post(urls[i%2]+"/api/v1/auth/login", "application/json", strings.NewReader(body))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			resp.Body.Close()
+			switch resp.StatusCode {
+			case http.StatusUnauthorized:
+				passed.Add(1)
+			case http.StatusTooManyRequests:
+				limited.Add(1)
+			default:
+				t.Errorf("status %d", resp.StatusCode)
+			}
+		}()
+	}
+	wg.Wait()
+	if passed.Load() != 7 || limited.Load() != 23 {
+		t.Fatalf("both replicas together let %d attempts through (%d limited), want exactly 7", passed.Load(), limited.Load())
+	}
+}
+
+func TestLimiterAcrossReplicas(t *testing.T) {
+	ctx := context.Background()
+	a, b, _ := twoReplicas(t)
+	la, lb := newLimiter(a.DB, "login-account", 5, 300*time.Millisecond), newLimiter(b.DB, "login-account", 5, 300*time.Millisecond)
+	var wg sync.WaitGroup
+	var ok atomic.Int32
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l := la
+			if i%2 == 1 {
+				l = lb
+			}
+			allowed, err := l.allow(ctx, "ann@acme.test")
+			if err != nil {
+				t.Error(err)
+			}
+			if allowed {
+				ok.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok.Load() != 5 {
+		t.Fatalf("allowed %d of 40 across two replicas, want 5", ok.Load())
+	}
+	if blocked, _ := lb.blocked(ctx, "ann@acme.test"); !blocked {
+		t.Fatal("the other replica must see the key as blocked")
+	}
+	if blocked, _ := la.blocked(ctx, "bob@acme.test"); blocked {
+		t.Fatal("an unrelated key is blocked")
+	}
+	if blocked, _ := newLimiter(a.DB, "catch-ip", 5, time.Minute).blocked(ctx, "ann@acme.test"); blocked {
+		t.Fatal("limiters with different names must not share counters")
+	}
+	if err := la.reset(ctx, "ann@acme.test"); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := lb.blocked(ctx, "ann@acme.test"); blocked {
+		t.Fatal("reset on one replica must clear the key for all")
+	}
+	for i := 0; i < 5; i++ {
+		_, _ = la.allow(ctx, "ann@acme.test")
+	}
+	time.Sleep(350 * time.Millisecond) // the window ends
+	if allowed, err := lb.allow(ctx, "ann@acme.test"); err != nil || !allowed {
+		t.Fatalf("a new window must start after the old one expires: %v %v", allowed, err)
+	}
+	if err := a.pruneLimits(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSlackReplayAcrossReplicas(t *testing.T) {
+	ctx := context.Background()
+	a, b, _ := twoReplicas(t)
+	var wg sync.WaitGroup
+	var firsts atomic.Int32
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := a
+			if i%2 == 1 {
+				s = b
+			}
+			first, err := s.firstSeen(ctx, "conn:v0=abc", 200*time.Millisecond)
+			if err != nil {
+				t.Error(err)
+			}
+			if first {
+				firsts.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if firsts.Load() != 1 {
+		t.Fatalf("signature accepted %d times across two replicas, want once", firsts.Load())
+	}
+	if first, _ := b.firstSeen(ctx, "conn:v0=other", time.Minute); !first {
+		t.Fatal("a different signature must be accepted")
+	}
+	time.Sleep(250 * time.Millisecond)
+	if err := a.pruneLimits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if first, _ := b.firstSeen(ctx, "conn:v0=abc", time.Minute); !first {
+		t.Fatal("an expired entry must not block forever")
+	}
+	if first, _ := a.firstSeen(ctx, "conn:v0=other", time.Minute); first {
+		t.Fatal("pruning must keep live entries")
+	}
+}
+
+// Replicas starting together on an empty database must create exactly one org.
+func TestBootstrapConcurrentReplicas(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for range 4 {
+		cfg := testConfig()
+		cfg.Bootstrap = config.Bootstrap{OrgName: "Acme", AdminEmail: "admin@acme.test", AdminPassword: adminPW}
+		s, err := New(d, log, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() { defer wg.Done(); errs <- s.RunBootstrap(ctx) }()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err := d.AsSystem(ctx, func(tx pgx.Tx) error { return tx.QueryRow(ctx, `SELECT count(*) FROM orgs`).Scan(&n) }); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("orgs = %d, want 1", n)
+	}
+}

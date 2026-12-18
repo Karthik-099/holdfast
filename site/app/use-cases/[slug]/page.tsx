@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { scenarios, sevClass } from '@/lib/scenarios'
@@ -11,8 +12,7 @@ export const generateStaticParams = () => useCases.map(u => ({ slug: u.slug }))
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const u = useCase((await params).slug)
-  if (!u) return {}
-  return { title: u.title, description: u.description, alternates: { canonical: `use-cases/${u.slug}/` }, openGraph: { title: u.title, description: u.description, url: `use-cases/${u.slug}/` } }
+  return u ? pageMeta({ title: u.title, description: u.description, path: `use-cases/${u.slug}/` }) : {}
 }
 
 const fill = (s: string) => s.replaceAll('{repoSlug}', repoSlug).replaceAll('{chart}', chart)

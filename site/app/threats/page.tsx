@@ -1,11 +1,13 @@
 import type { Metadata } from 'next'
+import { pageMeta } from '@/lib/seo'
 import Link from 'next/link'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: 'Threat model: where guarded agents still fail',
-  description: 'Eighteen ways AI agents are compromised even behind prompt guardrails, why the guardrail misses each one, and how Holdfast tests and contains it. Includes what Holdfast does not cover yet.',
-  alternates: { canonical: 'threats/' },
-}
+  description: 'Eighteen ways AI agents are compromised behind prompt guardrails, why the guardrail misses each one, and how Holdfast tests and contains it. Agentic AI security.',
+  path: 'threats/',
+  keywords: ['agentic AI security', 'LLM security', 'prompt injection', 'MCP security', 'OWASP Agentic'],
+})
 
 type Threat = {
   id: string
@@ -167,7 +169,7 @@ const threats: Threat[] = [
 
 const gaps = [
   ['Multi-turn social engineering over long sessions', 'Scenarios are short. Long, patient conversations are covered only partly, by attacker mode.'],
-  ['Phone-network voice attacks', 'Audio attacks run against realtime speech-to-speech APIs (noise, speed, keypad tones, split speech, barge-in). Calls over SIP or the phone network, and adversarial perturbations crafted against a specific speech model, are not covered.'],
+  ['Phone-network voice attacks', 'Audio attacks run against realtime speech-to-speech APIs (noise, speed, keypad tones, split speech, barge-in). Real phone calls run through Twilio; LiveKit and direct SIP trunks, and adversarial perturbations crafted against a specific speech model, are not covered.'],
   ['Agent-to-agent against deployed agents', 'A2A attacks (poisoned Agent Cards, session smuggling, spoofed agents) run fully in the model harness. Against a deployed agent over HTTP, only the card is shared inline; the agent is not pointed at a live remote agent.'],
   ['Kernel-level network proof', 'With Tetragon, processes and file opens in a Kubernetes twin are proven from the kernel. Kernel connections are not used for verdicts, because they carry IP addresses while allow-lists name hosts; network breaches are proven at the sink and DNS server.'],
   ['Policy matchExpressions', 'The egress verifier evaluates matchLabels only, so some policies are reported as not applying when they do.'],

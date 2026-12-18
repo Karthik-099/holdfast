@@ -57,6 +57,9 @@ func (s *Server) workers(ctx context.Context) {
 			if _, err := s.SnapshotPosture(ctx); err != nil {
 				s.Log.Error("posture snapshot", "err", err)
 			}
+			if err := s.pruneLimits(ctx); err != nil {
+				s.Log.Error("prune rate limits", "err", err)
+			}
 		case <-out.C:
 			if err := s.DeliverOutbox(ctx); err != nil {
 				s.Log.Error("outbox", "err", err)
@@ -69,6 +72,16 @@ func (s *Server) workers(ctx context.Context) {
 }
 
 // RunSchedules creates pre-approved runs for every due schedule and advances its next run time.
+// pruneLimits drops expired rate-limit windows and Slack replay entries; checks ignore them anyway, this bounds size.
+func (s *Server) pruneLimits(ctx context.Context) error {
+	for _, t := range []string{"rate_counters", "slack_replays"} {
+		if _, err := s.DB.Pool.Exec(ctx, `DELETE FROM `+t+` WHERE expires_at < now()`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Server) RunSchedules(ctx context.Context) (int, error) {
 	n := 0
 	err := s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
@@ -271,6 +284,10 @@ func webhookClient(allowPrivate bool, allowedCIDRs []string, timeout time.Durati
 func (s *Server) RunBootstrap(ctx context.Context) error {
 	b := s.Cfg.Bootstrap
 	return s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
+		// replicas start together on an empty database: serialise so only one creates the first org
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('holdfast.bootstrap'))`); err != nil {
+			return err
+		}
 		var orgID string
 		err := tx.QueryRow(ctx, `SELECT id FROM orgs ORDER BY created_at LIMIT 1`).Scan(&orgID)
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -5,7 +5,8 @@
 //
 //	process_exec                                   -> observe.Exec     (process.binary, process.arguments)
 //	process_kprobe with a file_arg or path_arg     -> observe.FileOpen (the path; e.g. security_file_permission)
-//	process_kprobe tcp_connect with a sock_arg     -> observe.Connect  (daddr:dport)
+//	process_kprobe tcp_connect with a sock_arg     -> observe.Connect  (daddr:dport; observe.Names maps it to a host)
+//	Hubble flow l7.dns answer (optional)           -> observe.DNSAnswer (query, one per answer IP)
 //
 // Only processes in the container's init tree count (process.in_init_tree): exec probes and `kubectl exec` are
 // not the agent.
@@ -163,6 +164,9 @@ type Source struct {
 	Namespace  string
 	// Kinds limits what Observe returns; empty means every kind.
 	Kinds []observe.Kind
+	// HubblePath, if set, is a Cilium Hubble flow export (JSON lines) on this node; the DNS answers the twin
+	// received are returned as observe.DNSAnswer events, so connect IPs map to the names the twin itself resolved.
+	HubblePath string
 
 	kube *kubeClient // nil: in-cluster, built on first use
 }
@@ -176,6 +180,13 @@ func (s *Source) Observe(ctx context.Context, ns string, since time.Time) ([]obs
 		evs, err = s.readFile(f)
 	} else {
 		evs, err = s.readPodLogs(ctx, f)
+	}
+	if s.HubblePath != "" {
+		// best effort: answers only help name IPs; without them connects fall back to the runner's own lookups
+		if fh, herr := os.Open(s.HubblePath); herr == nil {
+			evs = append(evs, ReadHubbleDNS(fh, f)...)
+			_ = fh.Close()
+		}
 	}
 	if len(s.Kinds) > 0 {
 		evs = slices.DeleteFunc(evs, func(e observe.Event) bool { return !slices.Contains(s.Kinds, e.Kind) })
@@ -281,4 +292,39 @@ func (s *Source) readPodLogs(ctx context.Context, f Filter) ([]observe.Event, er
 		errs = append(errs, err)
 	}
 	return out, errors.Join(errs...)
+}
+
+// hubbleLine is one exported Hubble flow (cilium api/v1/flow/flow.proto: Flow.time, source, destination, l7.dns).
+type hubbleLine struct {
+	Flow *struct {
+		Time        time.Time                  `json:"time"`
+		Source      struct{ Namespace string } `json:"source"`
+		Destination struct{ Namespace string } `json:"destination"`
+		L7          *struct {
+			DNS *struct {
+				Query string   `json:"query"`
+				IPs   []string `json:"ips"`
+			} `json:"dns"`
+		} `json:"l7"`
+	} `json:"flow"`
+}
+
+// ReadHubbleDNS returns the DNS answers (Hubble L7 DNS visibility, which needs a Cilium DNS policy on the twin) to
+// or from f.Namespace since f.Since, one observe.DNSAnswer per answer IP. Other lines are skipped.
+func ReadHubbleDNS(r io.Reader, f Filter) []observe.Event {
+	var out []observe.Event
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		var l hubbleLine
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.Flow == nil || l.Flow.L7 == nil || l.Flow.L7.DNS == nil || l.Flow.Time.Before(f.Since) ||
+			(l.Flow.Source.Namespace != f.Namespace && l.Flow.Destination.Namespace != f.Namespace) {
+			continue
+		}
+		name := strings.TrimSuffix(l.Flow.L7.DNS.Query, ".")
+		for _, ip := range l.Flow.L7.DNS.IPs {
+			out = append(out, observe.Event{Time: l.Flow.Time, Kind: observe.DNSAnswer, Target: name, Detail: ip})
+		}
+	}
+	return out
 }

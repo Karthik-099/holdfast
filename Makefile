@@ -3,7 +3,7 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/Karthik-099/holdfast/pkg/version.Version=$(VERSION) -X github.com/Karthik-099/holdfast/pkg/version.Commit=$(COMMIT)
 TEST_DB ?= postgres://hf_app:hf_app@127.0.0.1:55432/holdfast_test
 
-.PHONY: build ui site test test-unit cover lint scan up down
+.PHONY: build ui site test test-unit cover lint scan up down e2e e2e-down e2e-policy
 build: ui
 	go build -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
 ui:
@@ -30,3 +30,14 @@ up:
 	docker compose -f deploy/compose/docker-compose.yml up --build
 down:
 	docker compose -f deploy/compose/docker-compose.yml down
+e2e:             ## real-cluster e2e on a fresh kind cluster (needs docker, kind, helm, kubectl, jq, openssl)
+	docker build -t holdfast:e2e .
+	docker build -t holdfast-operator:e2e operator
+	kind delete cluster --name holdfast-e2e
+	kind create cluster --name holdfast-e2e --wait 2m
+	kind load docker-image holdfast:e2e holdfast-operator:e2e --name holdfast-e2e
+	SERVER_IMAGE=holdfast:e2e OPERATOR_IMAGE=holdfast-operator:e2e test/e2e/run.sh
+e2e-down:
+	kind delete cluster --name holdfast-e2e
+e2e-policy:      ## offline Kyverno policy test (needs the kyverno CLI)
+	kyverno test test/e2e/kyverno

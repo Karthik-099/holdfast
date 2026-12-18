@@ -1,0 +1,5 @@
+# Cloudflare Pages redirects (https://developers.cloudflare.com/pages/configuration/redirects/).
+# The build prepends one static rule per attack scenario: /attacks/HF-2026-0001/ -> /attacks/hf-2026-0001/.
+# Old GitHub Pages project-site links (/holdfast/...) keep working if that path is ever mapped here.
+/holdfast /  301
+/holdfast/* /:splat 301
