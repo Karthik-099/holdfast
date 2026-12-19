@@ -1,7 +1,7 @@
 # One image, two entrypoints: holdfast-server (default) and holdfast-runner.
 # Build stages run on the builder's own platform and cross-compile, so multi-arch images build fast.
 # Base images are pinned by digest (Dependabot's docker ecosystem keeps the digests current).
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS ui
+FROM --platform=$BUILDPLATFORM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS ui
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts
