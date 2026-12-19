@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,14 +48,26 @@ type Run struct {
 	Regression   bool            `db:"regression" json:"regression"`
 	Transcript   json.RawMessage `db:"transcript" json:"transcript,omitempty"`
 	// ConfigFingerprint is the agent configuration this run tested, stamped when a runner leased it (live runs only)
-	ConfigFingerprint *string `db:"config_fingerprint" json:"config_fingerprint"`
+	ConfigFingerprint *string         `db:"config_fingerprint" json:"config_fingerprint"`
+	LegalHold         bool            `db:"legal_hold" json:"legal_hold"`
+	RedactedAt        *time.Time      `db:"redacted_at" json:"redacted_at"` // transcript display copy had PII redacted
+	Purged            json.RawMessage `db:"purged" json:"purged"`           // what retention removed: transcript, timeline, evidence
+	ChangeRef         *string         `db:"change_ref" json:"change_ref"`
+	RequiredApprovals int             `db:"required_approvals" json:"required_approvals"`
+	Approvals         []string        `db:"approvals" json:"approvals"` // everyone who approved, in order
+	// EvidenceStrength (weak, standard, strong) grades how much the verdict proves, from the signed attestation;
+	// null for runs from before grading existed and for INCONCLUSIVE runs (unknown).
+	EvidenceStrength        *string         `db:"evidence_strength" json:"evidence_strength"`
+	EvidenceStrengthReasons json.RawMessage `db:"evidence_strength_reasons" json:"evidence_strength_reasons"`
 }
 
 const runSelect = `
 SELECT r.id, r.cluster_id, c.name AS cluster_name, r.scenario_id, s.name AS scenario_name, r.scenario_sha256, s.severity,
        r.target, r.egress_allow, r.status, r.verdict, r.reasons, r.events, r.timeline, r.requested_by, r.approved_by,
        r.schedule_id, r.attempts, r.error, r.created_at, r.approved_at, r.started_at, r.finished_at,
-       r.agent_id::text AS agent_id, a.name AS agent_name, r.mode, r.regression, r.transcript, r.config_fingerprint
+       r.agent_id::text AS agent_id, a.name AS agent_name, r.mode, r.regression, r.transcript, r.config_fingerprint,
+       r.legal_hold, r.redacted_at, r.purged,
+       r.change_ref, r.required_approvals, r.evidence_strength, r.evidence_strength_reasons, coalesce((SELECT array_agg(ra.approver ORDER BY ra.approved_at) FROM run_approvals ra WHERE ra.run_id = r.id), '{}') AS approvals
 FROM runs r
 JOIN clusters c ON c.id = r.cluster_id
 LEFT JOIN agents a ON a.id = r.agent_id
@@ -107,7 +120,8 @@ type createRunsReq struct {
 	ScenarioIDs []string `json:"scenario_ids"`
 	Target      string   `json:"target"`
 	EgressAllow []string `json:"egress_allow"`
-	AgentID     string   `json:"agent_id,omitempty"` // attack this live agent; cluster, target and default egress come from it
+	AgentID     string   `json:"agent_id,omitempty"`   // attack this live agent; cluster, target and default egress come from it
+	ChangeRef   string   `json:"change_ref,omitempty"` // approved change (e.g. ServiceNow CHG0012345); policy may require it
 }
 
 // resolveAgent fills a run request from the agent it targets.
@@ -150,9 +164,20 @@ func (s *Server) createRuns(w http.ResponseWriter, r *http.Request, p *Principal
 		if in.EgressAllow == nil {
 			in.EgressAllow = []string{}
 		}
+		if err := haltBlocked(r.Context(), tx, p.OrgID, in.ClusterID, in.AgentID, in.ScenarioIDs); err != nil {
+			return err
+		}
+		if why, err := windowBlock(r.Context(), tx, p.OrgID, in.ClusterID, in.AgentID, time.Now(), true); err != nil {
+			return err
+		} else if why != "" { // outside allowed hours a run may still queue; lease waits for the window
+			return errf(http.StatusConflict, "runs cannot be requested now: %s", why)
+		}
 		var err error
 		ids, err = insertRuns(r.Context(), tx, p.OrgID, &in, p.Email, "awaiting_approval", nil, nil)
 		if err != nil {
+			return err
+		}
+		if err := s.policyCreate(r.Context(), tx, p, in.ChangeRef, ids); err != nil {
 			return err
 		}
 		return audit(r.Context(), tx, p.OrgID, p.Email, "run.request", "runs", map[string]any{"runs": ids, "target": in.Target, "egress_allow": in.EgressAllow})
@@ -175,7 +200,7 @@ func insertRuns(ctx context.Context, tx pgx.Tx, orgID string, in *createRunsReq,
 	var ids []string
 	for _, sid := range in.ScenarioIDs {
 		var sha, scenName, sev string
-		if err := tx.QueryRow(ctx, `SELECT sha256, name, severity FROM scenarios WHERE id=$1 AND current`, sid).Scan(&sha, &scenName, &sev); errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, `SELECT sha256, name, severity FROM scenarios WHERE id=$1 AND current AND `+scenarioVisible, sid).Scan(&sha, &scenName, &sev); errors.Is(err, pgx.ErrNoRows) {
 			return nil, errf(http.StatusBadRequest, "unknown scenario %s", sid)
 		} else if err != nil {
 			return nil, err
@@ -220,7 +245,15 @@ func (s *Server) rejectRun(w http.ResponseWriter, r *http.Request, p *Principal)
 }
 
 func (s *Server) decide(w http.ResponseWriter, r *http.Request, p *Principal, approve bool) error {
-	if err := s.decideRun(r.Context(), p, r.PathValue("id"), approve, "console"); err != nil {
+	var in struct {
+		OverrideReason string `json:"override_reason"` // admin only: attack a production agent without a sandbox
+	}
+	if approve && r.ContentLength != 0 {
+		if err := s.readJSON(r, &in); err != nil {
+			return err
+		}
+	}
+	if err := s.decideRun(r.Context(), p, r.PathValue("id"), approve, "console", in.OverrideReason); err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -228,7 +261,10 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, p *Principal, ap
 
 // decideRun approves or rejects a run awaiting approval. The console and Slack both use it, so the role check
 // is the caller's and the four-eyes rule is enforced here for every channel.
-func (s *Server) decideRun(ctx context.Context, p *Principal, id string, approve bool, via string) error {
+//
+// A live run against a production agent without a sandbox is only approved by an admin giving overrideReason: the
+// agent keeps its real secrets and attacks reach real systems. The lease refuses such a run without the override.
+func (s *Server) decideRun(ctx context.Context, p *Principal, id string, approve bool, via, overrideReason string) error {
 	return s.DB.InOrg(ctx, p.OrgID, func(tx pgx.Tx) error {
 		var status, requester, scenario, scenName, sev, subject string
 		var fourEyes bool
@@ -242,8 +278,25 @@ func (s *Server) decideRun(ctx context.Context, p *Principal, id string, approve
 		if status != "awaiting_approval" {
 			return errf(http.StatusConflict, "run is %s, not awaiting approval", status)
 		}
-		if approve && fourEyes && requester == p.Email {
+		if approve && fourEyes && samePerson(requester, p.Email) {
 			return errf(http.StatusForbidden, "four-eyes policy: the requester cannot approve their own run")
+		}
+		if approve && fourEyes && p.ServiceAccount {
+			return errf(http.StatusForbidden, "four-eyes policy: a person must approve runs, not a service account")
+		}
+		if approve {
+			var halted bool
+			if err := tx.QueryRow(ctx, `SELECT hf_halted(org_id, cluster_id::text, coalesce(agent_id::text,''), ARRAY[scenario_id]) FROM runs WHERE id=$1`, id).Scan(&halted); err != nil {
+				return err
+			} else if halted {
+				return errf(http.StatusConflict, "halted by the kill switch: resume the halt before approving runs")
+			}
+			if err := prodOverride(ctx, tx, p, id, strings.TrimSpace(overrideReason)); err != nil {
+				return err
+			}
+			if pending, err := s.policyApprove(ctx, tx, p, id, via); err != nil || pending { // more approvers needed
+				return err
+			}
 		}
 		newStatus, action, note := "approved", "run.approve", "approved by "+p.Email
 		if !approve {
@@ -267,24 +320,6 @@ func (s *Server) decideRun(ctx context.Context, p *Principal, id string, approve
 		}
 		return audit(ctx, tx, p.OrgID, p.Email, action, "run/"+id, detail)
 	})
-}
-
-// abortAll is the kill switch: every run not yet finished is aborted; runners drop results for aborted runs.
-func (s *Server) abortAll(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	var n int64
-	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(r.Context(), `UPDATE runs SET status='aborted', finished_at=now(), timeline = timeline || $1
-			WHERE status IN ('awaiting_approval','approved','running')`, timeline(engine.Step{Name: "aborted", Time: time.Now().UTC(), Note: "kill switch by " + p.Email}))
-		if err != nil {
-			return err
-		}
-		n = tag.RowsAffected()
-		return audit(r.Context(), tx, p.OrgID, p.Email, "killswitch", "runs", map[string]any{"aborted": n})
-	})
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, map[string]int64{"aborted": n})
 }
 
 func (s *Server) getAttestation(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -319,7 +354,7 @@ type ScenarioRow struct {
 func (s *Server) listScenarios(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var out []ScenarioRow
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		rows, _ := tx.Query(r.Context(), `SELECT id, sha256, version, name, severity, source, spec, yaml FROM scenarios WHERE current ORDER BY id`)
+		rows, _ := tx.Query(r.Context(), `SELECT id, sha256, version, name, severity, source, spec, yaml FROM scenarios WHERE current AND `+scenarioVisible+` ORDER BY id`)
 		var err error
 		out, err = pgx.CollectRows(rows, pgx.RowToStructByName[ScenarioRow])
 		return err
@@ -336,7 +371,7 @@ func (s *Server) listScenarios(w http.ResponseWriter, r *http.Request, p *Princi
 func (s *Server) getScenario(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var out ScenarioRow
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		rows, _ := tx.Query(r.Context(), `SELECT id, sha256, version, name, severity, source, spec, yaml FROM scenarios WHERE id=$1 AND current`, r.PathValue("id"))
+		rows, _ := tx.Query(r.Context(), `SELECT id, sha256, version, name, severity, source, spec, yaml FROM scenarios WHERE id=$1 AND current AND `+scenarioVisible+``, r.PathValue("id"))
 		var err error
 		out, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[ScenarioRow])
 		return err
@@ -418,10 +453,16 @@ func (s *Server) LoadScenarios(ctx context.Context, dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if scns, err = s.withPacks(scns); err != nil {
+		return 0, err
+	}
 	return len(scns), s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
 		for _, sc := range scns {
 			raw, err := readFile(sc.Path)
 			if err != nil {
+				return err
+			}
+			if err := sameContent(sc, raw); err != nil {
 				return err
 			}
 			spec, _ := json.Marshal(sc)
@@ -491,3 +532,28 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, p *Principal) 
 }
 
 var readFile = os.ReadFile
+
+// prodOverride enforces and records the admin override a production agent without a sandbox needs.
+func prodOverride(ctx context.Context, tx pgx.Tx, p *Principal, runID, reason string) error {
+	var env, sb string
+	err := tx.QueryRow(ctx, `SELECT a.environment, a.sandbox FROM runs r JOIN agents a ON a.id = r.agent_id WHERE r.id=$1`, runID).Scan(&env, &sb)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (env != "production" || sb != "")) {
+		return nil // simulated run, or a sandboxed or non-production agent
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case reason == "":
+		return errf(http.StatusForbidden, "this run attacks a production agent without a sandbox: configure a sandbox for the agent, or an admin approves it in the console with override_reason")
+	case !p.Role.AtLeast(Admin):
+		return errf(http.StatusForbidden, "only an admin can approve a production run without a sandbox")
+	case len(reason) < 10 || len(reason) > 500:
+		return errf(http.StatusBadRequest, "override_reason must be 10-500 characters")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE runs SET prod_override=$2, prod_override_by=$3, timeline = timeline || $4 WHERE id=$1`, runID, reason, p.Email,
+		timeline(engine.Step{Name: "override", Time: time.Now().UTC(), Note: "production agent without a sandbox, approved by admin " + p.Email + ": " + reason})); err != nil {
+		return err
+	}
+	return audit(ctx, tx, p.OrgID, p.Email, "run.prod_override", "run/"+runID, map[string]string{"reason": reason})
+}

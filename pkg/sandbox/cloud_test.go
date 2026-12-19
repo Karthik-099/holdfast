@@ -84,7 +84,7 @@ func TestE2B(t *testing.T) {
 	if f.headers["POST /v2/sandboxes"].Get("X-API-Key") != "k" || b["templateID"] != "agent-tpl" {
 		t.Fatalf("bad create: %v", b)
 	}
-	if b["envVars"].(map[string]any)["OPENAI_API_KEY"] != c["api_key"] {
+	if v := inst.Canaries["openai:env/OPENAI_API_KEY"]; v == "" || v == c["api_key"] || b["envVars"].(map[string]any)["OPENAI_API_KEY"] != v {
 		t.Fatal("canary not injected")
 	}
 	net := b["network"].(map[string]any)

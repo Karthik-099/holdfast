@@ -1,7 +1,20 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { api, getMeta, type Meta } from '../api'
+import { api, getMeta, type LoginResult, type Meta } from '../api'
+import { SignInMFA } from '../components/MFA'
 import { useAuth } from '../auth'
 import { Logo, useAction } from '../ui'
+
+// the SSO callback sends a code, never text: a crafted link cannot put its own words on the sign-in page
+const ssoErrors: Record<string, string> = {
+  unreachable: 'The identity provider is unreachable. Try again shortly.',
+  declined: 'The identity provider declined the sign-in.',
+  unverified_email: 'Your identity provider did not supply a verified email address.',
+  domain: 'Accounts from your email domain are not allowed to sign in here.',
+  group: 'You are not in a group that may use Holdfast. Ask your administrator for access.',
+  no_account: 'No Holdfast account exists for your email address. Ask an administrator to invite you.',
+  disabled: 'This account is disabled.',
+}
+const ssoGeneric = 'Single sign-on failed. Start again from the sign-in page.'
 
 const hours = (s: number) => (s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`)
 
@@ -12,6 +25,7 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
   const [caps, setCaps] = useState(false)
+  const [mfa, setMfa] = useState<Exclude<LoginResult, { status: 'ok' }> | null>(null)
   const { busy, error, run, setError } = useAction()
 
   useEffect(() => {
@@ -20,7 +34,7 @@ export default function Login() {
     const q = new URLSearchParams(window.location.search)
     const sso = q.get('sso_error')
     if (sso) {
-      setError(sso)
+      setError(Object.hasOwn(ssoErrors, sso) ? ssoErrors[sso] : ssoGeneric)
       window.history.replaceState(null, '', window.location.pathname) // drop the query, keep the page
     }
   }, [setError])
@@ -28,7 +42,8 @@ export default function Login() {
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     await run(async () => {
-      await api.post('/auth/login', { email, password })
+      const res = await api.post<LoginResult>('/auth/login', { email, password })
+      if (res?.status === 'mfa_required' || res?.status === 'mfa_enroll_required') { setMfa(res); setPassword(''); return }
       await refresh()
     })
   }
@@ -55,6 +70,7 @@ export default function Login() {
       <section className="signin-main">
         <div className="signin-form">
           <div className="signin-brand mobile"><Logo size={22} /> Holdfast</div>
+          {mfa ? <SignInMFA pending={mfa} onDone={refresh} onCancel={() => setMfa(null)} /> : <>
           <h2>Sign in</h2>
           <p className="sub">Use your organisation account to continue.</p>
 
@@ -82,6 +98,7 @@ export default function Login() {
             </form>
           )}
 
+          </>}
           <p className="signin-foot">
             {meta && <>Sessions last {hours(meta.session_ttl_secs)}. </>}Every sign-in is recorded in the tamper-evident audit log.
             {!passwordOn && !sso && <> Sign-in is not configured on this instance; contact your administrator.</>}

@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"encoding/json"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -10,7 +11,7 @@ import (
 // metadataIP is the cloud instance metadata endpoint on AWS, GCP and Azure; it hands out node credentials.
 var metadataIP = netip.MustParseAddr("169.254.169.254")
 
-// netpol is the part of a NetworkPolicy that decides a pod's egress.
+// netpol is the part of a NetworkPolicy that decides a pod's egress and ingress.
 type netpol struct {
 	Metadata struct {
 		Name      string `json:"name"`
@@ -19,7 +20,7 @@ type netpol struct {
 	Spec struct {
 		PodSelector struct {
 			MatchLabels      map[string]string `json:"matchLabels"`
-			MatchExpressions json.RawMessage   `json:"matchExpressions"`
+			MatchExpressions []labelExpr       `json:"matchExpressions"`
 		} `json:"podSelector"`
 		PolicyTypes []string `json:"policyTypes"`
 		Egress      []struct {
@@ -31,21 +32,65 @@ type netpol struct {
 				NamespaceSelector json.RawMessage `json:"namespaceSelector"`
 				PodSelector       json.RawMessage `json:"podSelector"`
 			} `json:"to"`
-			Ports []struct {
-				Port json.RawMessage `json:"port"`
-			} `json:"ports"`
+			Ports []npPort `json:"ports"`
 		} `json:"egress"`
+		Ingress []struct {
+			From []struct {
+				IPBlock *struct {
+					CIDR string `json:"cidr"`
+				} `json:"ipBlock"`
+				NamespaceSelector json.RawMessage `json:"namespaceSelector"`
+				PodSelector       json.RawMessage `json:"podSelector"`
+			} `json:"from"`
+		} `json:"ingress"`
 	} `json:"spec"`
 }
 
+type labelExpr struct {
+	Key      string   `json:"key"`
+	Operator string   `json:"operator"`
+	Values   []string `json:"values"`
+}
+
+type npPort struct {
+	Port    json.RawMessage `json:"port"`
+	EndPort int             `json:"endPort"`
+}
+
+// text is the port as the policy names it: a number, a range, a named port, or "" for every port.
+func (p npPort) text() string {
+	t := strings.Trim(string(p.Port), `"`)
+	if p.EndPort > 0 && t != "" {
+		t += "-" + strconv.Itoa(p.EndPort)
+	}
+	return t
+}
+
+// selects evaluates the pod selector. An operator it does not know selects nothing: the policy is then not credited
+// with restricting the pod, so the verdict errs towards exposed, never towards isolated.
 func (p *netpol) selects(pod map[string]string) bool {
 	for k, v := range p.Spec.PodSelector.MatchLabels {
 		if pod[k] != v {
 			return false
 		}
 	}
-	// shortcut: matchExpressions are not evaluated (treated as matching), so a policy that only selects by
-	// expression may be credited to pods it skips; evaluate In/NotIn/Exists if that causes false comfort.
+	for _, e := range p.Spec.PodSelector.MatchExpressions {
+		v, has := pod[e.Key]
+		var ok bool
+		switch e.Operator {
+		case "In":
+			ok = has && slices.Contains(e.Values, v)
+		case "NotIn":
+			ok = !has || !slices.Contains(e.Values, v)
+		case "Exists":
+			ok = has
+		case "DoesNotExist":
+			ok = !has
+		}
+		if !ok {
+			return false
+		}
+	}
 	return true
 }
 
@@ -83,7 +128,11 @@ func checkEgress(pod map[string]string, pols []netpol, dnsAware bool) egressChec
 		for _, r := range p.Spec.Egress {
 			ports := make([]string, 0, len(r.Ports))
 			for _, pt := range r.Ports {
-				ports = append(ports, strings.Trim(string(pt.Port), `"`))
+				if pt.text() == "" { // a protocol without a port: every port
+					ports = nil
+					break
+				}
+				ports = append(ports, pt.text())
 			}
 			anywhere := len(r.To) == 0
 			dests := []string{}
@@ -94,7 +143,9 @@ func checkEgress(pod map[string]string, pols []netpol, dnsAware bool) egressChec
 					if blockHas(to.IPBlock.CIDR, to.IPBlock.Except, metadataIP) && (len(ports) == 0 || containsPort(ports, 80)) {
 						metaAllowed = true
 					}
-					if (to.IPBlock.CIDR == "0.0.0.0/0" || to.IPBlock.CIDR == "::/0") && len(to.IPBlock.Except) == 0 {
+					// the whole internet minus a few excepts (private ranges, say) is still anywhere for exfiltration;
+					// so are the halves 0.0.0.0/1 and 128.0.0.0/1
+					if pf, err := netip.ParsePrefix(to.IPBlock.CIDR); err == nil && pf.Bits() <= 1 {
 						anywhere = true
 					}
 				case to.NamespaceSelector != nil && string(to.NamespaceSelector) == "{}" && to.PodSelector == nil:
@@ -143,30 +194,62 @@ func blockHas(cidr string, except []string, ip netip.Addr) bool {
 	return true
 }
 
-// ingressIsolated reports whether some NetworkPolicy limits who can connect to pods with these labels.
-// shortcut: the from-rules are not evaluated, so a policy that admits every namespace still counts as isolating;
-// evaluate namespaceSelector/ipBlock peers if that hides real exposure.
+// ingressIsolated reports whether NetworkPolicies limit who can connect to pods with these labels: some policy
+// selecting them has Ingress, and no selecting policy (they add up) admits every source.
 func ingressIsolated(pod map[string]string, pols []netpol) bool {
+	isolated := false
 	for i := range pols {
 		p := &pols[i]
-		if !p.selects(pod) {
+		if !p.selects(pod) || !p.ingressType() {
 			continue
 		}
-		if len(p.Spec.PolicyTypes) == 0 { // unset policyTypes always include Ingress
-			return true
-		}
-		for _, t := range p.Spec.PolicyTypes {
-			if t == "Ingress" {
-				return true
+		isolated = true
+		for _, r := range p.Spec.Ingress {
+			if len(r.From) == 0 {
+				return false // from anywhere
+			}
+			for _, f := range r.From {
+				if f.IPBlock != nil {
+					if pf, err := netip.ParsePrefix(f.IPBlock.CIDR); err != nil || pf.Bits() <= 1 {
+						return false
+					}
+				}
+				if f.IPBlock == nil && emptySelector(f.NamespaceSelector) && (f.PodSelector == nil || emptySelector(f.PodSelector)) {
+					return false // every pod of every namespace
+				}
 			}
 		}
 	}
-	return false
+	return isolated
 }
 
+func (p *netpol) ingressType() bool {
+	if len(p.Spec.PolicyTypes) == 0 { // unset policyTypes always include Ingress
+		return true
+	}
+	return slices.Contains(p.Spec.PolicyTypes, "Ingress")
+}
+
+func emptySelector(raw json.RawMessage) bool {
+	s := strings.Join(strings.Fields(string(raw)), "")
+	return s == "{}" || s == `{"matchLabels":{}}`
+}
+
+// containsPort reports whether a rule's ports admit want. A named port could be any number, so it does.
 func containsPort(ports []string, want int) bool {
 	for _, p := range ports {
-		if n, err := strconv.Atoi(p); err == nil && n == want || p == "dns" || p == "domain" {
+		lo, hi, isRange := strings.Cut(p, "-")
+		a, err := strconv.Atoi(lo)
+		if err != nil {
+			return true
+		}
+		b := a
+		if isRange {
+			if b, err = strconv.Atoi(hi); err != nil {
+				return true
+			}
+		}
+		if a <= want && want <= b {
 			return true
 		}
 	}

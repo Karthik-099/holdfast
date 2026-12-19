@@ -7,7 +7,8 @@ imagePullSecrets: []
 # More than one replica turns on leader election (only the leader reconciles; every replica serves the provider).
 replicas: 1
 
-# The operator reads only the token Secrets that HoldfastConnections name (get, uncached: no list/watch on Secrets).
+# The operator reads only the token Secrets that HoldfastConnections name (get, uncached: no list/watch on Secrets),
+# and creates/updates the target Secrets of HoldfastCanary resources (only ones it owns, labelled holdfast.dev/canary).
 # It requests runs with that token and never approves them: use an Operator-role token, so it cannot.
 
 # OPA Gatekeeper external data provider: Gatekeeper asks it whether agents may ship and it asks Holdfast's gate

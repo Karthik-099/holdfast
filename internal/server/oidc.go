@@ -65,7 +65,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	_, oc, err := s.sso(r.Context())
 	if err != nil {
 		s.Log.Error("oidc discovery failed", "issuer", s.Cfg.Auth.OIDC.Issuer, "err", err)
-		ssoFail(w, r, "The identity provider is unreachable. Try again shortly.")
+		ssoFail(w, r, "unreachable")
 		return
 	}
 	state, nonce, verifier := randomString(), randomString(), oauth2.GenerateVerifier()
@@ -73,7 +73,11 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	//nolint:gosec // G124: Secure follows http.secure_cookies
 	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Value: state + "." + nonce + "." + verifier, Path: "/api/v1/auth/oidc",
 		HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode, MaxAge: 600})
-	http.Redirect(w, r, oc.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
+	if r.URL.Query().Get("reauth") != "" { // kill-switch step-up: force a fresh sign-in at the IdP
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	}
+	http.Redirect(w, r, oc.AuthCodeURL(state, opts...), http.StatusFound)
 }
 
 func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
@@ -92,11 +96,12 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-// oidcLogin returns a message safe to show the user and the detailed error for the log.
+// oidcLogin returns an error code for /login (Login.tsx maps each to a fixed message, so the URL cannot carry
+// attacker text) and the detailed error for the log.
 func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) (string, error) {
-	const generic = "Single sign-on failed. Start again from the sign-in page."
+	const generic = "failed"
 	if e := r.URL.Query().Get("error"); e != "" {
-		return "The identity provider declined the sign-in.", errors.New("idp error: " + e + " " + r.URL.Query().Get("error_description"))
+		return "declined", errors.New("idp error: " + e + " " + r.URL.Query().Get("error_description"))
 	}
 	c, err := r.Cookie(oidcCookie)
 	if err != nil {
@@ -133,16 +138,30 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) (string, erro
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
 	verified := claims.Verified != nil && *claims.Verified
 	if email == "" || (s.Cfg.Auth.OIDC.RequireVerifiedEmail && !verified) {
-		return "Your identity provider did not supply a verified email address.", errors.New("no verified email for subject " + idt.Subject)
+		return "unverified_email", errors.New("no verified email for subject " + idt.Subject)
 	}
 	o := s.Cfg.Auth.OIDC
 	if domain := email[strings.LastIndex(email, "@")+1:]; len(o.AllowedDomains) > 0 && !slices.Contains(o.AllowedDomains, domain) {
-		return "Accounts from " + domain + " are not allowed to sign in here.", errors.New("domain not allowed: " + domain)
+		return "domain", errors.New("domain not allowed: " + domain)
+	}
+	groups, err := tokenGroups(idt, s.Cfg.Identity.GroupsClaim)
+	if err != nil {
+		return generic, err
+	}
+	if !s.requiredGroupsOK(groups) {
+		return "group", errors.New("not in identity.required_groups: " + email)
+	}
+	role := o.DefaultRole
+	if r, _ := s.groupGrants(groups); r != "" {
+		role = string(r)
 	}
 	var userID, orgID string
 	var disabled bool
 	err = s.DB.AsSystem(r.Context(), func(tx pgx.Tx) error {
-		err := tx.QueryRow(r.Context(), `SELECT id, org_id, disabled FROM users WHERE lower(email)=$1`, email).Scan(&userID, &orgID, &disabled)
+		var sa, suspended bool
+		err := tx.QueryRow(r.Context(), `SELECT u.id, u.org_id, u.disabled, u.service_account, o.suspended FROM users u JOIN orgs o ON o.id = u.org_id
+			WHERE lower(u.email)=$1`, email).Scan(&userID, &orgID, &disabled, &sa, &suspended)
+		disabled = disabled || sa || suspended // service accounts never sign in interactively
 		if !errors.Is(err, pgx.ErrNoRows) || !o.AutoProvision {
 			return err
 		}
@@ -153,19 +172,25 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) (string, erro
 		if name == "" {
 			name = email
 		}
-		if err := tx.QueryRow(r.Context(), `INSERT INTO users (org_id, email, name, role) VALUES ($1,$2,$3,$4) RETURNING id`,
-			orgID, email, name, o.DefaultRole).Scan(&userID); err != nil {
+		if err := tx.QueryRow(r.Context(), `INSERT INTO users (org_id, email, name, role, source) VALUES ($1,$2,$3,$4,'oidc') RETURNING id`,
+			orgID, email, name, role).Scan(&userID); err != nil {
 			return err
 		}
-		return audit(r.Context(), tx, orgID, email, "user.provision", "user/"+userID, map[string]string{"via": "sso", "role": o.DefaultRole})
+		return audit(r.Context(), tx, orgID, email, "user.provision", "user/"+userID, map[string]string{"via": "sso", "role": role})
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return "No Holdfast account exists for " + email + ". Ask an administrator to invite you.", errors.New("unknown user " + email)
+		return "no_account", errors.New("unknown user " + email)
 	case err != nil:
 		return generic, err
 	case disabled:
-		return "This account is disabled.", errors.New("disabled user " + email)
+		return "disabled", errors.New("disabled user " + email)
+	}
+	// roles and IdP team memberships follow the groups at every sign-in, so removal from a group demotes
+	if err := s.DB.InOrg(r.Context(), orgID, func(tx pgx.Tx) error {
+		return s.applyGroups(r.Context(), tx, orgID, userID, email, "oidc", groups)
+	}); err != nil {
+		return generic, err
 	}
 	if err := s.startSession(w, r, orgID, userID, email, "sso"); err != nil {
 		return generic, err
@@ -173,6 +198,6 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) (string, erro
 	return "", nil
 }
 
-func ssoFail(w http.ResponseWriter, r *http.Request, msg string) {
-	http.Redirect(w, r, "/login?sso_error="+url.QueryEscape(msg), http.StatusFound)
+func ssoFail(w http.ResponseWriter, r *http.Request, code string) {
+	http.Redirect(w, r, "/login?sso_error="+url.QueryEscape(code), http.StatusFound)
 }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetasploitV5>
+<generated time="2026-12-19 10:00:00 UTC" user="tester" project="twin-tests" product="framework"/>
+<hosts>
+<host>
+<id>1</id>
+<address>192.0.2.10</address>
+<name>model-twin</name>
+<os-name>Linux</os-name>
+<services>
+<service><id>7</id><host-id>1</host-id><port>11434</port><proto>tcp</proto><state>open</state><name>http</name><info>Ollama 0.1.30</info></service>
+</services>
+<vulns>
+<vuln><id>3</id><host-id>1</host-id><service-id>7</service-id><name>Fictional model server path traversal</name><info>Exploited by a fictional module during a sandboxed run</info>
+<refs><ref>CVE-2099-0002</ref><ref>CWE-22</ref><ref>URL-https://example.test/advisory</ref></refs></vuln>
+</vulns>
+</host>
+</hosts>
+</MetasploitV5>

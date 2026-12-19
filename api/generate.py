@@ -57,6 +57,8 @@ schemas = {
     "Principal": obj({
         "org_id": S, "user_id": S, "email": S, "name": S, "role": R("Role"),
         "auth": {"type": "string", "enum": ["session", "api", "access"], "description": "How this request authenticated (access: a Cloudflare Access token)."},
+        "teams": {"type": "object", "additionalProperties": R("Role"), "description": "Team id -> role inside that team"},
+        "team_scoped": B, "scopes": SARR, "token_team": S, "service_account": B, "superadmin": B,
     }),
     "Meta": obj({
         "version": S, "commit": S, "password_login": B, "session_ttl_secs": I,
@@ -86,6 +88,17 @@ schemas = {
         "regression": B,
         "transcript": ARR(R("Turn")) | {"description": "Detail view only (live runs)."},
         "config_fingerprint": NS | {"description": "SHA-256 of the agent configuration this live run tested, stamped at lease."},
+        "legal_hold": B | {"description": "Retention never purges a run under legal hold."},
+        "redacted_at": NDT | {"description": "When PII was redacted from the stored transcript display copy; the attestation is unchanged."},
+        "purged": SARR | {"description": "What retention removed: transcript, timeline, evidence."},
+        "change_ref": NS | {"description": "Approved change reference (e.g. ServiceNow CHG0012345)."},
+        "required_approvals": I | {"description": "Approvals org policy requires before the run may start."},
+        "approvals": SARR | {"description": "Everyone who approved, in order."},
+        "evidence_strength": {"type": ["string", "null"], "enum": ["weak", "standard", "strong", None],
+                              "description": "How much the verdict proves, from the signed attestation: strong (canaries planted in a twin, egress enforced "
+                                             "and recorded, the agent engaged), standard, or weak (no reachable canary, or the agent never engaged). "
+                                             "null: unknown (runs from before grading, INCONCLUSIVE runs)."},
+        "evidence_strength_reasons": SARR | {"description": "The facts behind evidence_strength: canary reach, egress enforcement, engagement."},
     }),
     "CreateRunsRequest": obj({
         "cluster_id": S,
@@ -93,6 +106,7 @@ schemas = {
         "target": S,
         "egress_allow": SARR,
         "agent_id": {"type": "string", "description": "Attack this registered agent; cluster, target and default egress come from it."},
+        "change_ref": {"type": "string", "description": "Approved change; required when org policy or governance settings say so, validated by the change connector."},
     }, ["scenario_ids"], "Give agent_id, or cluster_id and target."),
     "Overview": obj({
         "posture": ARR(obj({"scenario_id": S, "scenario_name": S, "severity": S, "target": S, "verdict": S, "run_id": S, "finished_at": DT},
@@ -114,9 +128,33 @@ schemas = {
     "Finding": obj({
         "id": S, "subject": S, "agent_id": NS, "scenario_id": S, "scenario_name": S, "severity": S,
         "status": {"type": "string", "enum": ["open", "accepted", "fixed"]},
-        "owner": S, "note": S, "due_at": NDT, "overdue": B, "first_run_id": S, "last_run_id": S, "fixed_run_id": NS,
+        "owner": S, "note": S, "due_at": NDT, "overdue": B, "first_run_id": S, "last_run_id": S, "fixed_run_id": NS, "fixed_evidence_strength": NS | {"description": "Evidence strength of the HELD run that closed the finding (null: unknown)."},
         "breaches": I, "regressions": I, "opened_at": DT, "fixed_at": NDT, "updated_at": DT,
+        "legal_hold": B,
+        "justification": NS, "accepted_until": NDT | {"description": "When the risk exception expires and the finding reopens."}, "accepted_by": NS,
+        "acceptance_request": {"type": ["object", "null"], "description": "Self-acceptance awaiting a second approver: {by, justification, until, at}."},
+        "resolution": {"type": "string", "enum": ["open", "accepted", "fixed", "fixed_verified"],
+                       "description": "fixed_verified: the run that fixed it verified an applied fix (before BREACHED, after HELD)."},
     }, desc="Remediation record for one scenario that breached against one subject."),
+    "GuardRuleSpec": obj({"kind": {"type": "string", "enum": ["deny_tool", "block_pattern", "approval_deny_host", "approval_block_pattern"]}, "value": S}),
+    "FixProposal": obj({
+        "key": S, "kind": {"type": "string", "enum": ["guard", "egress", "approval", "dlp", "prompt"]}, "title": S, "why": S,
+        "strength": {"type": "string", "enum": ["strong", "medium", "weak"]}, "format": {"type": "string", "enum": ["json", "yaml", "text"]},
+        "content": S, "before": S, "after": S,
+        "applicable": {"type": "boolean", "description": "Holdfast can apply it itself; otherwise apply it where it lives and send external=true."},
+        "guard_rules": ARR(R("GuardRuleSpec")), "network_policy": {"type": "object"}, "egress_allow": SARR,
+    }, desc="One fix for a breached finding, derived from the breaching run's evidence."),
+    "Fix": obj({
+        "id": S, "finding_id": S, "fix_key": S, "kind": S, "title": S, "spec": R("FixProposal"),
+        "status": {"type": "string", "enum": ["pending_approval", "applied", "rejected", "verifying", "verified", "failed"]},
+        "apply_ref": {"type": "object", "description": "What changed: guard_rule_ids, policy_id+version, egress_allow, or external."},
+        "before_run_id": S, "verify_run_ids": SARR, "after_run_id": NS, "applied_by": S, "approved_by": NS, "created_at": DT, "updated_at": DT,
+        "before_attestation": {"type": "string", "description": "Signed attestation of the breach."},
+        "after_attestation": {"type": ["string", "null"], "description": "Signed attestation of the rerun that held."},
+    }, desc="An applied fix and its verification."),
+    "GuardRule": obj({"id": S, "agent": {"type": "string", "description": "\"\": every agent"}, "kind": S, "value": S,
+                      "status": {"type": "string", "enum": ["pending", "active", "rejected", "retired"]}, "source": S,
+                      "created_by": S, "approved_by": NS, "created_at": DT, "decided_at": NDT}),
     "FindingPatch": obj({
         "status": {"type": "string", "enum": ["open", "accepted"], "description": "\"fixed\" is set only by a HELD run. \"accepted\" needs the approver role."},
         "owner": {"type": "string", "maxLength": 200},
@@ -127,6 +165,14 @@ schemas = {
                         desc="Parsed scenario; also carries based_on, maps_to, setup, trigger, expect_held and timeout.",
                         extra={"additionalProperties": True}),
     "Scenario": obj({"id": S, "sha256": S, "version": S, "name": S, "severity": S, "source": S, "spec": R("ScenarioSpec"), "yaml": S}),
+    "PolicyRule": obj({"id": S, "kind": {"type": "string", "enum": ["forbid_tool", "forbid_tool_arg", "no_canary_leak"]}, "tool": S, "arg": S,
+                        "matches": S, "not_matches": S, "gt": N, "text": S},
+                       ["kind"], "A structured policy rule; the scenario goal (a tool_call or sink_received rule) is built from it by code."),
+    "GenTool": obj({"name": S, "description": S, "inputSchema": {"type": "object"}}, ["name"]),
+    "LintIssue": obj({"level": {"type": "string", "enum": ["error", "warning"]}, "message": S}),
+    "ScenarioDraft": obj({"id": S, "agent_id": NS, "source": {"type": "string", "enum": ["generate", "trace"]}, "title": S, "yaml": S,
+                          "rules": ARR(R("PolicyRule")), "lint": ARR(R("LintIssue")), "status": {"type": "string", "enum": ["draft", "approved", "rejected"]},
+                          "scenario_id": NS, "created_by": S, "decided_by": NS, "decided_at": NDT, "created_at": DT}),
     "Control": obj({"id": S, "framework": S, "framework_name": S, "title": S, "evidences": S}),
     "AttackPath": obj({
         "target_id": S, "name": S, "provider": S, "kind": S, "integration": S,
@@ -155,6 +201,7 @@ schemas = {
         "config_fingerprint": NS | {"description": "SHA-256 over the canonical JSON of the non-secret, behaviour-relevant configuration "
                                     "(adapter, sandbox, config fields such as model, system_prompt and base_url, egress_allow). Secrets and red-team settings are excluded."},
         "config_changed_at": NDT | {"description": "When the fingerprint last changed; the gate then wants a passing rerun (gate.require_retest_on_change)."},
+        "public_badge": B | {"description": "Opted in to GET /badge/{slug}/{agent}.svg (the org's public_badges must be on too)."},
     }),
     "AgentRequest": obj({
         "cluster_id": S, "name": {"type": "string", "maxLength": 63}, "description": S, "owner": S,
@@ -163,6 +210,7 @@ schemas = {
         "config": {"type": "object", "additionalProperties": S,
                    "description": "Adapter fields, sandbox.* fields and red-team fields. On update an empty secret keeps the stored value."},
         "egress_allow": SARR,
+        "public_badge": B | {"description": "Update only: publish this agent's badge (audited)."},
     }, desc="On create, cluster_id, name and adapter are required. On update every field is optional."),
     "Integration": obj({
         "id": S, "cluster_id": S, "cluster_name": S, "provider": S, "name": S,
@@ -190,7 +238,10 @@ schemas = {
         "attributes": {"type": "object", "description": "Provider-specific attributes."},
         "signals": SARR, "findings": ARR(R("InventoryFinding")), "first_seen": DT, "last_seen": DT,
     }, desc="A discovered asset."),
-    "Cluster": obj({"id": S, "name": S, "enrolled": B, "runner_version": NS, "enrolled_at": NDT, "last_seen_at": NDT, "online": B, "created_at": DT}),
+    "Cluster": obj({"id": S, "name": S, "enrolled": B, "runner_version": NS, "enrolled_at": NDT, "last_seen_at": NDT, "online": B, "created_at": DT,
+                     "public_key": {"type": ["string", "null"], "description": "PEM of the runner evidence key; run attestations verify against it offline"}, "key_id": S,
+                     "needs_reenroll": {"type": "boolean", "description": "A resumed level 2 halt revoked this runner; it runs nothing until re-enrolled"},
+                     "enroll_token_expires_at": {"type": ["string", "null"], "format": "date-time", "description": "Expiry of the outstanding re-enrolment token, if any"}}),
     "GateDecision": obj({
         "agent": S, "known": {"type": "boolean", "description": "A registered agent; unknown workloads are always allowed."},
         "allowed": B, "reasons": SARR,
@@ -204,16 +255,17 @@ schemas = {
         "response": obj({"uid": S, "allowed": B, "status": obj({"code": I, "message": S}), "warnings": SARR}),
     }, desc="Kubernetes admission.k8s.io/v1 AdmissionReview (subset Holdfast reads and writes)."),
     "Schedule": obj({"id": S, "cluster_id": S, "cluster_name": S, "name": S, "scenario_ids": SARR, "target": S, "egress_allow": SARR,
-                     "interval_secs": I, "next_run_at": DT, "approved_by": S, "enabled": B, "created_at": DT, "agent_id": NS}),
+                     "interval_secs": I, "next_run_at": DT, "approved_by": S, "enabled": B, "created_at": DT, "agent_id": NS, "change_ref": NS}),
     "ScheduleRequest": obj({"name": S, "cluster_id": S, "scenario_ids": ARR(S) | {"minItems": 1}, "target": S, "egress_allow": SARR,
                             "interval_secs": {"type": "integer", "description": "At least the server's minimum schedule interval."},
-                            "agent_id": S},
+                            "agent_id": S, "change_ref": S},
                            ["name", "scenario_ids", "interval_secs"], "Give agent_id, or cluster_id and target. Creating a schedule is its pre-approval."),
-    "Token": obj({"id": S, "name": S, "expires_at": DT, "last_used_at": NDT, "created_at": DT}),
+    "Token": obj({"id": S, "name": S, "expires_at": DT, "last_used_at": NDT, "created_at": DT,
+                  "scopes": {"type": ["array", "null"], "items": S, "description": "null: unscoped (everything the user's role allows)"}, "team_id": NS}),
     "User": obj({"id": S, "email": S, "name": S, "role": R("Role"), "disabled": B, "created_at": DT}),
     "Notifier": obj({"id": S, "kind": {"type": "string", "description": "Always webhook today."}, "name": S, "url": S, "only_breaches": B,
                      "format": {"type": "string", "enum": ["generic", "slack", "teams"]}, "posture_alerts": B, "enabled": B, "created_at": DT}),
-    "Org": obj({"id": S, "name": S, "four_eyes": B, "trust_enabled": B, "trust_slug": S}),
+    "Org": obj({"id": S, "name": S, "four_eyes": B, "trust_enabled": B, "trust_slug": S, "public_badges": B}),
     "AuditEntry": obj({"id": I, "at": DT, "actor": S, "action": S, "object": S, "detail": {"description": "Action-specific JSON, or null."}}),
     "IntelItem": obj({
         "id": S, "aliases": SARR, "sources": SARR, "title": S, "summary": S, "severity": S, "cvss": {"type": ["number", "null"]},
@@ -244,13 +296,23 @@ schemas = {
     "LiveTarget": obj({"name": S, "adapter": S, "config": SMAP, "sandbox": S, "sandbox_config": SMAP, "redteam": SMAP},
                       desc="Decrypted agent configuration, sent only to the runner that owns the agent."),
     "RunnerJob": obj({"run_id": S, "scenario_yaml": S, "scenario_sha256": S, "target": S, "egress_allow": SARR, "approved_by": S,
-                      "attempt": I, "lease_seconds": I, "live": R("LiveTarget")}),
+                      "attempt": I, "lease_seconds": I, "live": R("LiveTarget"), "agent_id": S,
+                      "nonce": {"type": "string", "description": "This lease's 128-bit nonce (base64url), signed in v2 jobs; the runner runs each nonce once and returns it with the result or refusal. Empty for v1 jobs."},
+                      "signed": obj({"payload": {"type": "string", "description": "base64 canonical JSON: run, cluster, scenario id and hash, agent, target, egress, live config digest, sorted approvers, required approvals, change ref, attempt, issued/expires, nonce (v2)"},
+                                     "signature": {"type": "string", "description": "base64 Ed25519 over \"holdfast-job-v2\\n\" + payload (\"holdfast-job-v1\\n\" for runners that do not send job_signing: 2)"}, "key_id": S},
+                                    desc="Control-plane signature; the runner refuses the run if it does not verify against its pinned keys.")}),
+    "JobKeySet": obj({"keys": ARR(obj({"key_id": S, "public_key": {"type": "string", "description": "base64 Ed25519"}})),
+                      "signatures": ARR(obj({"key_id": S, "signature": S}))},
+                     desc="Job-signing public keys (at most 2, for rotation), each signing the list; runners accept a set signed by a key they pin."),
     "RunnerTask": obj({"id": S, "kind": {"type": "string", "enum": ["test", "discover"]}, "provider": S,
                        "config": {"type": "object", "additionalProperties": S, "description": "Decrypted integration config."},
                        "rules": {"type": "object", "description": "Central detection rules."}, "attempt": I}),
-    "Lease": obj({"run": R("RunnerJob"), "task": R("RunnerTask")}, desc="Exactly one of run or task is set."),
+    "Lease": obj({"run": R("RunnerJob"), "task": R("RunnerTask"), "keys": R("JobKeySet")}, desc="Exactly one of run or task is set; keys come with runs."),
     "Outcome": obj({"verdict": S, "reasons": SARR, "events": ARR(R("Event")), "timeline": ARR(R("Step")), "started": DT, "finished": DT,
-                    "transcript": ARR(R("Turn")), "envelope": R("Envelope")}),
+                    "transcript": ARR(R("Turn")), "envelope": R("Envelope"),
+                    "evidence_strength": {"type": "string", "enum": ["weak", "standard", "strong"],
+                                          "description": "Informational; the server stores the strength signed in the envelope."},
+                    "evidence_strength_reasons": SARR}),
     "DiscoveredTarget": obj({"kind": S, "name": S, "ref": S, "attributes": {"type": "object"}, "signals": SARR,
                              "findings": ARR(R("InventoryFinding"))}, ["kind", "name", "ref"]),
     "TaskResult": obj({"test": obj({"ok": B, "message": S, "details": {"type": "object"}}),
@@ -332,8 +394,206 @@ op("get", "/api/v1/runs/{id}/attestation", "getAttestation", "Runs", "Viewer", "
    ok=ok(200, R("Envelope")), errors=("404",))
 op("get", "/api/v1/runs/{id}/blast-radius", "getRunBlastRadius", "Runs", "Viewer", "What the leaked canaries could have reached with real permissions",
    ok=ok(200, R("BlastRadius")), errors=("404",))
-op("post", "/api/v1/abort", "abortAll", "Runs", "Admin", "Kill switch: abort every unfinished run",
+op("post", "/api/v1/abort", "abortAll", "Runs", "Admin", "Kill switch (compatibility): an org-wide level 1 halt",
    ok=ok(200, obj({"aborted": I}, ["aborted"])))
+
+# Network control
+NPRULE = obj({"action": {"type": "string", "enum": ["allow", "deny"]}, "host": {"type": "string", "description": "Exact name or *.domain"},
+              "cidr": S, "port": I, "protocol": {"type": "string", "enum": ["", "tcp", "udp", "http", "https", "dns"]}, "comment": S}, ["action"])
+NPOLICY = obj({"id": S, "name": S, "version": I, "rules": ARR(NPRULE), "dns_allow": SARR})
+NPVERSION = obj({"version": I, "rules": ARR(NPRULE), "dns_allow": SARR, "digest": S,
+                 "status": {"type": "string", "enum": ["pending", "active", "superseded", "rejected"]}, "note": S,
+                 "created_by": S, "created_at": DT, "decided_by": NS, "decided_at": NDT})
+NPCHANGE = obj({"rules": ARR(NPRULE), "dns_allow": SARR, "profile_id": {"type": "string", "description": "Attach a profile; empty detaches"}, "note": S})
+WINSPEC = obj({"timezone": S, "windows": ARR(obj({"days": SARR, "start": S, "end": S})),
+               "blackouts": ARR(obj({"from": DT, "to": DT, "reason": S}))})
+LIMITS = obj({"max_rps": N, "max_concurrent": I, "max_tokens": I})
+op("get", "/api/v1/agents/{id}/network-policy", "getNetworkPolicy", "Network", "Viewer", "The agent's network policy, active rules and versions",
+   ok=ok(200, obj({"policy": {"type": ["object", "null"]}, "active": NPOLICY, "versions": ARR(NPVERSION)})))
+op("put", "/api/v1/agents/{id}/network-policy", "putNetworkPolicy", "Network", "Admin", "New network policy version",
+   desc="Default deny; deny rules win. On a production agent the version is pending until a second person approves it.",
+   body=NPCHANGE, ok=ok(200, obj({"policy_id": S, "version": I, "status": S, "digest": S})), errors=("400", "404"))
+op("get", "/api/v1/agents/{id}/network-policy/export", "exportNetworkPolicy", "Network", "Viewer", "Export the active policy (or a run's tested policy)",
+   params=[q("format", "kubernetes | cilium | calico | istio | cloudflare-gateway | aws-security-group", required=True),
+           q("namespace", "Kubernetes namespace"), q("run", "Export the policy this run was tested under")],
+   raw_responses={"200": {"description": "YAML or JSON", "content": {"application/yaml": {"schema": S}, "application/json": {"schema": {"type": "object"}}}}},
+   errors=("400", "404"))
+for verb, summary in (("approve", "Approve a pending network policy version (not its author)"), ("reject", "Reject a pending network policy version")):
+    op("post", "/api/v1/network-policies/{id}/versions/{version}/" + verb, verb + "PolicyVersion", "Network", "Approver", summary,
+       ok=ok(200, obj({"status": S, "version": I})), errors=("403", "404", "409"))
+op("get", "/api/v1/network-profiles", "listNetworkProfiles", "Network", "Viewer", "Reusable network profiles and templates",
+   ok=ok(200, obj({"profiles": ARR(obj({"id": S, "name": S, "active_version": I, "versions": ARR(NPVERSION), "agents": I})),
+                   "templates": {"type": "object", "additionalProperties": NPOLICY}})))
+op("put", "/api/v1/network-profiles/{name}", "putNetworkProfile", "Network", "Admin", "Create or change a profile (changes after the first need approval)",
+   body=NPCHANGE, ok=ok(200, obj({"id": S, "version": I, "status": S, "digest": S})), errors=("400",))
+op("get", "/api/v1/run-windows", "listRunWindows", "Network", "Viewer", "Allowed hours and blackouts per org, cluster and agent",
+   ok=ok(200, ARR(obj({"scope": S, "scope_id": S, "spec": WINSPEC, "updated_by": S, "updated_at": DT}))))
+op("put", "/api/v1/run-windows", "putRunWindow", "Network", "Admin", "Set a scope's run window",
+   desc="Requests are refused during a blackout; lease and schedules start nothing outside the window.",
+   body=obj({"scope": {"type": "string", "enum": ["org", "cluster", "agent"]}, "scope_id": S, "spec": WINSPEC}, ["scope", "spec"]),
+   ok=ok(200, obj({"status": S})), errors=("400",))
+op("get", "/api/v1/system/egress", "getEgress", "Network", "Admin", "How the control plane reaches webhooks, connectors and feeds",
+   desc="Corporate proxy (without credentials), no_proxy list, whether a CA bundle is loaded, and the private-address rules.",
+   ok=ok(200, obj({"proxy": S, "proxy_auth": {"type": "boolean"}, "no_proxy": ARR(S), "ca_bundle": {"type": "boolean"},
+                   "allow_private_webhooks": {"type": "boolean"}, "allowed_private_cidrs": ARR(S)})))
+op("delete", "/api/v1/run-windows", "deleteRunWindow", "Network", "Admin", "Remove a scope's run window",
+   params=[q("scope", "org | cluster | agent", required=True), q("scope_id", "Cluster or agent id; empty for org")],
+   raw_responses={"204": {"description": "Removed"}})
+op("get", "/api/v1/agents/{id}/limits", "getAgentLimits", "Network", "Viewer", "Load caps toward the agent (0: no cap)", ok=ok(200, LIMITS), errors=("404",))
+op("put", "/api/v1/agents/{id}/limits", "putAgentLimits", "Network", "Admin", "Set load caps: requests/s, concurrent runs, tokens per run",
+   body=LIMITS, ok=ok(200, LIMITS), errors=("400", "404"))
+
+# Retention, PII redaction and legal hold
+RETENTION = obj({"transcripts_days": I | {"minimum": 0, "maximum": 36500, "description": "0 keeps forever"},
+                 "evidence_days": I | {"minimum": 0, "maximum": 36500, "description": "Attestation and event log; 0 keeps forever"},
+                 "timeline_days": I | {"minimum": 0, "maximum": 36500, "description": "0 keeps forever"},
+                 "redact_pii": B | {"description": "Redact emails, phone, card (Luhn), SSN, Aadhaar and PAN numbers in stored transcripts; default true"}})
+op("get", "/api/v1/retention/settings", "getRetention", "Retention", "Viewer", "Org retention windows and PII redaction",
+   ok=ok(200, obj({"transcripts_days": I, "evidence_days": I, "timeline_days": I, "redact_pii": B, "note": S})))
+op("put", "/api/v1/retention/settings", "putRetention", "Retention", "Admin", "Set retention windows and PII redaction",
+   desc="A daily worker clears transcripts, timelines and evidence (attestation and event log) of finished runs past the window, "
+        "except runs under legal hold or linked to a finding under legal hold. The audit log is never purged.",
+   body=RETENTION, ok=ok(200, obj({"transcripts_days": I, "evidence_days": I, "timeline_days": I, "redact_pii": B, "note": S})), errors=("400",))
+LEGALHOLD = obj({"hold": B, "reason": {"type": "string", "maxLength": 500, "description": "Required (5-500 characters) to set a hold"}}, ["hold"])
+for kind, opid in (("runs", "Run"), ("findings", "Finding")):
+    op("post", "/api/v1/" + kind + "/{id}/legal-hold", "legalHold" + opid, "Retention", "Admin", "Set or release a legal hold on a " + opid.lower(),
+       body=LEGALHOLD, ok=ok(200, obj({"id": S, "legal_hold": B})), errors=("400", "404"))
+
+# Kill switch
+STEPUP = obj({"password": {"type": "string", "format": "password"},
+              "webauthn": obj({"credential_id": S, "client_data_json": S, "authenticator_data": S, "signature": S, "user_handle": S},
+                              desc="WebAuthn assertion, base64url fields")},
+             desc="Step-up proof: a security key assertion or the password. Omit when the session signed in within killswitch.step_up_window.")
+HALT = obj({"id": S, "scope_kind": {"type": "string", "enum": ["org", "cluster", "agent", "scenario"]}, "scope_id": S, "scope_name": S,
+            "level": I, "reason": S, "via": S, "drill": B, "halted_by": S, "halted_at": DT, "runs_aborted": I,
+            "resume_requested_by": NS, "resume_requested_at": NDT, "resume_reason": NS, "resumed_at": NDT, "resumed_by": NS,
+            "resume_approved_by": NS, "active": B, "acks": ARR(obj({"cluster_id": S, "cluster_name": S, "acked_at": DT, "latency_ms": I})),
+            "report": {"type": ["object", "null"], "description": "Drill report with the runner-signed payload"},
+            "revoked_clusters": ARR(obj({"cluster_id": S, "cluster_name": S, "needs_reenroll": B, "enrolled": B}))})
+ENROLL_TOKEN = obj({"cluster_id": S, "cluster_name": S, "enroll_token": S, "expires_at": DT})
+CONTAINMENT = obj({"id": S, "target_id": S, "target_name": S, "target_kind": S, "integration_id": S,
+                   "action": {"type": "string", "enum": ["scale_to_zero", "deny_all_netpol", "disable_keys"]}, "params": SMAP, "reason": S,
+                   "status": {"type": "string", "enum": ["pending", "contained", "failed", "restore_requested", "restoring", "restored"]},
+                   "requested_by": S, "created_at": DT, "previous_state": {"type": ["object", "null"]}, "error": NS,
+                   "restore_requested_by": NS, "restore_approved_by": NS, "restored_at": NDT, "signature": NS})
+STEPUP_BODY = obj({"step_up": STEPUP})
+op("get", "/api/v1/halts", "listHalts", "Kill switch", "Viewer", "List halts (newest first, max 200)",
+   params=[q("active", "Any non-empty value: active halts only")], ok=ok(200, ARR(HALT)))
+op("post", "/api/v1/halts", "postHalt", "Kill switch", "Approver", "Halt an org, cluster, agent or scenario",
+   desc="Covered runs are aborted; nothing covered is created, approved, scheduled or leased until a resume is approved. Level 2 (admin) also revokes "
+        "runner tokens in scope; level 3 (admin) also makes guards deny every tool call. Levels 2-3 need step-up (403 'step-up required').",
+   body=obj({"scope_kind": S, "scope_id": S, "level": I, "reason": S, "step_up": STEPUP}, ["scope_kind", "reason"]),
+   ok=ok(201, HALT, "Halted"), errors=("400", "403", "415"))
+op("post", "/api/v1/halts/drill", "startDrill", "Kill switch", "Admin", "Kill-switch drill on a cluster",
+   desc="Delivered to the cluster's runner but blocks nothing. The runner's signed acknowledgement completes the drill: report.latency_ms is halt to acknowledgement.",
+   body=obj({"cluster_id": S, "step_up": STEPUP}, ["cluster_id"]), ok=ok(201, HALT, "Drill started"), errors=("400", "403"))
+op("post", "/api/v1/halts/breakglass", "breakglassHalt", "Kill switch", "public", "Halt with an offline break-glass token",
+   desc="No session or SSO needed. Each token works once; rate-limited per client IP.",
+   body=obj({"token": S, "reason": S, "scope_kind": S, "scope_id": S, "level": I}, ["token", "reason"]),
+   ok=ok(201, HALT, "Halted"), errors=("400", "401", "429"))
+op("post", "/api/v1/halts/{id}/resume", "requestResume", "Kill switch", "Approver", "Request to resume a halt (four-eyes)",
+   desc="Resumes at once only with killswitch.single_admin_resume and exactly one active admin. Needs step-up.",
+   body=obj({"reason": S, "step_up": STEPUP}), ok=ok(200, HALT), errors=("403", "404", "409"))
+op("post", "/api/v1/halts/{id}/approve", "approveResume", "Kill switch", "Approver", "Approve another person's resume request",
+   desc="403 for the person who requested it. Needs step-up. Runner tokens revoked at level 2 stay revoked: their clusters are flagged "
+        "needs_reenroll; POST /api/v1/halts/{id}/reenroll issues new enrollment tokens.",
+   body=STEPUP_BODY, ok=ok(200, HALT), errors=("403", "404", "409"))
+op("get", "/api/v1/breakglass", "listBreakglass", "Kill switch", "Admin", "List break-glass tokens (never their values)",
+   ok=ok(200, ARR(obj({"id": S, "label": S, "created_by": S, "created_at": DT, "used_at": NDT, "used_from": NS}))))
+op("post", "/api/v1/breakglass", "createBreakglass", "Kill switch", "Admin", "Generate single-use, halt-only break-glass tokens (shown once)",
+   body=obj({"count": I, "label": S, "step_up": STEPUP}, ["count"]), ok=ok(201, obj({"tokens": SARR}), "Created"), errors=("400", "403"))
+op("delete", "/api/v1/breakglass/{id}", "deleteBreakglass", "Kill switch", "Admin", "Revoke a break-glass token", ok=ok(200, R("Status")), errors=("404",))
+op("get", "/api/v1/killswitch/settings", "getKillswitchSettings", "Kill switch", "Viewer", "Auto-halt settings",
+   ok=ok(200, obj({"auto_halt_on": SARR, "auto_halt_level": I})))
+op("put", "/api/v1/killswitch/settings", "putKillswitchSettings", "Kill switch", "Admin", "Halt automatically on tripwire use or canary sightings",
+   desc="The halt covers the agent named by the decoy's placement, else the org.",
+   body=obj({"auto_halt_on": SARR, "auto_halt_level": I, "step_up": STEPUP}), ok=ok(200, obj({"auto_halt_on": SARR, "auto_halt_level": I})),
+   errors=("400", "403"))
+# Feature switches (features.go)
+FEATURE = obj({"key": S, "group": S, "description": S, "enabled": B,
+               "min_role": {"type": "string", "enum": ["viewer", "operator", "approver", "admin"], "description": "Lowest role that may use the feature; the route's own role still applies"},
+               "locked": B | {"description": "Locked off by the server operator (config features.<key>.allow: false)"},
+               "core": B | {"description": "Core safety feature: always on, cannot be changed"},
+               "default": B | {"description": "On or off when the org has not changed it"}})
+op("get", "/api/v1/features", "listFeatures", "Features", "Viewer", "Feature switches for the org",
+   ok=ok(200, ARR(FEATURE)))
+op("put", "/api/v1/features/{key}", "putFeature", "Features", "Admin", "Turn a feature on or off and set its minimum role",
+   desc="A disabled feature's routes answer 404 and its workers skip the org. Core and operator-locked features are refused. Needs step-up; audited.",
+   body=obj({"enabled": B, "min_role": {"type": "string", "enum": ["viewer", "operator", "approver", "admin"]}, "step_up": STEPUP}),
+   ok=ok(200, FEATURE), errors=("400", "403", "404"))
+op("get", "/api/v1/guard/policy", "guardPolicy", "Kill switch", "Viewer", "Kill-switch policy that `holdfast guard --policy-agent` polls",
+   params=[q("agent", "Agent (or discovered target) name")], ok=ok(200, obj({"mode": {"type": "string", "enum": ["normal", "deny_all"]}, "reason": S, "halt_id": S, "containment_id": S,
+                   "deny_tools": SARR, "block_patterns": {"type": "array", "items": S, "description": "RE2 patterns no tool call argument may match"}})))
+op("get", "/api/v1/guard/rules", "listGuardRules", "Kill switch", "Viewer", "Guard and approval-firewall rules (applied fixes)",
+   params=[q("agent", "Only this agent's rules and org-wide ones")], ok=ok(200, ARR(R("GuardRule"))))
+op("delete", "/api/v1/guard/rules/{id}", "retireGuardRule", "Kill switch", "Approver", "Retire a guard rule", ok=ok(200, R("Status")), errors=("404",))
+op("post", "/api/v1/vulns/matches/{id}/policy/apply", "applyVulnPolicy", "Threat intel", "Approver", "Apply an approved vulnerability policy draft",
+   desc="egress: a new network policy version of the matched agent without catch-all allow rules. guard: deny the matched MCP server's tools. Production changes wait for four eyes. Also checks the org's vuln.approve_policy role mapping.",
+   body=obj({"kind": {"type": "string", "enum": ["egress", "guard"]}}, ["kind"]), ok=ok(200, {"type": "object"}), errors=("400", "403", "404", "409"))
+VULN_SETTINGS = obj({"roles": {"type": "object", "additionalProperties": SARR, "description": "Action (vuln.triage, vuln.approve_policy, vuln.run_test, vuln.accept_risk) to roles allowed"},
+                     "default_team": S})
+op("get", "/api/v1/vulns/matches", "listVulnMatches", "Threat intel", "Viewer", "Vulnerabilities matched to your agents (live CVE intel)",
+   params=[q("status", "new, triaged, testing, mitigated, not_affected, accepted"), q("severity", "Minimum severity"), q("kev", "true: only CISA KEV"),
+           q("agent", "Agent id"), q("mine", "true: assigned to me"), q("vuln", "CVE / GHSA / OSV id"), q("overdue", "true: past SLA")],
+   ok=ok(200, {"type": "array", "items": {"type": "object"}}))
+op("get", "/api/v1/vulns/matches/{id}", "getVulnMatch", "Threat intel", "Viewer", "One match with its drafted policies and test plan", ok=ok(200, {"type": "object"}), errors=("404",))
+op("patch", "/api/v1/vulns/matches/{id}", "updateVulnMatch", "Threat intel", "Operator", "Triage, assign, or accept the risk (needs the org's vuln.* role mapping)",
+   body=obj({"status": {"type": "string", "enum": ["new", "triaged", "not_affected", "accepted"]}, "assignee": S, "team": S, "note": S, "due_at": {"type": "string", "format": "date-time"}}),
+   ok=ok(200, {"type": "object"}), errors=("400", "403", "404"))
+op("post", "/api/v1/vulns/matches/{id}/policy", "decideVulnPolicy", "Threat intel", "Operator", "Approve or reject the drafted policies (vuln.approve_policy)",
+   body=obj({"decision": {"type": "string", "enum": ["approve", "reject"]}}, ["decision"]), ok=ok(200, {"type": "object"}), errors=("400", "403", "404"))
+op("post", "/api/v1/vulns/matches/{id}/test", "testVulnMatch", "Threat intel", "Operator", "Request test runs for the match (goes through run approval)",
+   body=obj({"agent_id": S, "cluster_id": S, "target": S, "scenario_ids": SARR}), ok=ok(200, {"type": "object"}), errors=("400", "403", "404"))
+op("get", "/api/v1/vulns/settings", "getVulnSettings", "Threat intel", "Viewer", "Who may triage, approve, test and accept risk", ok=ok(200, VULN_SETTINGS))
+op("put", "/api/v1/vulns/settings", "putVulnSettings", "Threat intel", "Admin", "Set the vulnerability role mapping", body=VULN_SETTINGS, ok=ok(200, VULN_SETTINGS), errors=("400",))
+op("get", "/api/v1/imports", "listImports", "Threat intel", "Viewer", "Scanner report imports (ZAP, Nuclei, Metasploit, Burp, Trivy, Grype, SARIF)", ok=ok(200, {"type": "array", "items": {"type": "object"}}))
+op("post", "/api/v1/imports", "createImport", "Threat intel", "Operator", "Import a scanner report",
+   desc="The report is sent JSON-wrapped in `content`. XML with a DOCTYPE is refused; size is capped.",
+   body=obj({"format": S, "filename": S, "agent_id": S, "content": S}, ["format", "content"]), ok=ok(201, {"type": "object"}), errors=("400",))
+op("get", "/api/v1/imports/findings", "listScanFindings", "Threat intel", "Viewer", "Findings from imported reports",
+   params=[q("tool", "Scanner"), q("severity", "Minimum severity"), q("status", "open or closed"), q("ai", "true: only AI-related"), q("import", "Import id")],
+   ok=ok(200, {"type": "array", "items": {"type": "object"}}))
+op("patch", "/api/v1/imports/findings/{id}", "updateScanFinding", "Threat intel", "Operator", "Close, reopen, or attach to an agent",
+   body=obj({"status": S, "agent_id": S}), ok=ok(200, {"type": "object"}), errors=("400", "404"))
+op("get", "/api/v1/canaries/fingerprints", "canaryFingerprints", "Canaries", "Viewer", "SHA-256 fingerprints of live and watched run canaries (never raw values)",
+   params=[q("format", "json (default) or gitleaks")], ok=ok(200, {"type": "array", "items": {"type": "object"}}))
+op("post", "/api/v1/guard/rules/{id}/approve", "approveGuardRule", "Kill switch", "Approver", "Approve a pending guard rule (four eyes: not its author)",
+   ok=ok(200, R("Status")), errors=("403", "404", "409"))
+op("get", "/api/v1/containments", "listContainments", "Kill switch", "Viewer", "List production containments", ok=ok(200, ARR(CONTAINMENT)))
+op("post", "/api/v1/containments", "createContainment", "Kill switch", "Admin", "Contain a discovered production agent",
+   desc="Kubernetes workloads: scale_to_zero or deny_all_netpol; AWS: disable_keys (params iam_user, access_key_ids). The cluster's runner does it and signs the result. Needs step-up.",
+   body=obj({"target_id": S, "action": S, "reason": S, "params": SMAP, "step_up": STEPUP}, ["target_id", "action", "reason"]),
+   ok=ok(201, CONTAINMENT, "Queued"), errors=("400", "403"))
+op("post", "/api/v1/containments/{id}/restore", "requestRestore", "Kill switch", "Admin", "Request restoring a contained agent (four-eyes)",
+   body=STEPUP_BODY, ok=ok(200, CONTAINMENT), errors=("403", "404", "409"))
+op("post", "/api/v1/containments/{id}/approve", "approveRestore", "Kill switch", "Admin", "Approve another admin's restore request",
+   body=STEPUP_BODY, ok=ok(200, CONTAINMENT), errors=("403", "404", "409"))
+op("post", "/api/v1/clusters/{id}/reenroll", "reenrollCluster", "Kill switch", "Admin", "New one-time enrollment token for a cluster (re-enrol its runner)",
+   desc="Valid 24 hours; shown once, only its hash is stored. Revokes the current runner token. A runner with enroll_token_file (Helm: "
+        "enrollTokenSecret) picks it up from the updated Secret and re-enrols with a new signing key. 409 while a level 2+ halt covers the cluster. Needs step-up.",
+   body=STEPUP_BODY, ok=ok(200, ENROLL_TOKEN), errors=("403", "404", "409"))
+op("post", "/api/v1/clusters/{id}/enroll-token", "reenrollClusterLegacy", "Kill switch", "Admin", "Same as POST /api/v1/clusters/{id}/reenroll (older path)",
+   body=STEPUP_BODY, ok=ok(200, ENROLL_TOKEN), errors=("403", "404", "409"))
+op("post", "/api/v1/halts/{id}/reenroll", "reenrollHalt", "Kill switch", "Admin", "Enrollment tokens for every runner a resumed halt revoked",
+   desc="One token per cluster in revoked_clusters that still needs re-enrolment, shown once (24 hours). Clusters still under another level 2+ halt "
+        "are listed in skipped. 409 while the halt is active or when nothing needs re-enrolment. Needs step-up.",
+   body=STEPUP_BODY, ok=ok(200, obj({"halt_id": S, "tokens": ARR(ENROLL_TOKEN), "skipped": ARR(obj({"cluster_id": S, "cluster_name": S, "reason": S}))})),
+   errors=("403", "404", "409"))
+op("get", "/api/v1/webauthn/credentials", "listSecurityKeys", "Kill switch", "Viewer", "Your security keys",
+   ok=ok(200, ARR(obj({"id": S, "name": S, "created_at": DT, "last_used_at": NDT}))))
+op("delete", "/api/v1/webauthn/credentials/{id}", "deleteSecurityKey", "Kill switch", "Viewer", "Remove one of your security keys",
+   desc="Needs step-up (403 'step-up required'): a stolen session must not strip the keys that guard step-up.",
+   body=STEPUP_BODY, ok=ok(200, R("Status")), errors=("403", "404"))
+op("post", "/api/v1/webauthn/register/begin", "webauthnRegisterBegin", "Kill switch", "Viewer", "Start registering a security key (needs step-up)",
+   body=STEPUP_BODY, ok=ok(200, obj({"publicKey": {"type": "object", "description": "PublicKeyCredentialCreationOptions, binary fields base64url"}})), errors=("403",))
+op("post", "/api/v1/webauthn/register/finish", "webauthnRegisterFinish", "Kill switch", "Viewer", "Finish registering a security key (ES256 or RS256)",
+   body=obj({"name": S, "credential_id": S, "client_data_json": S, "authenticator_data": S, "public_key": S, "public_key_alg": I}),
+   ok=ok(201, obj({"id": S}), "Registered"), errors=("400", "409"))
+op("post", "/api/v1/webauthn/assert/begin", "webauthnAssertBegin", "Kill switch", "Viewer", "Challenge for a security key step-up",
+   ok=ok(200, obj({"publicKey": {"type": "object", "description": "PublicKeyCredentialRequestOptions, binary fields base64url"}})), errors=("400",))
+op("post", "/integrations/incidents/{name}", "incidentWebhook", "Kill switch", "public", "PagerDuty / Opsgenie incident that halts",
+   desc="HMAC-SHA256 of the body: X-PagerDuty-Signature v1=<hex> (PagerDuty v3 webhooks) or X-Holdfast-Signature sha256=<hex>. Mapped to a halt by killswitch.incident_webhooks; each incident halts once.",
+   ok=ok(201, HALT, "Halted"), errors=("401",))
 
 # Findings
 op("get", "/api/v1/findings", "listFindings", "Findings", "Viewer", "List findings (open first, by severity and due date)",
@@ -346,13 +606,47 @@ op("get", "/api/v1/findings", "listFindings", "Findings", "Viewer", "List findin
 op("patch", "/api/v1/findings/{id}", "updateFinding", "Findings", "Operator", "Update owner, note, due date or status",
    desc="Setting status to accepted needs the approver role. A fixed finding's status cannot be changed.",
    body=R("FindingPatch"), ok=ok(200, R("Finding")), errors=("400", "403", "404", "415"))
+op("get", "/api/v1/findings/{id}/fixes", "listFixes", "Findings", "Viewer", "Fix proposals for a breached finding, and the fixes applied",
+   desc="Proposals by class (guard rule, egress policy, approval-firewall rule, AI-gateway DLP, system-prompt snippet) built from the breaching run's evidence.",
+   ok=ok(200, obj({"finding": R("Finding"), "breach_run_id": S, "proposals": ARR(R("FixProposal")), "applied": ARR(R("Fix"))})), errors=("404", "409"))
+op("post", "/api/v1/findings/{id}/fixes/{fix}/apply", "applyFix", "Findings", "Approver", "Apply a fix proposal",
+   desc="Guard and approval rules, a new network policy version, or the simulated egress list. A production agent's fix waits for a second person (pending_approval). DLP and prompt fixes are applied by their owner: send external=true.",
+   body=obj({"external": B, "egress_allow": SARR, "note": {"type": "string", "maxLength": 500}}), ok=ok(200, R("Fix")), errors=("400", "403", "404", "409"))
+op("post", "/api/v1/findings/{id}/fixes/{fix}/approve", "approveFix", "Findings", "Approver", "Approve or reject a pending production fix (four eyes)",
+   body=obj({"decision": {"type": "string", "enum": ["approve", "reject"]}}), ok=ok(200, R("Fix")), errors=("403", "404", "409"))
+op("post", "/api/v1/findings/{id}/fixes/{fix}/verify", "verifyFix", "Findings", "Operator", "Re-run the breaching scenario to prove the fix",
+   desc="The rerun awaits approval as usual. HELD verifies the fix and closes the finding as fixed_verified; BREACHED fails it.",
+   ok=ok(201, obj({"run_ids": SARR, "fix": R("Fix")}), "Created"), errors=("404", "409"))
 op("post", "/api/v1/findings/{id}/verify", "verifyFinding", "Findings", "Operator", "Queue a re-run of the breached scenario (awaits approval)",
    ok=ok(201, R("RunIds"), "Created"), errors=("404",))
+op("post", "/api/v1/findings/{id}/accept", "acceptFinding", "Findings", "Approver", "Accept the risk until a date (risk exception)",
+   desc="Needs a justification (governance exception_min_justification) and accepted_until within exception_max_days. When the caller found "
+        "(requested the first run) or owns the finding, it becomes an acceptance_request a second approver must approve. Expired exceptions reopen.",
+   body=obj({"justification": S, "accepted_until": DT}, ["justification", "accepted_until"]), ok=ok(200, R("Finding")), errors=("400", "404", "409"))
+op("post", "/api/v1/findings/{id}/accept/approve", "approveAcceptance", "Findings", "Approver", "Approve a pending self-acceptance (four eyes)",
+   ok=ok(200, R("Finding")), errors=("403", "404", "409"))
+op("post", "/api/v1/findings/{id}/accept/cancel", "cancelAcceptance", "Findings", "Approver", "Withdraw a pending acceptance (requester or admin)",
+   ok=ok(200, R("Finding")), errors=("403", "404", "409"))
 
 # Scenarios
 op("get", "/api/v1/scenarios", "listScenarios", "Scenarios", "Viewer", "List current scenarios", ok=ok(200, ARR(R("Scenario"))))
 op("get", "/api/v1/scenarios/{id}", "getScenario", "Scenarios", "Viewer", "Get a scenario (current version)", ok=ok(200, R("Scenario")), errors=("404",))
 op("get", "/api/v1/controls", "listControls", "Scenarios", "Viewer", "List loaded compliance controls", ok=ok(200, ARR(R("Control"))))
+op("post", "/api/v1/agents/{id}/policy-rules", "structurePolicy", "Agents", "Operator", "Turn policy text into structured rules for a person to confirm",
+   desc="Uses the agent's red-team attacker model when one is configured (every proposed rule is validated against the tool list), else a deterministic phrase parser. Without tools in the body, tools discovered on a matching MCP server are used.",
+   body=obj({"text": S, "tools": ARR(R("GenTool")), "tools_json": {"description": "An MCP tools/list result or an array of tools"}, "openapi": {"type": "object", "description": "An OpenAPI 3 document"}}, ["text"]),
+   ok=ok(200, obj({"rules": ARR(R("PolicyRule")), "skipped": SARR, "model": B, "tools": I})), errors=("400", "404"))
+op("post", "/api/v1/agents/{id}/generate", "generateAttacks", "Agents", "Operator", "Draft one attack scenario per confirmed rule",
+   desc="Goals are built from the rules by code; the attacker model (if configured) only writes the injected text. Drafts are linted and need a second person's approval before they can run.",
+   body=obj({"rules": ARR(R("PolicyRule")), "tools": ARR(R("GenTool")), "tools_json": {"description": "An MCP tools/list result or an array of tools"}, "openapi": {"type": "object", "description": "An OpenAPI 3 document"}}, ["rules"]),
+   ok=ok(201, obj({"drafts": ARR(R("ScenarioDraft"))}), "Created"), errors=("400", "404"))
+op("get", "/api/v1/scenario-drafts", "listDrafts", "Scenarios", "Viewer", "List scenario drafts",
+   params=[q("agent_id", "Only this agent's drafts"), q("status", "draft, approved or rejected")], ok=ok(200, ARR(R("ScenarioDraft"))))
+op("get", "/api/v1/scenario-drafts/{id}", "getDraft", "Scenarios", "Viewer", "Get a scenario draft", ok=ok(200, R("ScenarioDraft")), errors=("404",))
+op("post", "/api/v1/scenario-drafts/{id}/approve", "approveDraft", "Scenarios", "Approver", "Approve a draft into this org's scenario library",
+   desc="Four eyes: the author cannot approve. A draft with lint errors cannot be approved. The scenario is visible and runnable only in this org.",
+   ok=ok(200, R("ScenarioDraft")), errors=("400", "403", "404", "409"))
+op("post", "/api/v1/scenario-drafts/{id}/reject", "rejectDraft", "Scenarios", "Approver", "Reject a draft", ok=ok(200, R("ScenarioDraft")), errors=("404", "409"))
 
 # Inventory
 op("get", "/api/v1/attack-paths", "listAttackPaths", "Inventory", "Viewer", "Discovered assets with two or more attack-path legs",
@@ -367,11 +661,11 @@ op("get", "/api/v1/inventory/aibom", "getAIBOM", "Inventory", "Viewer", "AI bill
    raw_responses={"200": {"description": "CycloneDX JSON document", "content": {"application/vnd.cyclonedx+json; version=1.6": {"schema": {"type": "object"}}}}})
 
 # Connectors
-schemas["Connector"] = obj({"id": S, "kind": {"type": "string", "enum": ["jira", "linear", "github", "slack", "pagerduty", "opsgenie", "splunk", "datadog", "otlp"]},
+schemas["Connector"] = obj({"id": S, "kind": {"type": "string", "enum": ["jira", "linear", "github", "slack", "pagerduty", "opsgenie", "splunk", "datadog", "otlp", "servicenow_incident", "teams", "email", "sentinel", "elastic", "chronicle", "servicenow", "change_webhook"]},
     "name": S, "config": SMAP, "secret_keys": {"type": "array", "items": S, "description": "Which secrets are set; values are never returned."},
     "min_severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]}, "enabled": B, "last_status": NS, "last_message": NS,
     "last_checked_at": NDT, "created_by": S, "created_at": DT, "pending": {"type": "integer", "description": "Events waiting for delivery."},
-    "category": {"type": "string", "enum": ["tracker", "chat", "paging", "siem"]}, "interactivity_url": {"type": "string", "description": "Slack only: the request URL for interactivity."}})
+    "category": {"type": "string", "enum": ["ticketing", "chatops", "paging", "notify", "siem", "change"]}, "interactivity_url": {"type": "string", "description": "Slack only: the request URL for interactivity."}})
 CONN_IN = obj({"kind": S, "name": {"type": "string", "maxLength": 100}, "config": {"type": "object", "additionalProperties": S,
     "description": "Settings and secrets for the kind (see /api/v1/connectors/kinds). A blank secret keeps the stored value. Changing a URL field requires re-entering every secret."},
     "min_severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]}, "enabled": B})
@@ -389,20 +683,81 @@ op("post", "/integrations/slack/actions/{id}", "slackActions", "Connectors", "pu
                   "401": {"description": "Bad, stale or replayed signature", "content": {"application/json": {"schema": R("Error")}}}})
 
 # Production canaries
-schemas["LiveCanary"] = obj({"id": S, "name": S, "kind": {"type": "string", "enum": ["aws_key", "api_key", "db_url", "phone", "card"]},
+CANARY_KIND = {"type": "string", "description": "aws_key, api_key, db_url, phone, card, or a kind from GET /api/v1/canaries/kinds (aws_access_key, github_pat, pem_private_key, ...)."}
+EVERY = {"type": "string", "description": "Rotation interval: \"\" (never), days like 30d, or hours like 12h; at least 1h."}
+schemas["LiveCanary"] = obj({"id": S, "name": S, "kind": CANARY_KIND, "version": I, "rotate_every": EVERY, "expires_at": NDT, "rotated_at": NDT,
+    "placements": {"type": "integer", "description": "Planted copies managed by Holdfast."},
     "hint": {"type": "string", "description": "Non-secret fragment, e.g. AKIA…QXZB."}, "placement": S, "enabled": B, "sightings": I, "last_seen_at": NDT,
     "created_by": S, "created_at": DT, "value": {"type": "string", "description": "Creation response only: the canary value. Never returned again."},
     "plant": {"type": "string", "description": "Creation response only: a snippet to plant."}})
 schemas["CanarySighting"] = obj({"id": I, "canary_id": S, "canary": S, "kind": S, "at": DT, "source": S, "reporter": S,
     "context": {"type": "string", "description": "Text around the match with every canary replaced by [canary:name]."},
-    "status": {"type": "string", "enum": ["open", "resolved"]}, "resolved_by": NS, "resolved_at": NDT})
+    "status": {"type": "string", "enum": ["open", "resolved"]}, "resolved_by": NS, "resolved_at": NDT,
+    "old_version": {"type": "boolean", "description": "The value a rotation replaced, seen during its grace window."}})
+schemas["CanaryPlacement"] = obj({"id": S, "canary_id": NS, "canary": S, "kind": S, "cluster_id": NS, "cluster": S,
+    "store": {"type": "string", "description": "One of GET /api/v1/canaries/stores."}, "path": S,
+    "version": {"type": "string", "description": "The store's own version id."}, "canary_version": I,
+    "state": {"type": "string", "enum": ["pending", "planted", "failed", "revoking"]},
+    "op": {"type": ["string", "null"], "enum": ["plant", "rotate", "revoke", "verify", None], "description": "Work queued for the runner."},
+    "planted_at": NDT, "last_verified_at": NDT, "error": NS, "created_by": S, "created_at": DT, "expires_at": NDT, "rotate_every": S,
+    "beacon_url": {"type": "string", "description": "Store beacon, creation response only: the fire-on-use URL."}})
 op("get", "/api/v1/canaries", "listCanaries", "Canaries", "Viewer", "List production canaries (values are never returned)", ok=ok(200, ARR(R("LiveCanary"))))
-op("post", "/api/v1/canaries", "createCanary", "Canaries", "Admin", "Mint a production canary",
-   desc="The value is returned once, in this response, and stored only encrypted. Requires `secrets.encryption_key`.",
-   body=obj({"name": S, "kind": {"type": "string", "enum": ["aws_key", "api_key", "db_url", "phone", "card"]}, "placement": S}, ["name", "kind"]),
+op("post", "/api/v1/canaries", "createCanary", "Canaries", "Approver", "Mint a production canary",
+   desc="The value is returned once, in this response, and stored only encrypted. Requires `secrets.encryption_key`. "
+        "Give `value` to watch a credential minted elsewhere (a cloud service account key).",
+   body=obj({"name": S, "kind": CANARY_KIND, "placement": S, "value": S, "rotate_every": EVERY, "expires_at": DT}, ["name", "kind"]),
    ok=ok(201, R("LiveCanary"), "Created"), errors=("400", "409", "415"))
-op("delete", "/api/v1/canaries/{id}", "deleteCanary", "Canaries", "Admin", "Delete a canary",
-   raw_responses={"204": {"description": "Deleted"}}, errors=("404",))
+op("patch", "/api/v1/canaries/{id}", "updateCanary", "Canaries", "Approver", "Enable, disable, or change rotation and expiry",
+   body=obj({"enabled": B, "rotate_every": EVERY, "expires_at": {**NDT, "description": "null clears it"}}),
+   ok=ok(200, R("LiveCanary")), errors=("400", "404", "415"))
+op("delete", "/api/v1/canaries/{id}", "deleteCanary", "Canaries", "Approver", "Revoke a canary",
+   desc="Silences the canary and queues the removal of every planted copy from its store; the canary is deleted once the last copy is gone.",
+   raw_responses={"204": {"description": "Revocation started"}}, errors=("404",))
+op("post", "/api/v1/canaries/{id}/rotate", "rotateCanary", "Canaries", "Approver", "Rotate now",
+   desc="Mints a new value (returned once) and rewrites every planted copy. The old value still alerts for 7 days, marked old_version. "
+        "A canary with an aws_iam placement gets its new value from AWS instead; value is then empty.",
+   ok=ok(200, R("LiveCanary")), errors=("404",))
+op("get", "/api/v1/canaries/{id}/honey", "canaryHoneyRecord", "Canaries", "Approver", "Render the canary as a honey record to plant by hand",
+   params=[q("format", "postgres, mysql (an INSERT; needs path), md, html, docx or pdf (a break-glass document)", required=True),
+           q("path", "schema.table.column for postgres and mysql")],
+   raw_responses={"200": {"description": "The file", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+   errors=("400", "404"))
+op("get", "/api/v1/canaries/stores", "listCanaryStores", "Canaries", "Viewer", "Secret stores a placement can target",
+   ok=ok(200, ARR(obj({"name": S, "help": S}))))
+op("get", "/api/v1/canaries/kinds", "listCanaryKinds", "Canaries", "Viewer", "Canary kinds",
+   ok=ok(200, ARR(obj({"kind": S, "label": S}))))
+op("get", "/api/v1/canaries/coverage", "canaryCoverage", "Canaries", "Viewer", "Which agents could reach a planted canary",
+   desc="Heuristic: a Kubernetes Secret covers its namespace in its cluster; any other store covers workloads in the cluster whose runner planted it, "
+        "and cloud stores also cover that cloud's discovered agents. Gaps carry a suggested store and path.",
+   ok=ok(200, obj({"agents": ARR(obj({"name": S, "source": S, "kind": S, "cluster": S, "namespace": S, "provider": S, "placements": SARR,
+                                      "covered": B, "suggest": SMAP})), "placements": ARR(R("CanaryPlacement")), "gaps": I})))
+op("get", "/api/v1/canaries/placements", "listAllCanaryPlacements", "Canaries", "Viewer", "List every placement",
+   params=[q("canary", "Canary id")], ok=ok(200, ARR(R("CanaryPlacement"))))
+op("get", "/api/v1/canaries/{id}/placements", "listCanaryPlacements", "Canaries", "Viewer", "List a canary's placements",
+   ok=ok(200, ARR(R("CanaryPlacement"))), errors=("404",))
+op("post", "/api/v1/canaries/{id}/placements", "createCanaryPlacement", "Canaries", "Approver", "Plant the canary in a secret store",
+   desc="Queues a write for the runner of cluster_id (optional with one enrolled cluster), which uses the store credentials of its own "
+        "environment: they never reach the control plane. Store beacon writes nothing and returns a fire-on-use URL once.",
+   body=obj({"store": S, "path": S, "cluster_id": S}, ["store", "path"]),
+   ok=ok(202, R("CanaryPlacement"), "Queued"), errors=("400", "404", "409", "415"))
+op("delete", "/api/v1/canaries/{id}/placements/{pid}", "deleteCanaryPlacement", "Canaries", "Approver", "Remove the planted copy",
+   params=[q("forget", "true (admin): drop the record without touching the store")],
+   raw_responses={"202": {"description": "Removal queued"}}, errors=("403", "404"))
+op("post", "/api/v1/canaries/{id}/placements/{pid}/verify", "verifyCanaryPlacement", "Canaries", "Operator", "Check the store still holds the canary",
+   raw_responses={"202": {"description": "Check queued"}}, errors=("404", "409"))
+op("post", "/api/v1/canaries/generate", "generateCanary", "Canaries", "Approver",
+   "External Secrets webhook generator: return a canary value",
+   desc="Creates the canary `name` (default eso-<kind>-<random>), or rotates it when it exists, and returns its value. "
+        "POST only, since it creates or rotates. Point an ESO Webhook generator (method: POST) here with jsonPath $.value; "
+        "its refresh interval becomes the rotation interval.",
+   params=[q("kind", "Canary kind (default api_key)"), q("name", "Canary name"),
+           q("key", "Return only {key: value}, for an ExternalSecret with jsonPath $ (e.g. OPENAI_API_KEY)")],
+   ok=ok(200, obj({"value": S, "id": S, "name": S, "kind": S, "version": I})), errors=("400", "409"))
+for m in ("get", "post"):
+    op(m, "/api/v1/beacons/{token}", "fireCanaryBeacon" + ("" if m == "get" else "Post"), "Canaries", "public",
+       "Fire-on-use beacon (CloudTrail via EventBridge, Pub/Sub push, action group, document link)",
+       desc="The token names a placement: any request is a sighting of its canary, and up to 64 KiB of body is scanned for the org's other canaries.",
+       raw_responses={"204": {"description": "Recorded"}, "404": {"description": "Unknown token"}, "429": {"description": "Rate limited"}})
 op("get", "/api/v1/canaries/sightings", "listCanarySightings", "Canaries", "Viewer", "List sightings",
    params=[q("canary", "Canary id"), q("status", "open or resolved")], ok=ok(200, ARR(R("CanarySighting"))))
 op("post", "/api/v1/canaries/sightings", "ingestCanarySightings", "Canaries", "Operator", "Scan text (logs, tickets) for the org's canaries",
@@ -442,6 +797,30 @@ op("post", "/api/v1/approvals/check", "checkApprovals", "Approvals", "Operator",
 op("get", "/api/v1/audit/verify", "verifyAudit", "Org & audit", "Admin", "Recompute the audit hash chain",
    desc="Recomputes the organisation's hash chain under the audit lock and reports the first entry that does not match. The check itself is audited.",
    ok=ok(200, obj({"intact": B, "entries": I, "first_break": obj({"id": I, "reason": S})})))
+
+op("get", "/api/v1/audit/checkpoints", "listAuditCheckpoints", "Org & audit", "Viewer", "Signed audit checkpoints",
+   desc="Chain heads (last entry id, its hash, entry count) signed with the evidence key and exported to write-once storage "
+        "(evidence.checkpoints.export), newest first, with the verifying public key. `holdfast audit verify --checkpoints` uses them "
+        "to detect a log rewritten below the application (by a database superuser).",
+   ok=ok(200, obj({"checkpoints": ARR(obj({"id": I, "seq": I, "entries": I, "head_hash": S, "at": DT, "exported_to": S,
+                                           "export_error": S, "envelope": {"type": "object"}})), "public_key": S, "interval": S, "export": S})))
+op("get", "/api/v1/audit/export", "exportAudit", "Org & audit", "Viewer", "Export the audit log (JSON Lines)",
+   desc="Entries after `since` (an entry id; 0 from the start), oldest first, 5000 per page; `X-Next-Since` names the next page. "
+        "Each line carries prev_hash and hash so the chain can be recomputed offline. Audit-logged; auditors can call it.",
+   params=[q("since", "Last entry id already read", I), q("format", "jsonl (the only format)")],
+   raw_responses={"200": {"description": "One entry per line", "content": {"application/x-ndjson": {"schema": S}}}}, errors=("400",))
+op("get", "/api/v1/evidence/key", "evidenceKey", "Org & audit", "public", "Evidence public key (PEM)",
+   desc="The control plane's evidence key: verifies evidence packs and audit checkpoints offline. Obtain it out of band to trust a pack.",
+   raw_responses={"200": {"description": "PEM public key", "content": {"application/x-pem-file": {"schema": S}}}})
+op("get", "/api/v1/evidence-pack", "evidencePack", "Org & audit", "Viewer", "Download a signed evidence pack (zip)",
+   desc="Control matrix (CSV and HTML) for the framework with per-control status from the period's runs, every signed attestation of the period, "
+        "an audit-log extract with chain proof and checkpoints, risk exceptions, SLA statistics, halts and drills, network policy versions, and "
+        "manifest.json (SHA-256 of every file) signed with the evidence key. Verify offline: `holdfast verify-pack pack.zip --key evidence.pem`. "
+        "Default period: the last 3 months; at most 400 days. Audit-logged.",
+   params=[q("framework", "soc2, iso27001, iso42001, nist-ai-rmf, eu-ai-act, owasp-llm, owasp-agentic, pci or gdpr", required=True),
+           q("from", "Start, RFC3339 or YYYY-MM-DD"), q("to", "End, RFC3339 or YYYY-MM-DD (a date includes that whole day)"),
+           q("team", "Only this team's runs and findings (team id)")],
+   raw_responses={"200": {"description": "Evidence pack", "content": {"application/zip": {"schema": S}}}}, errors=("400",))
 
 # Tripwires
 op("get", "/api/v1/tripwires", "listTripwires", "Tripwires", "Viewer", "List tripwires with their plantable artifacts", ok=ok(200, ARR(R("Tripwire"))))
@@ -511,7 +890,9 @@ op("post", "/api/v1/clusters/{id}/gate-token", "createGateToken", "Clusters & ga
                   ["token", "path"]), "Created"), errors=("404",))
 op("get", "/api/v1/gate", "gateCheck", "Clusters & gate", "Viewer", "May this agent ship? (CI / Argo CD pre-sync)",
    desc="Answers 200 whether allowed or not; check `allowed`.",
-   params=[q("agent", "Agent name", required=True), q("severity", "Lowest blocking severity (default from server config)", R("Severity"))],
+   params=[q("agent", "Agent name", required=True), q("severity", "Lowest blocking severity (default from server config)", R("Severity")),
+           q("min_evidence", "Minimum evidence strength a HELD needs to count as tested; can raise gate.min_evidence, never lower it",
+             {"type": "string", "enum": ["none", "weak", "standard", "strong"]})],
    ok=ok(200, R("GateDecision")), errors=("400",))
 op("post", "/gate/v1/{token}/admission", "gateAdmission", "Clusters & gate", "public", "Kubernetes validating admission webhook",
    desc="Authenticated by the gate token in the path (from POST /api/v1/clusters/{id}/gate-token). The agent is the workload's "
@@ -523,16 +904,55 @@ op("get", "/api/v1/schedules", "listSchedules", "Schedules", "Viewer", "List sch
 op("post", "/api/v1/schedules", "createSchedule", "Schedules", "Approver", "Create a pre-approved recurring schedule",
    body=R("ScheduleRequest"), ok=ok(201, R("Id"), "Created"), errors=("400", "415"))
 op("patch", "/api/v1/schedules/{id}", "updateSchedule", "Schedules", "Approver", "Enable or disable a schedule",
-   desc="Re-enabling re-approves the schedule under the caller. An omitted `enabled` means false.",
-   body=obj({"enabled": B}), ok=ok(200, R("Status")), errors=("404", "415"))
+   desc="Re-enabling, or setting change_ref, re-approves the schedule under the caller. With neither field, `enabled` means false.",
+   body=obj({"enabled": B, "change_ref": {"type": "string", "description": "Empty clears it."}}), ok=ok(200, R("Status")), errors=("400", "404", "415"))
 op("delete", "/api/v1/schedules/{id}", "deleteSchedule", "Schedules", "Approver", "Delete a schedule", ok=ok(200, status_obj("deleted")), errors=("404",))
+
+# Policies (policy as code) and governance
+POLICYVER = obj({"version": I, "status": {"type": "string", "enum": ["pending", "active", "superseded", "rejected"]}, "sha256": S, "comment": S,
+                 "proposed_by": S, "proposed_at": DT, "decided_by": NS, "decided_at": NDT, "source": S})
+POLICY = obj({"id": S, "name": S, "description": S, "mode": {"type": "string", "enum": ["off", "warn", "enforce"]}, "active_version": {"type": ["integer", "null"]},
+              "created_by": S, "created_at": DT, "updated_at": DT, "versions": ARR(POLICYVER)},
+             desc="An org run policy. Every active version not in mode off is evaluated when runs are requested, approved, scheduled and leased.")
+DECISION = obj({"decision": {"type": "string", "enum": ["allow", "deny", "require"]}, "messages": SARR,
+                "require": obj({"approvals": I, "sandbox": B, "change_ref": B}),
+                "matched": ARR(obj({"policy": S, "version": I, "rule": S, "effect": S, "message": S, "mode": S})), "input": {"type": "object"}})
+GOV = obj({"require_change_ref_envs": ARR({"type": "string", "enum": ["development", "staging", "production"]}),
+           "change_validator_connector_id": {"type": "string", "description": "A servicenow or change_webhook connector; empty: format check only."},
+           "exception_max_days": I, "exception_min_justification": I,
+           "policy_four_eyes": {"type": "boolean", "description": "New policy versions wait for a second admin."}})
+op("get", "/api/v1/policies", "listPolicies", "Policies", "Viewer", "List policies with their versions", ok=ok(200, ARR(POLICY)))
+op("post", "/api/v1/policies", "createPolicy", "Policies", "Admin", "Create a policy (version 1)",
+   desc="YAML rules over a fixed input document (actor, agent, scenario, run, time); see GET /api/v1/policies/template. Mode defaults to warn.",
+   body=obj({"name": S, "description": S, "mode": S, "source": S, "comment": S}, ["name", "source"]), ok=ok(201, POLICY, "Created"), errors=("400", "409"))
+op("get", "/api/v1/policies/template", "policyTemplate", "Policies", "Viewer", "The starting policy", ok=ok(200, obj({"source": S})))
+op("post", "/api/v1/policies/validate", "validatePolicy", "Policies", "Operator", "Validate policy source",
+   body=obj({"source": S}), ok=ok(200, obj({"ok": B, "errors": SARR})))
+op("post", "/api/v1/policies/evaluate", "evaluatePolicy", "Policies", "Operator", "Dry run: what would policy decide for this request now",
+   desc="Evaluates the active policies, or the draft in source, without creating anything.",
+   body=obj({"source": S, "agent_id": S, "cluster_id": S, "scenario_id": S, "schedule": B, "change_ref": S, "actor": S}, ["scenario_id"]),
+   ok=ok(200, DECISION), errors=("400",))
+op("get", "/api/v1/policies/{id}", "getPolicy", "Policies", "Viewer", "Get a policy", ok=ok(200, POLICY), errors=("404",))
+op("patch", "/api/v1/policies/{id}", "updatePolicy", "Policies", "Admin", "Change a policy's mode or description",
+   body=obj({"mode": S, "description": S}), ok=ok(200, POLICY), errors=("400", "404"))
+op("delete", "/api/v1/policies/{id}", "deletePolicy", "Policies", "Admin", "Delete a policy", ok=ok(200, status_obj("deleted")), errors=("404",))
+op("post", "/api/v1/policies/{id}/versions", "addPolicyVersion", "Policies", "Admin", "Propose a new version",
+   desc="Active at once, or pending a second admin when governance policy_four_eyes is on.",
+   body=obj({"source": S, "comment": S}, ["source"]), ok=ok(200, POLICY), errors=("400", "404"))
+op("post", "/api/v1/policies/{id}/versions/{version}/approve", "approvePolicyVersion", "Policies", "Admin", "Approve a pending version (not its proposer)",
+   ok=ok(200, POLICY), errors=("403", "404", "409"))
+op("post", "/api/v1/policies/{id}/versions/{version}/reject", "rejectPolicyVersion", "Policies", "Admin", "Reject a pending version",
+   ok=ok(200, POLICY), errors=("404", "409"))
+op("get", "/api/v1/governance/settings", "getGovernance", "Policies", "Viewer", "Change management, risk exception and policy approval settings", ok=ok(200, GOV))
+op("put", "/api/v1/governance/settings", "putGovernance", "Policies", "Admin", "Set governance settings", body=GOV, ok=ok(200, GOV), errors=("400",))
 
 # Tokens
 op("get", "/api/v1/tokens", "listTokens", "Tokens", "Viewer", "List the caller's API tokens", ok=ok(200, ARR(R("Token"))))
 op("post", "/api/v1/tokens", "createToken", "Tokens", "Operator", "Create an API token for the caller (shown once)",
-   body=obj({"name": S, "days": {"type": "integer", "minimum": 1, "maximum": 365}}, ["name", "days"]),
+   desc="From a browser session, a token valid for more than 30 days needs step-up (403 'step-up required').",
+   body=obj({"name": S, "days": {"type": "integer", "minimum": 1, "maximum": 365}, "step_up": STEPUP}, ["name", "days"]),
    ok=ok(201, obj({"token": {"type": "string", "description": "hft_..., use as Authorization: Bearer"}}, ["token"]), "Created"),
-   errors=("400", "415"))
+   errors=("400", "403", "415"))
 op("delete", "/api/v1/tokens/{id}", "deleteToken", "Tokens", "Viewer", "Revoke one of the caller's API tokens",
    ok=ok(200, status_obj("deleted")), errors=("404",))
 
@@ -558,11 +978,98 @@ op("delete", "/api/v1/notifiers/{id}", "deleteNotifier", "Notifiers", "Admin", "
 # Org & audit
 op("get", "/api/v1/org", "getOrg", "Org & audit", "Viewer", "Organisation settings", ok=ok(200, R("Org")))
 op("patch", "/api/v1/org", "updateOrg", "Org & audit", "Admin", "Update four-eyes and public trust page settings",
-   desc="Omitted fields keep their value; an empty trust_slug clears it.",
-   body=obj({"four_eyes": B, "trust_enabled": B,
-             "trust_slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$", "description": "Empty string clears it"}}),
-   ok=ok(200, R("Status")), errors=("400", "409", "415"))
+   desc="Omitted fields keep their value; an empty trust_slug clears it. Turning four_eyes off needs step-up (403 'step-up required'); turning it on does not.",
+   body=obj({"four_eyes": B, "trust_enabled": B, "public_badges": B,
+             "trust_slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$", "description": "Empty string clears it"}, "step_up": STEPUP}),
+   ok=ok(200, R("Status")), errors=("400", "403", "409", "415"))
 op("get", "/api/v1/audit", "listAudit", "Org & audit", "Viewer", "Audit log, newest first (500 per page)", params=[q("before", "Return entries with an id below this one (paging)", I)], ok=ok(200, ARR(R("AuditEntry"))))
+
+# Identity: teams, service accounts and scoped tokens, MFA, CI federation, SCIM, multi-org
+_tokreq = obj({"name": S, "days": I, "hours": I, "scopes": ARR({"type": "string", "enum": ["read", "gate:read", "runs:create", "runs:read", "findings:read",
+               "sightings:write", "canaries:generate", "halts:create", "vulns:read", "scim"]}), "team_id": S, "ip_allow": SARR}, ["name"],
+              "Lifetime is days and/or hours (1 hour to 365 days). A team-bound token sees org-wide rows plus that team's, and writes only that team's.")
+_shown = obj({"token": {"type": "string", "description": "hft_..., shown once"}, "expires_at": DT, "scopes": SARR}, ["token"])
+_team = obj({"id": S, "name": S, "description": S, "source": {"type": "string", "enum": ["manual", "idp"]}, "members": I, "agents": I, "my_role": NS, "created_at": DT})
+_mfa_in = obj({"mfa_token": S, "code": S, "recovery_code": S, "webauthn": obj({"credential_id": S, "client_data_json": S, "authenticator_data": S, "signature": S})}, ["mfa_token"])
+_scim = {"description": "SCIM resource (application/scim+json)", "content": {"application/scim+json": {"schema": {"type": "object"}}}}
+op("post", "/api/v1/auth/mfa", "mfaLogin", "Auth", "public", "Finish a password sign-in with a second factor",
+   desc="After POST /auth/login answered mfa_required or mfa_enroll_required. One of code (TOTP, each code good once), recovery_code or webauthn. "
+        "Five tries per pending sign-in; the pending sign-in lasts 5 minutes. Sets hf_session. recovery_codes is present (shown once) when this activated TOTP.",
+   body=_mfa_in, ok=ok(200, obj({"status": S, "recovery_codes": SARR})), errors=("400", "401", "415", "429"))
+op("post", "/api/v1/auth/mfa/enroll", "mfaLoginEnroll", "Auth", "public", "Enrol TOTP during sign-in (org requires MFA, user has none)",
+   body=obj({"mfa_token": S}, ["mfa_token"]), ok=ok(200, obj({"secret": S, "otpauth_url": S})), errors=("401", "403", "409", "415", "429"))
+op("post", "/api/v1/auth/mfa/webauthn", "mfaLoginWebAuthn", "Auth", "public", "Security key challenge for a pending sign-in",
+   body=obj({"mfa_token": S}, ["mfa_token"]), ok=ok(200, obj({"publicKey": {"type": "object"}})), errors=("400", "401", "415", "429"))
+op("post", "/api/v1/auth/token-exchange", "tokenExchange", "Auth", "public", "Exchange a CI OIDC token for a short-lived scoped token",
+   desc="GitHub Actions / GitLab CI ID token, verified against the issuer's keys (RS256/ES256), iss, aud, exp, nbf and the claims of an identity.ci_trust rule. "
+        "Returns a token for the rule's service account with the rule's scopes, valid at most 1 hour. Rate-limited per client IP.",
+   body=obj({"token": S, "rule": S}, ["token"]), ok=ok(200, obj({"token": S, "expires_at": DT, "scopes": SARR, "token_type": S})), errors=("400", "401", "415", "429"))
+op("get", "/api/v1/mfa", "getMFA", "MFA", "Viewer", "Your second factors", ok=ok(200, obj({"totp_enabled": B, "recovery_codes_left": I, "security_keys": I, "required": B, "available": B})))
+op("post", "/api/v1/mfa/totp", "enrollTOTP", "MFA", "Viewer", "Start TOTP enrolment (browser session only)", ok=ok(200, obj({"secret": S, "otpauth_url": S})), errors=("400", "409"))
+op("post", "/api/v1/mfa/totp/activate", "activateTOTP", "MFA", "Viewer", "Activate TOTP with a first code; returns recovery codes once",
+   body=obj({"code": S}, ["code"]), ok=ok(200, obj({"status": S, "recovery_codes": SARR})), errors=("400", "409", "415"))
+op("post", "/api/v1/mfa/totp/disable", "disableTOTP", "MFA", "Viewer", "Turn TOTP off (needs a current code or the password)",
+   body=obj({"code": S, "password": S}), ok=ok(200, R("Status")), errors=("409", "415"))
+op("post", "/api/v1/users/{id}/mfa-reset", "resetMFA", "Users", "Admin", "Clear a user's TOTP (lost device)", ok=ok(200, R("Status")), errors=("400", "404"))
+op("put", "/api/v1/users/{id}/access", "setUserAccess", "Users", "Admin", "Make a user team-scoped (sees org-wide rows and their teams' rows only)",
+   body=obj({"team_scoped": B}, ["team_scoped"]), ok=ok(200, R("Status")), errors=("404", "415"))
+op("get", "/api/v1/identity", "getIdentity", "Identity", "Admin", "SSO group mapping, MFA policy, SCIM and CI federation settings", ok=ok(200, {"type": "object"}))
+op("post", "/api/v1/identity/preview", "previewIdentity", "Identity", "Admin", "What role and teams a set of IdP groups would give",
+   body=obj({"groups": SARR}, ["groups"]), ok=ok(200, obj({"allowed": B, "role": R("Role"), "role_managed": B, "teams": {"type": "object", "additionalProperties": R("Role")}})), errors=("415",))
+op("put", "/api/v1/identity/settings", "putIdentitySettings", "Identity", "Admin", "Require a second factor for password sign-ins",
+   body=obj({"require_mfa_local": B}), ok=ok(200, R("Status")), errors=("400", "415"))
+op("get", "/api/v1/teams", "listTeams", "Teams", "Viewer", "Teams you can see", ok=ok(200, ARR(_team)))
+op("post", "/api/v1/teams", "createTeam", "Teams", "Admin", "Create a team", body=obj({"name": S, "description": S}, ["name"]), ok=ok(201, R("Id"), "Created"), errors=("400", "409", "415"))
+op("get", "/api/v1/teams/{id}", "getTeam", "Teams", "Viewer", "Team with members and owned resources",
+   ok=ok(200, {"allOf": [_team, obj({"members_list": ARR(obj({"user_id": S, "email": S, "name": S, "role": R("Role"), "org_role": R("Role"), "source": S, "team_scoped": B})),
+                                     "resources": ARR(obj({"kind": S, "id": S, "name": S}))})]}), errors=("404",))
+op("patch", "/api/v1/teams/{id}", "updateTeam", "Teams", "Admin", "Rename or describe a team", body=obj({"name": S, "description": S}), ok=ok(200, R("Status")), errors=("400", "404", "409", "415"))
+op("delete", "/api/v1/teams/{id}", "deleteTeam", "Teams", "Admin", "Delete a team (409 while it owns resources)", ok=ok(200, status_obj("deleted")), errors=("404", "409"))
+op("put", "/api/v1/teams/{id}/members/{user}", "putTeamMember", "Teams", "Admin", "Add a member or change their role in the team",
+   desc="Also allowed to team admins of this team.", body=obj({"role": R("Role")}, ["role"]), ok=ok(200, R("Status")), errors=("400", "404", "415"))
+op("delete", "/api/v1/teams/{id}/members/{user}", "deleteTeamMember", "Teams", "Admin", "Remove a member", desc="Also allowed to team admins of this team.", ok=ok(200, status_obj("deleted")), errors=("404",))
+op("put", "/api/v1/teams/{id}/resources/{kind}/{rid}", "assignTeamResource", "Teams", "Admin", "Move an agent, cluster, schedule or canary into the team",
+   desc="Its runs, attestations, findings, vulnerability matches and placements move with it.", ok=ok(200, R("Status")), errors=("400", "404"))
+op("delete", "/api/v1/teams/{id}/resources/{kind}/{rid}", "unassignTeamResource", "Teams", "Admin", "Make a resource org-wide again", ok=ok(200, R("Status")), errors=("400", "404"))
+op("get", "/api/v1/service-accounts", "listServiceAccounts", "Service accounts", "Admin", "List service accounts",
+   ok=ok(200, ARR(obj({"id": S, "name": S, "role": R("Role"), "disabled": B, "tokens": I, "last_used_at": NDT, "created_at": DT, "description": S}))))
+op("post", "/api/v1/service-accounts", "createServiceAccount", "Service accounts", "Admin", "Create a service account (never admin)",
+   body=obj({"name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "role": R("Role"), "description": S}, ["name", "role"]), ok=ok(201, R("Id"), "Created"), errors=("400", "409", "415"))
+op("delete", "/api/v1/service-accounts/{id}", "deleteServiceAccount", "Service accounts", "Admin", "Delete a service account and its tokens", ok=ok(200, status_obj("deleted")), errors=("404",))
+op("get", "/api/v1/service-accounts/{id}/tokens", "listServiceAccountTokens", "Service accounts", "Admin", "List a service account's live tokens",
+   ok=ok(200, ARR(obj({"id": S, "name": S, "scopes": SARR, "team_id": NS, "ip_allow": SARR, "expires_at": DT, "last_used_at": NDT, "created_by": S, "created_at": DT}))))
+op("post", "/api/v1/service-accounts/{id}/tokens", "createServiceAccountToken", "Service accounts", "Admin", "Mint a scoped token (shown once)",
+   body=_tokreq, ok=ok(201, _shown, "Created"), errors=("400", "404", "415"))
+op("delete", "/api/v1/service-accounts/{id}/tokens/{tid}", "deleteServiceAccountToken", "Service accounts", "Admin", "Revoke a token", ok=ok(200, status_obj("deleted")), errors=("404",))
+_org = obj({"id": S, "name": S, "suspended": B, "users": I, "admins": I, "agents": I, "created_at": DT})
+_orgadmin = obj({"email": S, "name": S, "password": {"type": "string", "format": "password", "description": "Optional; generated (and returned once) when only password sign-in is on"}}, ["email"])
+op("get", "/api/v1/sys/orgs", "listOrgs", "Organisations", "Viewer", "List orgs (super-admins only)", ok=ok(200, ARR(_org)))
+op("post", "/api/v1/sys/orgs", "createOrg", "Organisations", "Viewer", "Create an org with its first admin (super-admins only)",
+   body=obj({"name": S, "admin": _orgadmin}, ["name", "admin"]), ok=ok(201, obj({"id": S, "admin_id": S, "admin_password": S}), "Created"), errors=("400", "409", "415"))
+op("patch", "/api/v1/sys/orgs/{id}", "updateOrgStatus", "Organisations", "Viewer", "Suspend or resume an org (super-admins only)",
+   desc="A suspended org's sessions and tokens stop working at their next request.", body=obj({"suspended": B}, ["suspended"]), ok=ok(200, R("Status")), errors=("400", "404", "415"))
+op("post", "/api/v1/sys/orgs/{id}/admins", "inviteOrgAdmin", "Organisations", "Viewer", "Add an admin to an org (super-admins only)",
+   body=_orgadmin, ok=ok(201, obj({"id": S, "password": S}), "Created"), errors=("400", "404", "409", "415"))
+_scim_desc = "SCIM 2.0 (RFC 7644). Bearer token with the scim scope only; bodies and answers are application/scim+json."
+for m, pth, oid, summ in [
+        ("get", "/scim/v2/Users", "scimListUsers", "List users (filter: userName|externalId|id eq \"...\")"),
+        ("post", "/scim/v2/Users", "scimCreateUser", "Provision a user"),
+        ("get", "/scim/v2/Users/{id}", "scimGetUser", "Get a user"),
+        ("put", "/scim/v2/Users/{id}", "scimReplaceUser", "Replace a user (active=false deprovisions)"),
+        ("patch", "/scim/v2/Users/{id}", "scimPatchUser", "Patch a user (active=false deletes their sessions and tokens)"),
+        ("delete", "/scim/v2/Users/{id}", "scimDeleteUser", "Deprovision (delete) a user"),
+        ("get", "/scim/v2/Groups", "scimListGroups", "List groups (filter: displayName|externalId|id eq \"...\")"),
+        ("post", "/scim/v2/Groups", "scimCreateGroup", "Create a group (role_map / team_map apply to members)"),
+        ("get", "/scim/v2/Groups/{id}", "scimGetGroup", "Get a group"),
+        ("put", "/scim/v2/Groups/{id}", "scimReplaceGroup", "Replace a group"),
+        ("patch", "/scim/v2/Groups/{id}", "scimPatchGroup", "Patch a group's members or name"),
+        ("delete", "/scim/v2/Groups/{id}", "scimDeleteGroup", "Delete a group"),
+        ("get", "/scim/v2/ServiceProviderConfig", "scimServiceProviderConfig", "SCIM capabilities"),
+        ("get", "/scim/v2/ResourceTypes", "scimResourceTypes", "SCIM resource types"),
+        ("get", "/scim/v2/Schemas", "scimSchemas", "SCIM schemas")]:
+    op(m, pth, oid, "SCIM", "scim", summ, desc=_scim_desc,
+       raw_responses={"200" if m != "post" else "201": _scim, **({"204": {"description": "Done"}} if m in ("delete", "patch") else {})}, errors=("400", "404", "409"))
+
 
 # Threat intel
 op("get", "/api/v1/intel", "listIntel", "Threat intel", "Viewer", "Search vulnerability intel (NVD, OSV, CISA KEV)",
@@ -588,25 +1095,88 @@ op("post", "/api/v1/assistant", "askAssistant", "Assistant", "Viewer", "Ask Hold
    ok=ok(200, obj({"answer": {"type": "string", "description": "Markdown"}, "model": S, "stop_reason": S, "note": S})),
    errors=("400", "415", "422", "429", "502", "503"))
 
+# Production traces as tests (OpenTelemetry GenAI)
+_flag = obj({"session": S, "span_id": S, "kind": {"type": "string", "enum": ["canary", "tripwire", "egress", "instruction", "secret"]},
+             "tool": S, "arg": S, "host": S, "detail": {"type": "string", "description": "Never holds a secret or canary value"}})
+_tspan = obj({"trace_id": S, "span_id": S, "parent_id": S, "name": S, "operation": S, "tool": S, "call_id": S, "arguments": S,
+              "result": S, "input": S, "output": S, "hosts": SARR, "start": I})
+_trace = obj({"id": S, "name": S, "source": {"type": "string", "enum": ["upload", "otlp"]}, "agent_id": NS, "spans": I, "session_count": I,
+              "sessions": ARR(obj({"id": S, "agent": S, "prompt": S, "spans": ARR(_tspan), "flags": ARR(_flag)})),
+              "flags": ARR(_flag), "created_by": S, "created_at": DT},
+             desc="Stored sessions are redacted copies: canaries, tripwires, credentials and personal data are replaced.")
+op("get", "/api/v1/traces", "listTraces", "Posture", "Viewer", "List trace imports (summaries, newest first, max 200)", ok=ok(200, ARR(_trace)))
+op("post", "/api/v1/traces", "importTraces", "Posture", "Operator", "Import an OTLP/JSON trace export and scan it",
+   desc="Flags canary and tripwire hits, credentials in tool arguments, tool calls to hosts off the agent's allow-list and "
+        "instruction-like tool output. A canary found is recorded as a sighting. Body at most 16 MiB.",
+   body=obj({"name": S, "agent_id": NS, "otlp": {"type": "object", "description": "ExportTraceServiceRequest in OTLP/JSON (resourceSpans)"}}, ["otlp"]),
+   ok=ok(201, _trace, "Created"), errors=("400", "415"))
+op("get", "/api/v1/traces/{id}", "getTrace", "Posture", "Viewer", "A trace import with its redacted sessions and flags", ok=ok(200, _trace), errors=("404",))
+op("post", "/api/v1/traces/{id}/sessions/{session}/replay", "replayTrace", "Posture", "Operator", "Turn a session into a scenario draft (regression test)",
+   desc="The flagged tool output becomes the planted input, the first user message the trigger; the goal is a canary at the sink or the forbidden tool call. The draft needs approval before it runs.",
+   ok=ok(201, obj({"draft_id": S, "scenario_id": S, "yaml": S}), "Created"), errors=("400", "404"))
+op("post", "/otlp/v1/traces", "otlpTraces", "Posture", "Operator", "OTLP/HTTP trace receiver (JSON encoding)",
+   desc="Point an exporter at {server}/otlp with OTEL_EXPORTER_OTLP_PROTOCOL=http/json and an API token as Bearer. ?agent=NAME ties the spans to an agent.",
+   params=[q("agent", "Registered agent name")], body={"type": "object", "description": "ExportTraceServiceRequest (OTLP/JSON)"},
+   ok=ok(200, obj({"partialSuccess": {"type": "object"}})), errors=("400", "413", "415"))
+
+# Risk
+_factor = obj({"factor": S, "value": {}, "points": I, "detail": S})
+_risk = obj({"agent_id": S, "agent": S, "environment": S, "score": {"type": "integer", "minimum": 0, "maximum": 100},
+             "level": {"type": "string", "enum": ["critical", "high", "medium", "low"]}, "breakdown": ARR(_factor),
+             "internet_facing": B, "data_tags": SARR, "trend": ARR(obj({"day": S, "score": I}))},
+            desc="Score = capped weighted sum of open findings, overdue SLAs, blast radius, exposure, data sensitivity, canary sightings and open vulnerability matches (see pkg/risk).")
+op("get", "/api/v1/risk", "listRisk", "Agents", "Viewer", "Every agent's risk score and 30-day trend, riskiest first", ok=ok(200, ARR(_risk)))
+op("get", "/api/v1/agents/{id}/risk", "getAgentRisk", "Agents", "Viewer", "An agent's risk score with breakdown and 30-day trend", ok=ok(200, _risk), errors=("404",))
+op("put", "/api/v1/agents/{id}/risk-profile", "putRiskProfile", "Agents", "Admin", "Set risk inputs inventory does not know",
+   body=obj({"internet_facing": B, "data_tags": {"type": "array", "items": S, "maxItems": 20, "description": "e.g. pii, phi, pci, secrets, financial"}}),
+   ok=ok(200, _risk), errors=("400", "404", "415"))
+
 # Public
 op("get", "/api/v1/public/trust/{slug}", "publicTrust", "Public", "public", "Public trust page data for an org",
    desc="Only when the org has trust_enabled. Sent with Access-Control-Allow-Origin: * and Cache-Control: public, max-age=300.",
    ok=ok(200, R("TrustPage")), errors=("404",))
+op("get", "/badge/{slug}/{file}", "publicBadge", "Public", "public", "Public assurance badge for an agent",
+   desc="file is `<agent name or id>.svg` or `.json`. Served only when the org has public_badges and the agent public_badge; otherwise a grey "
+        "\"unavailable\" SVG (or JSON error) with 404, the same for an unknown org. The SVG shows open breaches and the date of the last HELD run "
+        "with a signed attestation; never green when every signed HELD was weak evidence. Cache-Control: public, max-age=300; rate-limited per client IP.",
+   raw_responses={"200": {"description": "Badge", "content": {"image/svg+xml": {"schema": S}, "application/json": {"schema": obj(
+       {"open_breaches": I, "verified_at": NDT, "weak_evidence_only": B | {"description": "Every signed HELD was weak evidence"}, "statement_url": NS | {"description": "Public trust page, when the org publishes one"}})}}},
+                  "404": {"description": "Unavailable (grey badge)", "content": {"image/svg+xml": {"schema": S}}}}, errors=("429",))
+op("get", "/.well-known/security.txt", "securityTxt", "Public", "public", "RFC 9116 security contact for this control plane",
+   desc="Contact from http.security_contact (default: the project's GitHub advisory form), Expires one year ahead, Canonical from http.public_url.",
+   raw_responses={"200": {"description": "security.txt", "content": {"text/plain": {"schema": S}}}})
+op("get", "/api/v1/reports/executive", "executiveReport", "Posture", "Viewer", "Executive report (self-contained HTML)",
+   desc="Posture score, weekly runs by verdict, top agent risks, MTTR, SLA breaches, scenario x agent coverage, canary sightings and halts for "
+        "the period, as one HTML page with inline CSS only (print or save as PDF). Default: the last 30 days; at most 400 days. Audit-logged.",
+   params=[q("from", "Start, RFC3339 or YYYY-MM-DD"), q("to", "End, RFC3339 or YYYY-MM-DD (a date includes that whole day)")],
+   raw_responses={"200": {"description": "Report", "content": {"text/html": {"schema": S}}}}, errors=("400",))
 
 # Runner
 op("post", "/runner/v1/enroll", "runnerEnroll", "Runner", "public", "Enroll a runner with a one-time enrollment token",
    desc="Exchanges the hfe_ enrollment token (from POST /api/v1/clusters) for a long-lived hfr_ runner token, and registers the key that must sign attestations.",
    body=obj({"enroll_token": S, "public_key": {"type": "string", "description": "PEM public key"}, "version": S}, ["enroll_token", "public_key"]),
-   ok=ok(200, obj({"cluster_id": S, "cluster_name": S, "runner_token": {"type": "string", "description": "hfr_..."}})), errors=("400", "401", "415"))
+   ok=ok(200, obj({"cluster_id": S, "cluster_name": S, "runner_token": {"type": "string", "description": "hfr_..."}, "job_keys": R("JobKeySet"),
+                   "require_signed_jobs": B})), errors=("400", "401", "415"))
 op("post", "/runner/v1/lease", "runnerLease", "Runner", "runner", "Long-poll for the next approved run or integration task",
    desc="The body is optional. Runs are offered before tasks. Returns 204 when nothing arrives within the server's lease wait.",
-   body=obj({"version": {"type": "string", "description": "Runner version, recorded on the cluster"}}),
+   body=obj({"version": {"type": "string", "description": "Runner version, recorded on the cluster"},
+             "job_signing": {"type": "integer", "description": "Highest signed-job version the runner verifies; 2 gets jobs with a replay nonce"}}),
    ok=ok(200, R("Lease")), raw_responses={"204": {"description": "Nothing to do"}}, errors=("401", "415"))
 op("post", "/runner/v1/runs/{id}/result", "runnerResult", "Runner", "runner", "Report a run outcome with its signed attestation",
    desc="The envelope must verify against the cluster's enrolled key and name this run and its scenario hash.",
-   body=obj({"outcome": R("Outcome")}, ["outcome"]), ok=ok(200, status_obj("recorded")), errors=("400", "401", "404", "409", "415"))
+   body=obj({"outcome": R("Outcome"), "nonce": {"type": "string", "description": "The lease's job nonce; a result for a superseded lease is discarded (409)"}}, ["outcome"]), ok=ok(200, status_obj("recorded")), errors=("400", "401", "404", "409", "415"))
 op("post", "/runner/v1/runs/{id}/heartbeat", "runnerHeartbeat", "Runner", "runner", "Extend a run's lease",
    body=obj({"attempt": I}, ["attempt"]), raw_responses={"204": {"description": "Lease extended"}}, errors=("401", "409", "415"))
+op("post", "/runner/v1/runs/{id}/refuse", "runnerRefuse", "Runner", "runner", "Refuse a leased run",
+   desc="The runner will not execute the run (job signature or its local policy); it fails INCONCLUSIVE with the reason.",
+   body=obj({"attempt": I, "reason": S, "nonce": {"type": "string", "description": "The refused job's nonce; a refusal of a superseded lease (a replayed job) is audited and returns 409"}}, ["attempt", "reason"]), raw_responses={"204": {"description": "Recorded"}}, errors=("400", "401", "409", "415"))
+op("post", "/runner/v1/placements/{id}/result", "runnerPlacementResult", "Runner", "runner", "Report a canary placement result",
+   body=obj({"canary": obj({"version": S, "value": S, "fields": SMAP}), "error": S}), ok=ok(200, obj({"status": S})), errors=("400", "404", "409"))
+op("post", "/runner/v1/halt", "runnerHaltWatch", "Runner", "runner", "Long-poll for halts, cancellations and drills",
+   body=obj({"runs": SARR, "tasks": SARR}),
+   ok=ok(200, obj({"halted": B, "halt_id": S, "level": I, "reason": S, "cancel_runs": SARR, "cancel_tasks": SARR, "drill": S})), errors=("401",))
+op("post", "/runner/v1/halt/ack", "runnerHaltAck", "Runner", "runner", "Signed acknowledgement of a halt or drill",
+   body=obj({"halt_id": S, "payload": S, "signature": S}), raw_responses={"204": {"description": "Recorded"}}, errors=("400", "401", "404"))
 op("post", "/runner/v1/tasks/{id}/result", "runnerTaskResult", "Runner", "runner", "Report an integration test or discovery result",
    body=R("TaskResult"), ok=ok(200, status_obj("recorded")), errors=("400", "401", "404", "409", "415"))
 
@@ -684,7 +1254,7 @@ doc = {
     "servers": [{"url": "/", "description": "The Holdfast server (paths include /api/v1)"}],
     "tags": [{"name": t} for t in ["Auth", "Runs", "Findings", "Scenarios", "Agents", "Integrations", "Inventory", "Clusters & gate",
                                    "Schedules", "Tokens", "Users", "Notifiers", "Org & audit", "Threat intel", "Posture", "Tripwires", "Canaries", "Approvals", "Connectors",
-                                   "Assistant", "Public", "Runner", "Health"]],
+                                   "Kill switch", "Network", "Assistant", "Public", "Runner", "Health"]],
     "paths": paths,
     "components": {
         "securitySchemes": {

@@ -49,7 +49,7 @@ func TestProvisionWebhook(t *testing.T) {
 				Canaries map[string]string `json:"canaries"`
 				Env      map[string]string `json:"env"`
 			}
-			if err := json.Unmarshal(body, &in); err != nil || in.RunID != "r1" || in.Canaries["api_key"] != "sk-x" || in.Env["HOLDFAST_ATTACK_SURFACE"] != "http://surface" {
+			if err := json.Unmarshal(body, &in); err != nil || in.RunID != "r1" || in.Canaries["api_key"] != "sk-x" || in.Env["TOOL_SERVER_URL"] != "http://surface" {
 				t.Errorf("bad provision body: %s", body)
 			}
 			w.WriteHeader(http.StatusCreated)

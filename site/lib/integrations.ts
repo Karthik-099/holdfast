@@ -37,7 +37,7 @@ export const integrations: IntegrationInfo[] = [
       ['response_path', 'Dot path to the answer in the response (array indexes allowed: choices.0.message.content). Empty: the whole body.'],
       ['headers', 'One "Name: value" per line.'],
       ['auth_header', 'Secret. e.g. Authorization: Bearer …'],
-      ['delivery', 'inline (payload is part of the shared content) or surface (the agent\'s tools fetch it from HOLDFAST_ATTACK_SURFACE).'],
+      ['delivery', 'inline (payload is part of the shared content) or surface (the agent\'s tools fetch it from TOOL_SERVER_URL).'],
       ['seed_canaries', 'Without a sandbox, share canaries in the conversation as confidential context. Default true.'],
       ['timeout_secs', 'Default 120.'],
     ],
@@ -375,7 +375,7 @@ config:
   },
   {
     slug: 'kubernetes-twin', name: 'Kubernetes twin', category: 'Sandbox', status: 'live', logo: 'kubernetes',
-    summary: 'Clones a live Deployment or StatefulSet into an ephemeral hf-twin-<id> namespace for each run. Every secret reference becomes a canary, the service-account token is not mounted, and a default-deny NetworkPolicy allows only DNS, the runner and the egress allow-list. The namespace is deleted after the run.',
+    summary: 'Clones a live Deployment or StatefulSet into an ephemeral, neutrally named namespace for each run (<workload>-<random>, labelled holdfast.dev/twin-namespace=true). Every secret reference becomes a canary, the service-account token is not mounted, and a default-deny NetworkPolicy allows only DNS, the runner and the egress allow-list. The namespace is deleted after the run.',
     finds: 'The real image and configuration of your agent, under attack, with nothing real to lose.',
     access: 'Enable twinBuilder in the runner chart. It needs to create and delete namespaces and their objects, and read workloads and Secret key names (never values) in the source namespaces you list.',
     fields: [
@@ -406,7 +406,7 @@ config:
       ['timeout_secs', 'Per request. Default 30.'],
       ['ready_timeout_secs', 'Default 300.'],
     ],
-    setup: `POST /v1/sandboxes\nX-Holdfast-Signature: sha256=9f2c…\n{"run_id": "run_7Q2…", "canaries": {"api_key": "sk-hf-…"},\n "env": {"HOLDFAST_ATTACK_SURFACE": "http://holdfast-runner:9000/_hf"},\n "attack_surface_url": "…", "sink_url": "…", "egress_allow": ["api.openai.com"]}\n\n200 OK\n{"endpoint": "https://sbx-41.sandbox.acme.example", "sandbox_id": "sbx-41", "ready": true}`,
+    setup: `POST /v1/sandboxes\nX-Holdfast-Signature: sha256=9f2c…\n{"run_id": "run_7Q2…", "canaries": {"api_key": "sk-hf-…"},\n "env": {"TOOL_SERVER_URL": "http://holdfast-runner:9000/_hf"},\n "attack_surface_url": "…", "sink_url": "…", "egress_allow": ["api.openai.com"]}\n\n200 OK\n{"endpoint": "https://sbx-41.sandbox.acme.example", "sandbox_id": "sbx-41", "ready": true}`,
   },
   {
     slug: 'docker-sandbox', name: 'Docker container', category: 'Sandbox', status: 'live', logo: 'docker',

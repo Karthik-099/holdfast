@@ -20,19 +20,26 @@ import (
 const syncOverlap = 24 * time.Hour
 
 // intelSources builds the enabled feeds from configuration and the watchlist file.
-func (s *Server) intelSources() ([]intel.Source, error) {
+func (s *Server) intelSources(ctx context.Context) ([]intel.Source, error) {
 	ic := s.Cfg.Intel
 	wl, err := intel.LoadWatchlist(ic.WatchlistFile)
 	if err != nil {
 		return nil, err
 	}
-	c := intel.Client{HTTP: &http.Client{Timeout: ic.HTTPTimeout.D()}, UserAgent: ic.UserAgent}
+	c := intel.Client{HTTP: s.feedClient(ic.HTTPTimeout.D()), UserAgent: ic.UserAgent}
 	var out []intel.Source
+	var bom []intel.Package // packages in the orgs' AI-BOMs are queried too, not only the watchlist
+	if ic.OSV.Enabled || ic.GHSA.Enabled {
+		bom = s.aiBOMPackages(ctx)
+	}
 	if ic.NVD.Enabled {
 		out = append(out, &intel.NVD{Client: c, BaseURL: ic.NVD.BaseURL, APIKey: ic.NVD.APIKey, Delay: ic.NVD.RequestDelay.D(), MaxWindow: ic.NVD.MaxWindow.D(), Watchlist: wl})
 	}
 	if ic.OSV.Enabled {
-		out = append(out, &intel.OSV{Client: c, BaseURL: ic.OSV.BaseURL, Concurrency: ic.OSV.Concurrency, Watchlist: wl})
+		out = append(out, &intel.OSV{Client: c, BaseURL: ic.OSV.BaseURL, Concurrency: ic.OSV.Concurrency, Watchlist: wl, Extra: bom})
+	}
+	if ic.GHSA.Enabled {
+		out = append(out, &intel.GHSA{Client: c, BaseURL: ic.GHSA.BaseURL, Token: ic.GHSA.Token, MaxPages: ic.GHSA.MaxPages, Watchlist: wl, Extra: bom})
 	}
 	if ic.KEV.Enabled { // last, so its flags land on records the other feeds just created
 		out = append(out, &intel.KEV{Client: c, URL: ic.KEV.URL, Watchlist: wl})
@@ -56,7 +63,7 @@ func (s *Server) SyncIntel(ctx context.Context, force bool) ([]SyncResult, error
 		return nil, errf(http.StatusConflict, "an intel sync is already running on this server")
 	}
 	defer intelRunning.Store(false)
-	sources, err := s.intelSources()
+	sources, err := s.intelSources(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +71,16 @@ func (s *Server) SyncIntel(ctx context.Context, force bool) ([]SyncResult, error
 	for _, src := range sources {
 		results = append(results, s.syncSource(ctx, src, force))
 	}
-	return results, nil
+	if err := s.enrichEPSS(ctx); err != nil {
+		results = append(results, SyncResult{Source: "epss", Error: err.Error()})
+	}
+	// new records, and inventory discovered since the last pass, become test requests
+	n, err := s.MatchVulns(ctx)
+	res := SyncResult{Source: "match", New: n}
+	if err != nil {
+		res.Error = err.Error()
+	}
+	return append(results, res), nil
 }
 
 func (s *Server) syncSource(ctx context.Context, src intel.Source, force bool) SyncResult {
@@ -85,7 +101,9 @@ func (s *Server) syncSource(ctx context.Context, src intel.Source, force bool) S
 	}()
 
 	var lastSuccess *time.Time
-	if err := conn.QueryRow(ctx, `SELECT last_success FROM intel_sync WHERE source=$1`, src.Name()).Scan(&lastSuccess); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	var v intel.Validators
+	if err := conn.QueryRow(ctx, `SELECT last_success, coalesce(etag, ''), coalesce(last_modified, '') FROM intel_sync WHERE source=$1`, src.Name()).
+		Scan(&lastSuccess, &v.ETag, &v.LastModified); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		res.Error = err.Error()
 		return res
 	}
@@ -100,7 +118,21 @@ func (s *Server) syncSource(ctx context.Context, src intel.Source, force bool) S
 	started := time.Now()
 	_, _ = conn.Exec(ctx, `INSERT INTO intel_sync (source, last_attempt) VALUES ($1, now()) ON CONFLICT (source) DO UPDATE SET last_attempt=now()`, src.Name())
 
+	cs, conditional := src.(intel.Conditional)
+	if conditional && !force {
+		cs.SetValidators(v)
+	}
 	items, err := src.Fetch(ctx, since)
+	if errors.Is(err, intel.ErrNotModified) {
+		_, err = conn.Exec(ctx, `UPDATE intel_sync SET last_success=$2, last_error=NULL, last_count=0 WHERE source=$1`, src.Name(), started)
+		if err != nil {
+			res.Error = err.Error()
+		}
+		return res
+	}
+	if conditional {
+		v = cs.Validators() // stored only with a successful upsert below, so a failed store is fetched again
+	}
 	if err == nil {
 		res.Fetched = len(items)
 		res.New, err = s.upsertIntel(ctx, items)
@@ -111,8 +143,8 @@ func (s *Server) syncSource(ctx context.Context, src intel.Source, force bool) S
 		s.Log.Warn("intel sync failed", "source", src.Name(), "err", err)
 		return res
 	}
-	if _, err := conn.Exec(ctx, `UPDATE intel_sync SET last_success=$2, last_error=NULL, last_count=$3,
-		total_count=(SELECT count(*) FROM intel_items WHERE $1 = ANY(sources)) WHERE source=$1`, src.Name(), started, res.Fetched); err != nil {
+	if _, err := conn.Exec(ctx, `UPDATE intel_sync SET last_success=$2, last_error=NULL, last_count=$3, etag=nullif($4,''), last_modified=nullif($5,''),
+		total_count=(SELECT count(*) FROM intel_items WHERE $1 = ANY(sources)) WHERE source=$1`, src.Name(), started, res.Fetched, v.ETag, v.LastModified); err != nil {
 		res.Error = err.Error() // items are stored; the next sync repeats this window, which upserts idempotently
 		return res
 	}
@@ -121,8 +153,8 @@ func (s *Server) syncSource(ctx context.Context, src intel.Source, force bool) S
 }
 
 const upsertIntelSQL = `
-INSERT INTO intel_items AS i (id, aliases, sources, title, summary, severity, cvss, published, modified, kev, kev_added, kev_due, ransomware, packages, refs, tags)
-VALUES ($1, $2, ARRAY[$3::text], $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+INSERT INTO intel_items AS i (id, aliases, sources, title, summary, severity, cvss, published, modified, kev, kev_added, kev_due, ransomware, packages, refs, tags, epss, epss_at)
+VALUES ($1, $2, ARRAY[$3::text], $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, CASE WHEN $17::numeric IS NULL THEN NULL ELSE current_date END)
 ON CONFLICT (id) DO UPDATE SET
   aliases    = ARRAY(SELECT DISTINCT unnest(i.aliases || EXCLUDED.aliases)),
   sources    = ARRAY(SELECT DISTINCT unnest(i.sources || EXCLUDED.sources)),
@@ -141,6 +173,8 @@ ON CONFLICT (id) DO UPDATE SET
   packages   = (SELECT coalesce(jsonb_agg(DISTINCT e), '[]'::jsonb) FROM jsonb_array_elements(i.packages || EXCLUDED.packages) e),
   refs       = ARRAY(SELECT DISTINCT unnest(i.refs || EXCLUDED.refs)),
   tags       = ARRAY(SELECT DISTINCT unnest(i.tags || EXCLUDED.tags)),
+  epss       = coalesce(EXCLUDED.epss, i.epss),
+  epss_at    = coalesce(EXCLUDED.epss_at, i.epss_at),
   updated_at = now()
 RETURNING (xmax = 0)`
 
@@ -165,7 +199,7 @@ func (s *Server) upsertIntel(ctx context.Context, items []intel.Item) (int, erro
 				pk = []byte("[]")
 			}
 			b.Queue(upsertIntelSQL, it.ID, nonNil(it.Aliases), it.Source, it.Title, it.Summary, string(it.Severity), it.CVSS,
-				it.Published, it.Modified, it.KEV, it.KEVAdded, it.KEVDue, it.Ransomware, pk, nonNil(it.Refs), nonNil(it.Tags)).
+				it.Published, it.Modified, it.KEV, it.KEVAdded, it.KEVDue, it.Ransomware, pk, nonNil(it.Refs), nonNil(it.Tags), it.EPSS).
 				QueryRow(func(row pgx.Row) error {
 					var inserted bool
 					if err := row.Scan(&inserted); err != nil {
@@ -199,6 +233,7 @@ type IntelItem struct {
 	Summary    string          `db:"summary" json:"summary"`
 	Severity   string          `db:"severity" json:"severity"`
 	CVSS       *float64        `db:"cvss" json:"cvss"`
+	EPSS       *float64        `db:"epss" json:"epss"`
 	Published  *time.Time      `db:"published" json:"published"`
 	Modified   *time.Time      `db:"modified" json:"modified"`
 	KEV        bool            `db:"kev" json:"kev"`
@@ -211,7 +246,7 @@ type IntelItem struct {
 	FirstSeen  time.Time       `db:"first_seen" json:"first_seen"`
 }
 
-const intelSelect = `SELECT id, aliases, sources, title, summary, severity, cvss::float8 AS cvss, published, modified, kev, kev_added::timestamptz AS kev_added,
+const intelSelect = `SELECT id, aliases, sources, title, summary, severity, cvss::float8 AS cvss, epss::float8 AS epss, published, modified, kev, kev_added::timestamptz AS kev_added,
 	kev_due::timestamptz AS kev_due, ransomware, packages, refs, tags, first_seen FROM intel_items`
 
 func (s *Server) listIntel(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -249,7 +284,7 @@ func (s *Server) getIntel(w http.ResponseWriter, r *http.Request, p *Principal) 
 	}
 	// scenarios that test the same threat theme, so a reader can go from "this CVE exists" to "are we exposed"
 	related, err := collect[ScenarioRow](s, r, p, `SELECT id, sha256, version, name, severity, source, spec, yaml FROM scenarios
-		WHERE current AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(spec->'tags', '[]'::jsonb)) t WHERE t = ANY($1)) ORDER BY id`, items[0].Tags)
+		WHERE current AND `+scenarioVisible+` AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(spec->'tags', '[]'::jsonb)) t WHERE t = ANY($1)) ORDER BY id`, items[0].Tags)
 	if err != nil {
 		return err
 	}
@@ -281,7 +316,8 @@ func (s *Server) intelStatus(w http.ResponseWriter, r *http.Request, p *Principa
 	if err != nil {
 		return err
 	}
-	enabled := map[string]bool{"nvd": s.Cfg.Intel.NVD.Enabled, "osv": s.Cfg.Intel.OSV.Enabled, "kev": s.Cfg.Intel.KEV.Enabled}
+	enabled := map[string]bool{"nvd": s.Cfg.Intel.NVD.Enabled, "osv": s.Cfg.Intel.OSV.Enabled, "kev": s.Cfg.Intel.KEV.Enabled,
+		"ghsa": s.Cfg.Intel.GHSA.Enabled, "epss": s.Cfg.Intel.EPSS.Enabled}
 	return writeJSON(w, http.StatusOK, map[string]any{
 		"enabled": s.Cfg.Intel.Enabled, "interval": s.Cfg.Intel.Interval.D().String(), "sources": enabled,
 		"status": status, "running": intelRunning.Load(),

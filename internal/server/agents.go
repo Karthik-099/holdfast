@@ -21,6 +21,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	"github.com/Karthik-099/holdfast/pkg/redteam"
 	"github.com/Karthik-099/holdfast/pkg/sandbox"
+	"github.com/Karthik-099/holdfast/pkg/twinscan"
 )
 
 // sandboxPrefix namespaces sandbox fields inside an agent's single configuration map.
@@ -44,6 +45,9 @@ func agentSpec(adapter, sb string) (*integration.Spec, error) {
 			f.Key = sandboxPrefix + f.Key
 			spec.Fields = append(spec.Fields, f)
 		}
+		scan := twinscan.Field
+		scan.Key = sandboxPrefix + scan.Key
+		spec.Fields = append(spec.Fields, scan)
 	}
 	for _, f := range redteam.Fields() {
 		f.Key = redteam.Prefix + f.Key
@@ -137,8 +141,15 @@ func configChanges(old, cur testedConfig) []string {
 }
 
 func (s *Server) agentCatalog(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	return writeJSON(w, http.StatusOK, map[string]any{"adapters": agent.Specs(), "sandboxes": sandbox.Specs(), "redteam": redteam.Fields()})
+	return writeJSON(w, http.StatusOK, map[string]any{"adapters": agent.Specs(), "sandboxes": sandbox.Specs(), "redteam": redteam.Fields(), "presets": agentPresets})
 }
+
+// agentPresets are ready-made agents an evaluator can register in one step.
+var agentPresets = []map[string]any{{
+	"name": "Holdfast demo agent (intentionally vulnerable)", "adapter": "http-endpoint",
+	"description": "Built-in agent with no model and no API key that obeys injected instructions, so a first run shows BREACHED. Deploy it with the Helm value demoAgent.enabled=true (Service <release>-demo-agent), Docker Compose --profile demo (http://demo-agent:8090/chat), or holdfast demo-agent on the runner host. Never in production.",
+	"config":      map[string]string{"url": "http://holdfast-demo-agent:8090/chat", "preset": "holdfast-demo"},
+}}
 
 type Agent struct {
 	ID          string            `db:"id" json:"id"`
@@ -165,11 +176,12 @@ type Agent struct {
 	// last changed (null if never), after which the gate wants a fresh passing run.
 	ConfigFingerprint *string    `db:"config_fingerprint" json:"config_fingerprint"`
 	ConfigChangedAt   *time.Time `db:"config_changed_at" json:"config_changed_at"`
+	PublicBadge       bool       `db:"public_badge" json:"public_badge"` // opted in to the public badge (org public_badges must be on too)
 }
 
 const agentSelect = `
 SELECT a.id::text, a.cluster_id::text, c.name AS cluster_name, a.name, a.description, a.owner, a.environment, a.adapter, a.sandbox,
-       a.config, a.secret_keys, a.egress_allow, a.created_by, a.created_at, a.updated_at, a.config_fingerprint, a.config_changed_at,
+       a.config, a.secret_keys, a.egress_allow, a.created_by, a.created_at, a.updated_at, a.config_fingerprint, a.config_changed_at, a.public_badge,
        coalesce(st.runs, 0) AS runs, coalesce(st.breached, 0) AS breached, coalesce(st.held, 0) AS held, lr.verdict AS last_verdict, lr.finished_at AS last_run_at
 FROM agents a
 JOIN clusters c ON c.id = a.cluster_id
@@ -210,6 +222,7 @@ type agentReq struct {
 	Sandbox     *string           `json:"sandbox"`
 	Config      map[string]string `json:"config"` // on update, an empty secret keeps the stored value
 	EgressAllow []string          `json:"egress_allow"`
+	PublicBadge *bool             `json:"public_badge"` // update only (Admin, audited)
 }
 
 func deref(p *string, d string) string {
@@ -235,6 +248,9 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request, p *Principa
 		return errf(http.StatusBadRequest, "environment must be one of %s", strings.Join(environments, ", "))
 	}
 	adapter, sb := deref(in.Adapter, ""), deref(in.Sandbox, "")
+	if adapter == "" {
+		return errf(http.StatusBadRequest, "adapter is required (see GET /api/v1/agents/catalog)")
+	}
 	spec, err := agentSpec(adapter, sb)
 	if err != nil {
 		return err
@@ -285,6 +301,23 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request, p *Principa
 		return err
 	}
 	id := r.PathValue("id")
+	// toggling only the badge must not re-validate (or rewrite) the agent's configuration
+	if in.PublicBadge != nil && in.ClusterID == nil && in.Name == nil && in.Description == nil && in.Owner == nil && in.Environment == nil &&
+		in.Adapter == nil && in.Sandbox == nil && in.Config == nil && in.EgressAllow == nil {
+		return s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(r.Context(), `UPDATE agents SET public_badge=$2 WHERE id::text=$1`, id, *in.PublicBadge)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return errNotFound
+			}
+			if err := audit(r.Context(), tx, p.OrgID, p.Email, "agent.public_badge", "agent/"+id, map[string]any{"public_badge": *in.PublicBadge}); err != nil {
+				return err
+			}
+			return writeJSON(w, http.StatusOK, map[string]string{"id": id})
+		})
+	}
 	return s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
 		var cur struct {
 			name, description, owner, env, adapter, sb string
@@ -362,6 +395,14 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request, p *Principa
 		if err := audit(r.Context(), tx, p.OrgID, p.Email, "agent.update", "agent/"+id, map[string]any{"adapter": adapter, "sandbox": sb, "secret_fields": keys}); err != nil {
 			return err
 		}
+		if in.PublicBadge != nil {
+			if _, err := tx.Exec(r.Context(), `UPDATE agents SET public_badge=$2 WHERE id::text=$1`, id, *in.PublicBadge); err != nil {
+				return err
+			}
+			if err := audit(r.Context(), tx, p.OrgID, p.Email, "agent.public_badge", "agent/"+id, map[string]any{"public_badge": *in.PublicBadge}); err != nil {
+				return err
+			}
+		}
 		if oldFP != newFP {
 			changes := configChanges(before, after)
 			detail := map[string]any{"agent": name, "changes": changes, "fingerprint": newFP, "previous_fingerprint": oldFP}
@@ -391,12 +432,13 @@ func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request, p *Principa
 // to test. Credentials travel only to the runner that owns the agent, over its authenticated channel, exactly like
 // integration tasks.
 func (s *Server) liveJob(ctx context.Context, tx pgx.Tx, agentID, runID string) (*engine.Live, error) {
-	var name, adapter, sb string
+	var name, adapter, sb, environment, override string
 	var cfg map[string]string
 	var blob []byte
 	var egress []string
-	if err := tx.QueryRow(ctx, `SELECT name, adapter, sandbox, config, secrets, egress_allow FROM agents WHERE id::text=$1`, agentID).
-		Scan(&name, &adapter, &sb, &cfg, &blob, &egress); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT a.name, a.adapter, a.sandbox, a.config, a.secrets, a.egress_allow, a.environment, coalesce(r.prod_override, '')
+		FROM agents a, runs r WHERE a.id::text=$1 AND r.id=$2`, agentID, runID).
+		Scan(&name, &adapter, &sb, &cfg, &blob, &egress, &environment, &override); err != nil {
 		return nil, err
 	}
 	tested := newTestedConfig(adapter, sb, cfg, egress)
@@ -408,7 +450,13 @@ func (s *Server) liveJob(ctx context.Context, tx pgx.Tx, agentID, runID string) 
 		return nil, err
 	}
 	a, sc, rt := splitConfig(all)
-	return &engine.Live{Name: name, Adapter: adapter, Config: a, Sandbox: sb, SandboxConfig: sc, RedTeam: rt}, nil
+	pol, caps, err := liveNetwork(ctx, tx, agentID, runID)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(a, caps)
+	return &engine.Live{Name: name, Adapter: adapter, Config: a, Sandbox: sb, SandboxConfig: sc, RedTeam: rt, Environment: environment, ProdOverride: override,
+		NetworkPolicy: pol}, nil
 }
 
 // backfillFingerprints fingerprints agents registered before fingerprints existed. Their earlier runs are taken to

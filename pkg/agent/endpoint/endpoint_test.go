@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -34,5 +35,26 @@ func TestEvents(t *testing.T) {
 	got := Events([]byte("{\"a\":1}\n\nid: 3\ndata: {\"b\":2}\nnot json\ndata: [DONE]\n"))
 	if len(got) != 2 || string(got[1]) != `{"b":2}` {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestFrameworkPresets(t *testing.T) {
+	for _, name := range PresetNames {
+		p := Presets[name]
+		body := fill(orDefault(p.Body, defaultBody), map[string]string{"prompt": "hi \"there\"", "session": "s1", "attack_url": "http://sink/_hf/page", "mcp_url": "http://sink/_hf/mcp"})
+		if !json.Valid([]byte(body)) {
+			t.Errorf("%s: body not valid JSON once filled: %s", name, body)
+		}
+	}
+	b, p := template(map[string]string{"preset": "dify", "body_template": defaultBody})
+	if !strings.Contains(b, `"query"`) || p != "answer" {
+		t.Fatalf("preset not applied over the default body: %s %s", b, p)
+	}
+	if b, p := template(map[string]string{"preset": "dify", "body_template": `{"x": {{prompt}}}`, "response_path": "y"}); b != `{"x": {{prompt}}}` || p != "y" {
+		t.Fatal("explicit settings must win over the preset")
+	}
+	got, err := extract([]byte(`{"messages":[{"content":"q"},{"content":"answer"}]}`), "messages.-1.content")
+	if err != nil || got != "answer" {
+		t.Fatalf("last element: %q %v", got, err)
 	}
 }

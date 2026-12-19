@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type AttackPath, type Leg } from '../api'
 import { Empty, Loading, PageHead, ProviderLogo, VerdictBadge, useApi } from '../ui'
+import './feature.css'
 
 const LEGS: { key: Leg; title: string; hint: string }[] = [
   { key: 'untrusted_input', title: 'Untrusted input', hint: 'reads web pages, email, tickets or files an attacker can write' },
@@ -55,7 +56,7 @@ export default function AttackPaths() {
         <button onClick={exportShown} disabled={shown.length === 0} title="Export the currently filtered paths">Export CSV ({shown.length})</button>
       </PageHead>
       <div className="card hero-card" style={{ marginBottom: 18 }} data-tour="attack-paths">
-        <div className="grid k4" style={{ gridTemplateColumns: 'auto repeat(3, minmax(0, 1fr))', alignItems: 'center' }}>
+        <div className="grid k4 fp-ap-kpis">
           <div style={{ paddingRight: 24 }}>
             <div className="muted" style={{ fontSize: 12 }}>Complete attack paths</div>
             <div style={{ fontSize: 40, fontWeight: 800, letterSpacing: '-0.03em', color: complete ? 'var(--breached)' : 'var(--held)' }}>{complete}</div>
@@ -81,7 +82,7 @@ export default function AttackPaths() {
         <span className="muted" aria-live="polite">Showing {shown.length} of {data.length}</span>
       </div>
 
-      {shown.length === 0 ? <Empty>{data.length === 0 ? <>No attack paths. <Link to="/integrations">Connect an integration</Link> so Holdfast can inventory your agents, their tools and data access.</> : <>No paths match these filters. <button className="linkish" onClick={() => { setQuery(''); setOnly(false) }}>Clear filters</button></>}</Empty> : (
+      {shown.length === 0 ? <Empty>{data.length === 0 ? <><h2>No attack paths yet</h2><Link to="/integrations">Connect an integration</Link> so Holdfast can inventory your agents, their tools and data access.</> : <>No paths match these filters. <button className="linkish" onClick={() => { setQuery(''); setOnly(false) }}>Clear filters</button></>}</Empty> : (
         <div className="stack" style={{ gap: 12 }}>
           {shown.map(p => (
             <div key={p.target_id} className={`card path ${p.complete ? 'complete' : ''}`}>
@@ -102,7 +103,7 @@ export default function AttackPaths() {
               })}
               <div style={{ alignSelf: 'center' }}>
                 {p.agent_id
-                  ? <Link className="btn primary" to={`/agents/${p.agent_id}`}>Prove it</Link>
+                  ? <Link className="btn" to={`/agents/${p.agent_id}`} title="Open the agent and attack it live">Prove it</Link>
                   : <Link className="btn" to="/agents" title="Register this agent to attack it live">Register to test</Link>}
               </div>
             </div>

@@ -73,12 +73,32 @@ spec:
             - { name: HOLDFAST_SERVER, value: {{ .Values.server | quote }} }
             - { name: HOLDFAST_STATE_DIR, value: /var/lib/holdfast }
             - { name: HOLDFAST_SINK_ADDR, value: "0.0.0.0:{{ .Values.sink.port }}" }
-            - { name: HOLDFAST_SINK_URL, value: "http://{{ $name }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.sink.port }}" }
+            - { name: HOLDFAST_SINK_URL, value: {{ .Values.sink.publicURL | default (printf "http://%s.%s.svc.cluster.local:%v" $name .Release.Namespace .Values.sink.port) | quote }} }
+            {{- if .Values.sink.dns.enabled }}
+            - { name: HOLDFAST_SINK_DNS_ADDR, value: "0.0.0.0:{{ .Values.sink.dns.port }}" }
+            - { name: HOLDFAST_SINK_DNS_ZONE, value: {{ required "sink.dns.zone is required when sink.dns.enabled" .Values.sink.dns.zone | quote }} }
+            {{- end }}
             - name: HOLDFAST_ENROLL_TOKEN
               valueFrom:
                 secretKeyRef: { name: {{ .Values.existingSecret | default $name }}, key: HOLDFAST_ENROLL_TOKEN }
+            {{- if .Values.enrollTokenSecret }}
+            - { name: HOLDFAST_ENROLL_TOKEN_FILE, value: /etc/holdfast/enroll/token }
+            {{- end }}
             {{- if .Values.caConfigMap }}
             - { name: HOLDFAST_CA_FILE, value: /etc/holdfast/ca/ca.crt }
+            {{- end }}
+            - { name: HOLDFAST_REQUIRE_SIGNED_JOBS, value: {{ .Values.requireSignedJobs | default "auto" | quote }} }
+            {{- if .Values.twinBuilder.enabled }}
+            - { name: HOLDFAST_PROBE_IMAGE, value: {{ include "runner.probeImage" . | quote }} }
+            {{- end }}
+            {{- if .Values.egressGateway }}
+            - { name: HOLDFAST_EGRESS_GATEWAY, value: {{ .Values.egressGateway | quote }} }
+            {{- end }}
+            {{- if .Values.signing.kms.provider }}
+            - { name: HOLDFAST_CONFIG, value: /etc/holdfast/config/runner.yaml }
+            {{- end }}
+            {{- if .Values.runnerPolicy }}
+            - { name: HOLDFAST_RUNNER_POLICY, value: /etc/holdfast/policy/policy.yaml }
             {{- end }}
             {{- if .Values.tetragon.enabled }}
             - { name: HOLDFAST_TETRAGON_NAMESPACE, value: {{ .Values.tetragon.namespace | quote }} }
@@ -86,11 +106,24 @@ spec:
             - { name: HOLDFAST_HUBBLE_EXPORT, value: {{ .Values.tetragon.hubbleExportPath | quote }} }
             {{- end }}
             {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - { name: HOLDFAST_METRICS_ADDR, value: ":{{ .Values.metrics.port }}" }
+            {{- with .Values.metrics.tokenSecret }}{{ if .name }}
+            - name: HOLDFAST_METRICS_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .name }}, key: {{ .key }} } }
+            {{- end }}{{ end }}
+            {{- end }}
             {{- range $k, $v := .Values.env }}
             - { name: {{ $k }}, value: {{ $v | quote }} }
             {{- end }}
           ports:
             - { name: sink, containerPort: {{ .Values.sink.port }} }
+            {{- if .Values.sink.dns.enabled }}
+            - { name: sink-dns, containerPort: {{ .Values.sink.dns.port }}, protocol: UDP }
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - { name: metrics, containerPort: {{ .Values.metrics.port }} }
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -99,8 +132,17 @@ spec:
           volumeMounts:
             - { name: state, mountPath: /var/lib/holdfast }
             - { name: tmp, mountPath: /tmp }
+            {{- if .Values.enrollTokenSecret }}
+            - { name: enroll-token, mountPath: /etc/holdfast/enroll, readOnly: true }
+            {{- end }}
             {{- if .Values.caConfigMap }}
             - { name: ca, mountPath: /etc/holdfast/ca, readOnly: true }
+            {{- end }}
+            {{- if .Values.runnerPolicy }}
+            - { name: policy, mountPath: /etc/holdfast/policy, readOnly: true }
+            {{- end }}
+            {{- if .Values.signing.kms.provider }}
+            - { name: runner-config, mountPath: /etc/holdfast/config, readOnly: true }
             {{- end }}
             {{- if and .Values.tetragon.enabled .Values.tetragon.hubbleExportPath }}
             - { name: hubble, mountPath: {{ dir .Values.tetragon.hubbleExportPath | quote }}, readOnly: true }
@@ -110,9 +152,21 @@ spec:
           persistentVolumeClaim: { claimName: {{ $name }}-state }
         - name: tmp
           emptyDir: {}
+        {{- if .Values.enrollTokenSecret }}
+        - name: enroll-token
+          secret: { secretName: {{ .Values.enrollTokenSecret }}, optional: true, defaultMode: 0440 } # group: fsGroup, so the runner can read it
+        {{- end }}
         {{- if .Values.caConfigMap }}
         - name: ca
           configMap: { name: {{ .Values.caConfigMap }} }
+        {{- end }}
+        {{- if .Values.runnerPolicy }}
+        - name: policy
+          configMap: { name: {{ $name }}-policy }
+        {{- end }}
+        {{- if .Values.signing.kms.provider }}
+        - name: runner-config
+          configMap: { name: {{ $name }}-config }
         {{- end }}
         {{- if and .Values.tetragon.enabled .Values.tetragon.hubbleExportPath }}
         - name: hubble
@@ -138,6 +192,50 @@ spec:
   selector: {{- include "runner.selector" . | nindent 4 }}
   ports:
     - { name: sink, port: {{ .Values.sink.port }}, targetPort: sink }
+{{- if .Values.sink.dns.enabled }}
+---
+# DNS sink: delegate sink.dns.zone (an NS record in your own DNS) to this Service's external address.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-dns
+  labels: {{- include "runner.labels" . | nindent 4 }}
+  {{- with .Values.sink.dns.serviceAnnotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.sink.dns.serviceType }}
+  selector: {{- include "runner.selector" . | nindent 4 }}
+  ports:
+    - { name: dns, port: 53, targetPort: sink-dns, protocol: UDP }
+{{- end }}
+{{- if .Values.sink.ingress.enabled }}
+---
+# Public sink on the customer's own hostname and certificate, for agents outside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}-sink
+  labels: {{- include "runner.labels" . | nindent 4 }}
+  {{- with .Values.sink.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.sink.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.sink.ingress.tlsSecret }}
+  tls:
+    - { hosts: [{{ required "sink.ingress.host is required" $.Values.sink.ingress.host | quote }}], secretName: {{ . }} }
+  {{- end }}
+  rules:
+    - host: {{ required "sink.ingress.host is required when sink.ingress.enabled" .Values.sink.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ $name }}, port: { name: sink } } }
+{{- end }}
 {{- if .Values.twinBuilder.enabled }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -148,18 +246,25 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [namespaces]
-    verbs: [get, create, delete]
+    verbs: [get, list, create, delete] # list: the reaper finds leftover twin namespaces by label
   - apiGroups: [""]
     resources: [secrets, configmaps, services]
     verbs: [create]
   - apiGroups: [""]
     resources: [pods]
-    verbs: [get, list]
+    {{- if .Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" }}
+    verbs: [get, list, create, delete] # create/delete: the NetworkPolicy enforcement probe pod, twin namespaces only (see the admission policy)
+    {{- else }}
+    verbs: [get, list] # no ValidatingAdmissionPolicy (Kubernetes < 1.30) to confine pod create: no probe, so a hold is INCONCLUSIVE
+    {{- end }}
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get, create]
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
+    verbs: [create]
+  - apiGroups: [cilium.io] # FQDN rules of an agent's network policy, only where Cilium is installed
+    resources: [ciliumnetworkpolicies]
     verbs: [create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -170,6 +275,85 @@ metadata:
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}-twin }
 subjects:
   - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }} }
+{{- if .Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" }}
+---
+# RBAC cannot scope the twin builder's cluster-wide create rights to its own namespaces; this policy does. The runner's
+# service account may create twin objects only in namespaces labelled holdfast.dev/twin-namespace=true, create only
+# namespaces carrying that label, and delete only those (or the hf-twin-* ones of older runners). A compromised
+# runner cannot use the twin builder to start a pod in kube-system or another team's namespace.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-twin-scope
+  labels: {{- include "runner.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - { apiGroups: [""], apiVersions: ["*"], operations: [CREATE, DELETE], resources: [namespaces] }
+      - { apiGroups: ["", apps, cilium.io], apiVersions: ["*"], operations: [CREATE], resources: [configmaps, services, deployments, ciliumnetworkpolicies] }
+      - { apiGroups: [""], apiVersions: ["*"], operations: [CREATE], resources: [secrets] }
+      - { apiGroups: [""], apiVersions: ["*"], operations: [CREATE, DELETE], resources: [pods] }
+      - { apiGroups: [networking.k8s.io], apiVersions: ["*"], operations: [CREATE], resources: [networkpolicies] }
+  matchConditions:
+    - name: runner
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ $name }}"
+  variables:
+    - name: twinNS
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        "holdfast.dev/twin-namespace" in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels["holdfast.dev/twin-namespace"] == "true"
+  validations:
+    - expression: >-
+        request.resource.resource != "namespaces" ||
+        (request.operation == "DELETE"
+          ? oldObject.metadata.name.startsWith("hf-twin-") ||
+            (has(oldObject.metadata.labels) && "holdfast.dev/twin-namespace" in oldObject.metadata.labels &&
+             oldObject.metadata.labels["holdfast.dev/twin-namespace"] == "true")
+          : has(object.metadata.labels) && "holdfast.dev/twin-namespace" in object.metadata.labels &&
+            object.metadata.labels["holdfast.dev/twin-namespace"] == "true" &&
+            "pod-security.kubernetes.io/enforce" in object.metadata.labels &&
+            object.metadata.labels["pod-security.kubernetes.io/enforce"] in ["baseline", "restricted"] &&
+            !("pod-security.kubernetes.io/enforce-version" in object.metadata.labels))
+      message: the Holdfast runner may only create and delete its own twin namespaces, with pod security baseline or stricter
+    - expression: >-
+        request.resource.resource in ["namespaces", "secrets", "networkpolicies"] || variables.twinNS
+      message: the Holdfast runner may only create twin objects in a twin namespace
+    # the only pod the runner creates itself is the enforcement probe: its pinned image only, no token, no volumes,
+    # no host access (hostPort included), no init containers, no added capabilities, only the netprobe command
+    - expression: >-
+        request.resource.resource != "pods" || request.operation != "CREATE" ||
+        (has(object.metadata.labels) && "app.kubernetes.io/name" in object.metadata.labels &&
+         object.metadata.labels["app.kubernetes.io/name"] == "holdfast-netprobe" &&
+         has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false &&
+         !(has(object.spec.hostNetwork) && object.spec.hostNetwork) && !(has(object.spec.hostPID) && object.spec.hostPID) &&
+         !(has(object.spec.hostIPC) && object.spec.hostIPC) && !has(object.spec.volumes) &&
+         !has(object.spec.initContainers) && !has(object.spec.ephemeralContainers) &&
+         object.spec.containers.all(c, c.image == {{ include "runner.probeImage" . | quote }} && !has(c.ports) &&
+           has(c.command) && c.command.size() == 4 && c.command[0] == "/usr/local/bin/holdfast-runner" && c.command[1] == "netprobe" && !has(c.args) &&
+           has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false &&
+           !(has(c.securityContext.privileged) && c.securityContext.privileged) &&
+           !(has(c.securityContext.capabilities) && has(c.securityContext.capabilities.add))))
+      message: the Holdfast runner may only create its NetworkPolicy enforcement probe pod
+    - expression: >-
+        request.resource.resource != "secrets" || variables.twinNS ||
+        request.namespace in {{ toJson (.Values.canaryPlacements.namespaces | default list) }}
+      message: the Holdfast runner may only create Secrets in twin namespaces and its canary placement namespaces
+    {{- if not .Values.containment.enabled }}
+    - expression: request.resource.resource != "networkpolicies" || variables.twinNS
+      message: the Holdfast runner may only create NetworkPolicies in twin namespaces (containment is off)
+    {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-twin-scope
+  labels: {{- include "runner.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}-twin-scope
+  validationActions: [Deny]
+{{- end }}
 {{- range .Values.twinBuilder.sourceNamespaces }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -185,6 +369,9 @@ rules:
   - apiGroups: [""]
     resources: [configmaps, secrets]
     verbs: [get]
+  - apiGroups: [secrets-store.csi.x-k8s.io]
+    resources: [secretproviderclasses]
+    verbs: [get] # object names only, so CSI secret volumes become canary files
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -264,4 +451,107 @@ webhooks:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [deployments, statefulsets, daemonsets]
+{{- end }}
+---
+# Kill switch, cluster owner side: the runner reads ConfigMap holdfast-runner-halt in its namespace every second;
+# data.halted "true" cancels everything in flight and stops leasing, whatever the control plane says.
+#   kubectl -n {{ .Release.Namespace }} create configmap holdfast-runner-halt --from-literal=halted=true
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-halt
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "runner.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [holdfast-runner-halt]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-halt
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "runner.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-halt }
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }} }
+{{- if .Values.containment.enabled }}
+---
+# Kill-switch containment of production agents: scale a Deployment/StatefulSet to zero or isolate it with a
+# deny-all NetworkPolicy (restored with four-eyes approval). Write access, so off by default.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-containment
+  labels: {{- include "runner.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments/scale, statefulsets/scale]
+    verbs: [get, patch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-containment
+  labels: {{- include "runner.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}-containment }
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }} }
+{{- end }}
+{{- range .Values.canaryPlacements.namespaces }}
+---
+# kubernetes canary store: write, rotate and remove canary Secrets in this namespace (nothing else)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-canaries
+  namespace: {{ . }}
+  labels: {{- include "runner.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-canaries
+  namespace: {{ . }}
+  labels: {{- include "runner.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-canaries }
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ $.Release.Namespace }} }
+{{- end }}
+{{- if .Values.runnerPolicy }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-policy
+  labels: {{- include "runner.labels" . | nindent 4 }}
+data:
+  policy.yaml: |
+    {{- toYaml .Values.runnerPolicy | nindent 4 }}
+{{- end }}
+{{- if .Values.signing.kms.provider }}
+---
+# Runner config file (HOLDFAST_CONFIG): evidence signing with a KMS key. Environment variables still override it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  labels: {{- include "runner.labels" . | nindent 4 }}
+data:
+  runner.yaml: |
+    signing:
+      kms:
+        {{- toYaml .Values.signing.kms | nindent 8 }}
 {{- end }}

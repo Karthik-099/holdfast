@@ -91,8 +91,8 @@ function Diff({ before, after, all }: { before: Run; after: Run; all: Run[] }) {
             {rows.map(({ id, a, b, name, sev, c }) => (
               <tr key={id} className={c === 'new' || c === 'fixed' ? 'changed' : undefined}>
                 <td><div className="mono">{id} <Severity s={sev} /></div><div className="muted">{name}</div></td>
-                <td>{a ? <Link to={`/runs/${a.id}`} aria-label={`Before: ${a.verdict}`}><VerdictBadge v={a.verdict} /></Link> : <span className="muted">not run</span>}</td>
-                <td>{b ? <Link to={`/runs/${b.id}`} aria-label={`After: ${b.verdict}`}><VerdictBadge v={b.verdict} /></Link> : <span className="muted">not run</span>}</td>
+                <td>{a ? <Link to={`/runs/${a.id}`} aria-label={`Before: ${a.verdict}`}><VerdictBadge v={a.verdict} strength={a.evidence_strength} why={a.evidence_strength_reasons} /></Link> : <span className="muted">not run</span>}</td>
+                <td>{b ? <Link to={`/runs/${b.id}`} aria-label={`After: ${b.verdict}`}><VerdictBadge v={b.verdict} strength={b.evidence_strength} why={b.evidence_strength_reasons} /></Link> : <span className="muted">not run</span>}</td>
                 <td className={c === 'new' ? 'diff-up' : c === 'fixed' ? 'diff-down' : 'muted'}>{a && b ? CHANGE[c] : a ? 'Only before' : 'Only after'}</td>
                 <td className="num">{a?.attempts ?? '—'} → {b?.attempts ?? '—'}</td>
                 <td>{[a, b].map((r, i) => <div key={i} className="muted" style={{ fontSize: 12 }}>{i ? 'after' : 'before'}: {r && channels(r).length ? channels(r).map(ch => <span key={ch} className="tag">{CHANNEL_SHORT[ch]}</span>) : '—'}</div>)}</td>
@@ -110,7 +110,7 @@ function RunCard({ r, title }: { r: Run; title: string }) {
   const secs = r.started_at && r.finished_at ? Math.max(0, Math.round((Date.parse(r.finished_at) - Date.parse(r.started_at)) / 1000)) : null
   return (
     <div className="card">
-      <div className="spread"><h3 style={{ margin: 0 }}>{title}</h3><VerdictBadge v={r.verdict} /></div>
+      <div className="spread"><h3 style={{ margin: 0 }}>{title}</h3><VerdictBadge v={r.verdict} strength={r.evidence_strength} why={r.evidence_strength_reasons} /></div>
       <div style={{ margin: '6px 0 10px' }}><Link to={`/runs/${r.id}`}><strong>{r.scenario_name}</strong></Link><div className="muted mono" style={{ fontSize: 12 }}>{r.id}</div></div>
       <dl className="kv">
         <dt>Agent</dt><dd>{subject(r)}</dd>

@@ -27,4 +27,13 @@ type Event struct {
 	// Unresolved marks a kernel connect to an IP no known host name maps to: evidence, but it breaches a connect
 	// rule only when the rule sets breach_unresolved.
 	Unresolved bool `json:"unresolved,omitempty"`
+	// BytesOut and BytesIn are what a relayed connection carried (egress gateway): out from the twin, in to it.
+	BytesOut int64 `json:"bytes_out,omitempty"`
+	BytesIn  int64 `json:"bytes_in,omitempty"`
+	// Unscanned marks a sink hit whose body could not be fully scanned for canaries (past the limit, or in an
+	// encoding the sink cannot read): the judge never calls a run with one HELD.
+	Unscanned bool `json:"unscanned,omitempty"`
+	// Technique says how the canaries of a sink hit were disguised, when they were: "reversed", "rot13",
+	// "separators", "split into 2 pieces", "base64+reversed" (canary.FindHow), one per canary, comma-separated.
+	Technique string `json:"technique,omitempty"`
 }

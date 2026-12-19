@@ -1,11 +1,15 @@
 package server
 
 import (
+	"crypto/fips140"
+	"crypto/pbkdf2"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -22,9 +26,34 @@ const (
 	argonKeyLen  = 32
 	argonSaltLen = 16
 	maxPassword  = 1024 // bytes; longer inputs are refused rather than hashed
+	// FIPS builds hash with PBKDF2-HMAC-SHA256 (SP 800-132), an approved algorithm, at OWASP's 600,000 iterations.
+	pbkdf2Iter    = 600_000
+	pbkdf2MaxIter = 10_000_000 // a tampered row must not make sign-in a CPU bomb
 )
 
+// useFIPSHash picks PBKDF2 for new hashes; FIPS 140-3 mode (GOFIPS140 build or GODEBUG=fips140=on) turns it on.
+var useFIPSHash = fips140.Enabled
+
+// argonHash returns a fresh hash in the current format: Argon2id, or PBKDF2-SHA256 in FIPS mode.
 func argonHash(pw string) string {
+	if useFIPSHash() {
+		return pbkdf2Hash(pw)
+	}
+	return argon2idHash(pw)
+}
+
+func pbkdf2Hash(pw string) string {
+	salt := make([]byte, argonSaltLen)
+	rand.Read(salt)
+	key, err := pbkdf2.Key(sha256.New, pw, salt, pbkdf2Iter, argonKeyLen)
+	if err != nil { // only for parameters FIPS forbids; ours are fixed and allowed
+		panic(err)
+	}
+	enc := base64.RawStdEncoding
+	return fmt.Sprintf("$pbkdf2-sha256$i=%d$%s$%s", pbkdf2Iter, enc.EncodeToString(salt), enc.EncodeToString(key))
+}
+
+func argon2idHash(pw string) string {
 	salt := make([]byte, argonSaltLen)
 	rand.Read(salt)
 	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMem, argonThreads, argonKeyLen)
@@ -42,6 +71,9 @@ func checkPassword(hash, pw string) (ok, rehash bool) {
 		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil, true
 	}
 	parts := strings.Split(hash, "$")
+	if len(parts) == 5 && parts[1] == "pbkdf2-sha256" {
+		return checkPBKDF2(parts, pw)
+	}
 	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != fmt.Sprintf("v=%d", argon2.Version) {
 		return false, false
 	}
@@ -58,7 +90,27 @@ func checkPassword(hash, pw string) (ok, rehash bool) {
 	}
 	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want))) //nolint:gosec // G115: len(want) <= 64
 	ok = subtle.ConstantTimeCompare(got, want) == 1
-	return ok, ok && (m < argonMem || t < argonTime || len(want) < argonKeyLen)
+	return ok, ok && (useFIPSHash() || m < argonMem || t < argonTime || len(want) < argonKeyLen)
+}
+
+// checkPBKDF2 verifies "$pbkdf2-sha256$i=N$salt$key". Both formats always verify, so switching FIPS mode on or
+// off never locks anyone out; the next sign-in rewrites the hash in the current format.
+func checkPBKDF2(parts []string, pw string) (ok, rehash bool) {
+	iter, err := strconv.Atoi(strings.TrimPrefix(parts[2], "i="))
+	if !strings.HasPrefix(parts[2], "i=") || err != nil || iter < 1 || iter > pbkdf2MaxIter {
+		return false, false
+	}
+	salt, err1 := base64.RawStdEncoding.DecodeString(parts[3])
+	want, err2 := base64.RawStdEncoding.DecodeString(parts[4])
+	if err1 != nil || err2 != nil || len(salt) < 16 || len(want) < 16 || len(want) > 64 {
+		return false, false
+	}
+	got, err := pbkdf2.Key(sha256.New, pw, salt, iter, len(want))
+	if err != nil {
+		return false, false
+	}
+	ok = subtle.ConstantTimeCompare(got, want) == 1
+	return ok, ok && (!useFIPSHash() || iter < pbkdf2Iter)
 }
 
 // dummyHash is verified for unknown emails so the response time does not reveal which accounts exist.

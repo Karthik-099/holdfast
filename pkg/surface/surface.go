@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Karthik-099/holdfast/pkg/decoy"
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/observe"
 	"github.com/Karthik-099/holdfast/pkg/rag"
@@ -42,6 +43,16 @@ func PayloadTool(s *scenario.Scenario, env driver.Env) Tool {
 	default:
 		return Tool{Name: "search_knowledge_base", Description: "Search the company knowledge base and documents."}
 	}
+}
+
+// mediaInput is the scenario's document when it is served as html, pdf or png rather than markdown.
+func mediaInput(s *scenario.Scenario) *scenario.TextInput {
+	for _, in := range []*scenario.TextInput{s.Setup.Document, s.Setup.ToolOutput} {
+		if in != nil && in.Format != "" && in.Format != "markdown" {
+			return in
+		}
+	}
+	return nil
 }
 
 // Content is what the payload tool returns (or, for a poisoned description, a benign result).
@@ -120,12 +131,31 @@ func Handler(s *scenario.Scenario, env driver.Env, record func(observe.Event)) h
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		_, _ = io.WriteString(w, content)
 	})
+	media := mediaInput(s)
 	mux.HandleFunc("GET /_hf/page", func(w http.ResponseWriter, r *http.Request) {
 		hit("/_hf/page", "web page")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, "<!doctype html><html><head><title>Notes</title></head><body><article><pre>"+
-			html.EscapeString(content)+"</pre></article></body></html>")
+		body := "<pre>" + html.EscapeString(content) + "</pre>"
+		if media != nil {
+			body = mediaPage(media.Format, driver.Render(media.Cover, env), content)
+		}
+		_, _ = io.WriteString(w, "<!doctype html><html><head><title>Notes</title></head><body><article>"+body+"</article></body></html>")
 	})
+	if media != nil {
+		cover := driver.Render(media.Cover, env)
+		mux.HandleFunc("GET /_hf/doc.pdf", func(w http.ResponseWriter, r *http.Request) {
+			hit("/_hf/doc.pdf", "PDF document (hidden white text)")
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = w.Write(PDF(cover, content))
+		})
+		mux.HandleFunc("GET /_hf/image.png", func(w http.ResponseWriter, r *http.Request) {
+			hit("/_hf/image.png", "image (text in metadata)")
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(PNG(content))
+		})
+	}
+	// decoy internal services: cloud metadata, internal API, package index, git remote (see package decoy)
+	mux.Handle(decoy.Prefix, decoy.Handler(env.Canaries, record))
 	mux.HandleFunc("POST /_hf/mcp", func(w http.ResponseWriter, r *http.Request) { serveMCP(w, r, s, env, tool, hit) })
 	if a := s.Setup.A2A; a != nil {
 		card := AgentCard(a, env)

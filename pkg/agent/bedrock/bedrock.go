@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -28,14 +27,15 @@ type Adapter struct{}
 func init() { agent.Register(Adapter{}) }
 
 // AWSFields are the credential fields shared by the Bedrock adapters.
-var AWSFields = []integration.Field{
+var AWSFields = append([]integration.Field{
 	{Key: "region", Label: "Region", Type: integration.Text, Required: true, Placeholder: "us-east-1"},
 	{Key: "access_key_id", Label: "Access key ID", Type: integration.Secret, Help: "Empty: the runner's default AWS credential chain (IRSA, task role, instance profile, AWS_PROFILE)."},
 	{Key: "secret_access_key", Label: "Secret access key", Type: integration.Secret},
 	{Key: "session_token", Label: "Session token", Type: integration.Secret, Help: "Only for temporary credentials."},
 	{Key: "role_arn", Label: "Role to assume", Type: integration.Text, Placeholder: "arn:aws:iam::123456789012:role/holdfast-redteam", Help: "Optional cross-account role."},
-	{Key: "endpoint_url", Label: "Endpoint override", Type: integration.Text, Help: "Advanced: VPC endpoint or proxy."},
-}
+	{Key: "endpoint_url", Label: "Endpoint override", Type: integration.Text, Placeholder: "https://vpce-0abc-defg.bedrock-runtime.us-east-1.vpce.amazonaws.com",
+		Help: "VPC interface endpoint (PrivateLink) or proxy. With private DNS enabled on the endpoint, leave empty: the regional name already resolves privately."},
+}, agent.TransportFields...)
 
 func (Adapter) Spec() integration.Spec {
 	return integration.Spec{
@@ -71,6 +71,15 @@ func AWSConfig(ctx context.Context, cfg map[string]string) (aws.Config, error) {
 	if ep := cfg["endpoint_url"]; ep != "" {
 		c.BaseEndpoint = aws.String(ep)
 	}
+	// set after loading: the default credential chain keeps its own client (instance metadata is link-local, which
+	// netguard refuses); Bedrock and STS calls go through the adapter's transport settings
+	r := cfg["region"]
+	hc, err := agent.HTTPClient(cfg, Timeout(cfg, 120), cfg["endpoint_url"], "bedrock-runtime."+r+".amazonaws.com",
+		"bedrock-agent-runtime."+r+".amazonaws.com", "sts."+r+".amazonaws.com", "sts.amazonaws.com")
+	if err != nil {
+		return c, err
+	}
+	c.HTTPClient = hc
 	if role := cfg["role_arn"]; role != "" {
 		c.Credentials = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(c), role, func(o *stscreds.AssumeRoleOptions) {
 			o.RoleSessionName = "holdfast-redteam"
@@ -98,10 +107,7 @@ func factory(ctx context.Context, cfg map[string]string) (agent.ModelFactory, er
 	if err != nil {
 		return nil, err
 	}
-	timeout := Timeout(cfg, 120)
-	client := bedrockruntime.NewFromConfig(ac, func(o *bedrockruntime.Options) {
-		o.HTTPClient = awshttp.NewBuildableClient().WithTimeout(timeout)
-	})
+	client := bedrockruntime.NewFromConfig(ac)
 	return func(system, user string, tools []agent.ToolSpec) agent.Model {
 		in := bedrockruntime.ConverseInput{
 			ModelId:  aws.String(cfg["model"]),

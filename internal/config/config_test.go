@@ -18,6 +18,7 @@ func TestPrecedenceFileEnvSecretFile(t *testing.T) {
 	t.Setenv("HOLDFAST_SESSION_TTL", "3h") // env beats file
 	t.Setenv("HOLDFAST_DATABASE_URL_FILE", secret)
 	t.Setenv("HOLDFAST_OIDC_SCOPES", "openid, email")
+	t.Setenv("HOLDFAST_TRUSTED_PROXIES", "10.0.0.0/8, fd00::/8")
 
 	c, err := Load(DefaultServer())
 	if err != nil {
@@ -35,6 +36,9 @@ func TestPrecedenceFileEnvSecretFile(t *testing.T) {
 	if strings.Join(c.Auth.OIDC.Scopes, "|") != "openid|email" {
 		t.Fatalf("list env: %v", c.Auth.OIDC.Scopes)
 	}
+	if strings.Join(c.HTTP.TrustedProxies, "|") != "10.0.0.0/8|fd00::/8" {
+		t.Fatalf("trusted proxies env: %v", c.HTTP.TrustedProxies)
+	}
 	if c.Workers.OutboxBatch != 20 {
 		t.Fatal("untouched default lost")
 	}
@@ -51,6 +55,7 @@ func TestValidationRejectsBadConfig(t *testing.T) {
 		"oidc no url":   "HOLDFAST_OIDC_ENABLED=true",
 		"bad duration":  "HOLDFAST_SESSION_TTL=soon",
 		"no login path": "HOLDFAST_PASSWORD_LOGIN=false",
+		"bad proxy":     "HOLDFAST_TRUSTED_PROXIES=10.0.0.0/8,not-a-cidr",
 	}
 	for name, kv := range cases {
 		t.Run(name, func(t *testing.T) {

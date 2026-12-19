@@ -114,3 +114,37 @@ func TestKeyFileSafety(t *testing.T) {
 		t.Error("created a key through a dangling symlink")
 	}
 }
+
+// Evidence strength is signed with the verdict; an attestation from before it existed still verifies, as unknown.
+func TestEvidenceStrengthCompat(t *testing.T) {
+	k, err := LoadOrCreateKey(filepath.Join(t.TempDir(), "k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := `{"_type":"` + StatementType + `","subject":[],"predicateType":"` + PredicateType + `","predicate":{"run_id":"ar-old","verdict":"HELD","reasons":[]}}`
+	env, err := SignPayload(PayloadType, []byte(old), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := Verify(env, &k.PublicKey)
+	if err != nil || st.Predicate.EvidenceStrength != "" || StrengthLabel(st.Predicate.EvidenceStrength) != "unknown" || StrengthRank("") != 0 {
+		t.Fatalf("old attestation: %v %+v", err, st)
+	}
+	st.Predicate.EvidenceStrength, st.Predicate.StrengthReasons = StrengthWeak, []string{"no canary was reachable"}
+	env, err = Sign(st, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Verify(env, &k.PublicKey); err != nil || got.Predicate.EvidenceStrength != StrengthWeak || len(got.Predicate.StrengthReasons) != 1 {
+		t.Fatalf("new attestation: %v %+v", err, got)
+	}
+	st.Predicate.EvidenceStrength = StrengthStrong // upgrading the grade breaks the signature
+	forged, _ := Sign(st, k)
+	env.Payload = forged.Payload
+	if _, err := Verify(env, &k.PublicKey); err == nil {
+		t.Fatal("upgraded strength verified")
+	}
+	if StrengthRank(StrengthWeak) >= StrengthRank(StrengthStandard) || StrengthRank(StrengthStandard) >= StrengthRank(StrengthStrong) || StrengthRank("bogus") != 0 {
+		t.Fatal("strength order")
+	}
+}

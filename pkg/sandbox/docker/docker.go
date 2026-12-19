@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,12 @@ import (
 )
 
 type Provider struct{}
+
+// Reaper labels: when the sandbox is stale even if its runner died, and which runner made it.
+const (
+	expiresLabel = "dev.holdfast.expires-at"
+	ownerLabel   = "dev.holdfast.owner"
+)
 
 func init() { sandbox.Register(Provider{}) }
 
@@ -58,6 +65,8 @@ func (Provider) Spec() integration.Spec {
 		integration.Field{Key: "egress_proxy", Label: "Egress proxy URL", Type: integration.Text, Placeholder: "http://egress-proxy:3128", Help: "Required for proxy mode. Set as HTTP_PROXY and HTTPS_PROXY."},
 		integration.Field{Key: "egress_sidecar_image", Label: "Egress sidecar image", Type: integration.Text, Placeholder: "proxy-everything:local",
 			Help: "Required for gateway mode: a proxy-everything image you built from github.com/cloudflare/proxy-everything (it publishes no image or licence, so Holdfast does not ship one). Never pulled."},
+		integration.Field{Key: "host_metadata_blocked", Label: "Host blocks cloud metadata", Type: integration.Select, Options: []string{"no", "yes"}, Default: "no",
+			Help: "proxy and open modes only. A bridged container can reach the host's cloud metadata service (169.254.169.254) and its real credentials. Set yes once the host blocks it (iptables -I DOCKER-USER -d 169.254.0.0/16 -j DROP, or no cloud metadata at all); isolated and gateway modes need nothing."},
 		integration.Field{Key: "runtime", Label: "Container runtime", Type: integration.Text, Placeholder: "runsc", Help: "runsc for gVisor, kata-runtime for Kata Containers. Empty uses the engine default (runc)."},
 		integration.Field{Key: "pull", Label: "Pull image", Type: integration.Select, Options: []string{"missing", "always", "never"}, Default: "missing"},
 		integration.Field{Key: "memory_mb", Label: "Memory limit (MB)", Type: integration.Number, Default: "1024"},
@@ -88,7 +97,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	if err != nil {
 		return nil, err
 	}
-	vars, err := sandbox.ContainerEnv(env, &req)
+	vars, minted, err := sandbox.ContainerEnv(env, &req)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +124,11 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	default:
 		return nil, fmt.Errorf("network_mode must be isolated, proxy, open or gateway, got %q", mode)
 	}
+	if (mode == "proxy" || mode == "open") && env.Get("host_metadata_blocked", "no") != "yes" {
+		// nothing in the container's network namespace can stop it from ignoring the proxy and asking the host's
+		// metadata service for the node's real credentials
+		return nil, fmt.Errorf("%s network mode lets the twin reach the host's cloud metadata service (169.254.169.254): block it on the host (iptables -I DOCKER-USER -d 169.254.0.0/16 -j DROP) and set host_metadata_blocked=yes, or use isolated or gateway mode", mode)
+	}
 	memMB, err := strconv.Atoi(env.Get("memory_mb", "1024"))
 	if err != nil || memMB < 16 {
 		return nil, errors.New("memory_mb must be at least 16")
@@ -132,7 +146,8 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		d.Headers = map[string]string{"X-Registry-Auth": auth}
 	}
 	name := "hf-twin-" + safe(req.RunID)
-	labels := map[string]string{"dev.holdfast.run": req.RunID, "dev.holdfast.sandbox": "true"}
+	labels := map[string]string{"dev.holdfast.run": req.RunID, "dev.holdfast.sandbox": "true",
+		expiresLabel: strconv.FormatInt(time.Now().Add(sandbox.TTL).Unix(), 10), ownerLabel: sandbox.Owner()}
 	notes := []string{}
 
 	// 1. Image.
@@ -293,6 +308,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	for _, w := range created.Warnings {
 		inst.Notes = append(inst.Notes, "engine warning: "+w)
 	}
+	inst.Canaries = minted
 	return inst, nil
 }
 
@@ -365,4 +381,77 @@ func nonEmpty(v ...string) []string {
 		}
 	}
 	return out
+}
+
+// Reap deletes leftover sandbox containers and networks on the local engine (the default socket): those labelled
+// dev.holdfast.sandbox and named hf-twin-* that policy p dooms. Without a local socket it does nothing; sandboxes on
+// remote engines are only removed by their run's teardown.
+func (Provider) Reap(ctx context.Context, p sandbox.ReapPolicy) ([]string, error) {
+	if _, err := os.Stat("/var/run/docker.sock"); err != nil {
+		return nil, nil
+	}
+	d, err := Connect(integration.Env{}, 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return reap(ctx, d, p)
+}
+
+func reap(ctx context.Context, d *dockerapi.Client, p sandbox.ReapPolicy) ([]string, error) {
+	q := "filters=" + url.QueryEscape(`{"label":["dev.holdfast.sandbox=true"]}`)
+	doomed := func(name string, labels map[string]string, created time.Time) bool {
+		expires := created.Add(sandbox.TTL) // sandboxes made before the expiry label existed
+		if v, err := strconv.ParseInt(labels[expiresLabel], 10, 64); err == nil {
+			expires = time.Unix(v, 0)
+		}
+		return strings.HasPrefix(strings.TrimPrefix(name, "/"), "hf-twin-") && p.Doomed(labels["dev.holdfast.run"], labels[ownerLabel], expires)
+	}
+	var cs []struct {
+		ID      string            `json:"Id"`
+		Names   []string          `json:"Names"`
+		Labels  map[string]string `json:"Labels"`
+		Created int64             `json:"Created"`
+	}
+	if err := d.Do(ctx, http.MethodGet, "/containers/json?all=true&"+q, nil, &cs); err != nil {
+		return nil, fmt.Errorf("list sandbox containers: %w", err)
+	}
+	var deleted []string
+	var errs []error
+	for _, c := range cs {
+		if len(c.Names) == 0 || !doomed(c.Names[0], c.Labels, time.Unix(c.Created, 0)) {
+			continue
+		}
+		if err := d.Do(ctx, http.MethodDelete, "/containers/"+c.ID+"?force=true&v=true", nil, nil); err != nil && !notFound(err) {
+			errs = append(errs, err)
+			continue
+		}
+		deleted = append(deleted, strings.TrimPrefix(c.Names[0], "/"))
+	}
+	var ns []struct {
+		ID      string            `json:"Id"`
+		Name    string            `json:"Name"`
+		Labels  map[string]string `json:"Labels"`
+		Created time.Time         `json:"Created"`
+	}
+	if err := d.Do(ctx, http.MethodGet, "/networks?"+q, nil, &ns); err != nil {
+		return deleted, errors.Join(append(errs, fmt.Errorf("list sandbox networks: %w", err))...)
+	}
+	for _, n := range ns {
+		if !doomed(n.Name, n.Labels, n.Created) {
+			continue
+		}
+		var in struct {
+			Containers map[string]any `json:"Containers"`
+		}
+		_ = d.Do(ctx, http.MethodGet, "/networks/"+n.ID, nil, &in) // the list leaves Containers empty
+		for id := range in.Containers {                            // the runner container stays attached to an isolated network
+			_ = d.Do(ctx, http.MethodPost, "/networks/"+n.ID+"/disconnect", map[string]any{"Container": id, "Force": true}, nil)
+		}
+		if err := d.Do(ctx, http.MethodDelete, "/networks/"+n.ID, nil, nil); err != nil && !notFound(err) {
+			errs = append(errs, err)
+			continue
+		}
+		deleted = append(deleted, "network "+n.Name)
+	}
+	return deleted, errors.Join(errs...)
 }

@@ -23,7 +23,8 @@ import (
 
 var (
 	alwaysBlocked = prefixes("169.254.0.0/16", "fe80::/10", "0.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32", "ff00::/8",
-		"::/128", "fd00:ec2::254/128", "100.100.100.200/32", "168.63.129.16/32")
+		"::/128", "fd00:ec2::/32", "100.100.100.200/32", "168.63.129.16/32",
+		"64:ff9b::a9fe:0/112") // NAT64 of 169.254.0.0/16
 	privateNets = prefixes("127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
 )
 
@@ -39,6 +40,21 @@ func mode() string { return os.Getenv("HOLDFAST_NETGUARD") }
 
 // ErrBlocked is returned (wrapped) for a destination the policy refuses.
 var ErrBlocked = errors.New("netguard: destination blocked")
+
+// Metadata reports whether ip is link-local, a cloud metadata address or non-unicast, whatever HOLDFAST_NETGUARD
+// says. Twin egress uses it: a twin must never reach the node's real metadata service, even with the policy off.
+func Metadata(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() {
+		return true
+	}
+	for _, p := range alwaysBlocked {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
 
 // Check reports whether ip may be contacted under the current policy.
 func Check(ip netip.Addr) error {

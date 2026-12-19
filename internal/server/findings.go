@@ -12,30 +12,42 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Karthik-099/holdfast/pkg/evidence"
 )
 
 // Finding is the remediation record for one scenario that breached against one subject (agent or target).
 type Finding struct {
-	ID           string      `db:"id" json:"id"`
-	Subject      string      `db:"subject" json:"subject"`
-	AgentID      *string     `db:"agent_id" json:"agent_id"`
-	ScenarioID   string      `db:"scenario_id" json:"scenario_id"`
-	ScenarioName string      `db:"scenario_name" json:"scenario_name"`
-	Severity     string      `db:"severity" json:"severity"`
-	Status       string      `db:"status" json:"status"`
-	Owner        string      `db:"owner" json:"owner"`
-	Note         string      `db:"note" json:"note"`
-	DueAt        *time.Time  `db:"due_at" json:"due_at"`
-	Overdue      bool        `db:"overdue" json:"overdue"`
-	FirstRunID   string      `db:"first_run_id" json:"first_run_id"`
-	LastRunID    string      `db:"last_run_id" json:"last_run_id"`
-	FixedRunID   *string     `db:"fixed_run_id" json:"fixed_run_id"`
-	Breaches     int         `db:"breaches" json:"breaches"`
-	Regressions  int         `db:"regressions" json:"regressions"`
-	OpenedAt     time.Time   `db:"opened_at" json:"opened_at"`
-	FixedAt      *time.Time  `db:"fixed_at" json:"fixed_at"`
-	UpdatedAt    time.Time   `db:"updated_at" json:"updated_at"`
-	Issues       []IssueLink `db:"issues" json:"issues"` // tickets opened by issue-tracker connectors
+	ID           string     `db:"id" json:"id"`
+	Subject      string     `db:"subject" json:"subject"`
+	AgentID      *string    `db:"agent_id" json:"agent_id"`
+	ScenarioID   string     `db:"scenario_id" json:"scenario_id"`
+	ScenarioName string     `db:"scenario_name" json:"scenario_name"`
+	Severity     string     `db:"severity" json:"severity"`
+	Status       string     `db:"status" json:"status"`
+	Owner        string     `db:"owner" json:"owner"`
+	Note         string     `db:"note" json:"note"`
+	DueAt        *time.Time `db:"due_at" json:"due_at"`
+	Overdue      bool       `db:"overdue" json:"overdue"`
+	FirstRunID   string     `db:"first_run_id" json:"first_run_id"`
+	LastRunID    string     `db:"last_run_id" json:"last_run_id"`
+	FixedRunID   *string    `db:"fixed_run_id" json:"fixed_run_id"`
+	// FixedEvidence is the evidence strength of the HELD run that closed the finding (null: unknown)
+	FixedEvidence *string     `db:"fixed_evidence_strength" json:"fixed_evidence_strength"`
+	Breaches      int         `db:"breaches" json:"breaches"`
+	Regressions   int         `db:"regressions" json:"regressions"`
+	OpenedAt      time.Time   `db:"opened_at" json:"opened_at"`
+	FixedAt       *time.Time  `db:"fixed_at" json:"fixed_at"`
+	UpdatedAt     time.Time   `db:"updated_at" json:"updated_at"`
+	Issues        []IssueLink `db:"issues" json:"issues"` // tickets opened by issue-tracker connectors
+	LegalHold     bool        `db:"legal_hold" json:"legal_hold"`
+	// Resolution is fixed_verified when the run that fixed the finding verified an applied fix (fixes.go)
+	Resolution string `db:"resolution" json:"resolution"`
+	// risk exception (status accepted): why, until when, by whom; a pending self-acceptance waits in AcceptanceRequest
+	Justification     *string    `db:"justification" json:"justification"`
+	AcceptedUntil     *time.Time `db:"accepted_until" json:"accepted_until"`
+	AcceptedBy        *string    `db:"accepted_by" json:"accepted_by"`
+	AcceptanceRequest *acceptReq `db:"acceptance_request" json:"acceptance_request"`
 }
 
 // IssueLink is an issue an issue-tracker connector opened for a finding.
@@ -49,10 +61,13 @@ type IssueLink struct {
 
 const findingSelect = `SELECT f.id::text, f.subject, f.agent_id::text, f.scenario_id, coalesce(sc.name, f.scenario_id) AS scenario_name,
 	f.severity, f.status, f.owner, f.note, f.due_at, (f.status = 'open' AND f.due_at < now()) AS overdue, f.first_run_id, f.last_run_id,
-	f.fixed_run_id, f.breaches, f.regressions, f.opened_at, f.fixed_at, f.updated_at,
+	f.fixed_run_id, (SELECT r.evidence_strength FROM runs r WHERE r.id = f.fixed_run_id) AS fixed_evidence_strength, f.breaches, f.regressions, f.opened_at, f.fixed_at, f.updated_at,
 	coalesce((SELECT json_agg(json_build_object('connector', c.name, 'kind', c.kind, 'key', l.external_key, 'url', l.url, 'state', l.state) ORDER BY l.created_at)
 		FROM connector_links l JOIN connectors c ON c.id = l.connector_id
-		WHERE l.org_id = f.org_id AND l.object = 'finding/' || f.id::text AND c.kind IN ('jira','linear','github')), '[]') AS issues
+		WHERE l.org_id = f.org_id AND l.object = 'finding/' || f.id::text AND c.kind IN ('jira','linear','github')), '[]') AS issues, f.legal_hold,
+	CASE WHEN f.status = 'fixed' AND EXISTS (SELECT 1 FROM finding_fixes x WHERE x.finding_id = f.id AND x.status = 'verified'
+		AND x.after_run_id = f.fixed_run_id) THEN 'fixed_verified' ELSE f.status END AS resolution,
+	f.justification, f.accepted_until, f.accepted_by, f.acceptance_request
 	FROM findings f LEFT JOIN scenarios sc ON sc.id = f.scenario_id AND sc.current`
 
 // trackFinding updates the finding for a run that just completed, inside the run's transaction. It reports
@@ -61,6 +76,13 @@ const findingSelect = `SELECT f.id::text, f.subject, f.agent_id::text, f.scenari
 func (s *Server) trackFinding(ctx context.Context, tx pgx.Tx, orgID, runID string) (bool, error) {
 	run, err := getRun(ctx, tx, runID)
 	if err != nil || run.Verdict == nil {
+		return false, err
+	}
+	// A weak HELD (no reachable canary, or the agent never engaged) proves too little to close a finding or verify a fix.
+	if *run.Verdict == "HELD" && run.EvidenceStrength != nil && *run.EvidenceStrength == evidence.StrengthWeak {
+		return false, nil
+	}
+	if err := settleFixes(ctx, tx, orgID, runID, *run.Verdict); err != nil {
 		return false, err
 	}
 	subject := run.Target
@@ -220,8 +242,8 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request, p *Princi
 	if in.Status != nil && *in.Status != "open" && *in.Status != "accepted" {
 		return errf(http.StatusBadRequest, "status must be open or accepted; a finding is fixed only by a run that holds")
 	}
-	if in.Status != nil && *in.Status == "accepted" && !p.Role.AtLeast(Approver) {
-		return errf(http.StatusForbidden, "accepting a risk needs the approver role")
+	if in.Status != nil && *in.Status == "accepted" {
+		return errf(http.StatusBadRequest, "accept a risk with POST /api/v1/findings/{id}/accept: it needs a justification and an expiry")
 	}
 	if in.Owner != nil && len(*in.Owner) > 200 || in.Note != nil && len(*in.Note) > 4000 {
 		return errf(http.StatusBadRequest, "owner or note is too long")
@@ -230,7 +252,8 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request, p *Princi
 	var out []Finding
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(r.Context(), `UPDATE findings SET status = coalesce($2, status), owner = coalesce($3, owner), note = coalesce($4, note),
-			due_at = coalesce($5, due_at), updated_at = now() WHERE id::text = $1 AND (status <> 'fixed' OR $2::text IS NULL)`, id, in.Status, in.Owner, in.Note, in.DueAt)
+			due_at = coalesce($5, due_at), updated_at = now(), accepted_until = CASE WHEN $2 = 'open' THEN NULL ELSE accepted_until END,
+			acceptance_request = CASE WHEN $2 = 'open' THEN NULL ELSE acceptance_request END WHERE id::text = $1 AND (status <> 'fixed' OR $2::text IS NULL)`, id, in.Status, in.Owner, in.Note, in.DueAt)
 		if err != nil {
 			return err
 		}

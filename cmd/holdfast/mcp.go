@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/Karthik-099/holdfast"
 	"github.com/Karthik-099/holdfast/internal/guard"
 	"github.com/Karthik-099/holdfast/internal/mcpserver"
+	"github.com/Karthik-099/holdfast/pkg/approvals"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
@@ -50,9 +52,28 @@ func cmdGuard(ctx context.Context, args []string) (int, error) {
 	pinPath := fs.String("pin", "", "tool pin file (JSON): pins each tool's definition hash on first run, then hides and refuses changed or new tools")
 	pinUpdate := fs.Bool("pin-update", false, "re-pin the tool definitions the server lists this session (after reviewing the change)")
 	pinMode := fs.String("pin-mode", "enforce", "enforce: hide changed/new tools; warn: only log tool.changed / tool.added")
+	policyAgent := fs.String("policy-agent", "", "poll the control plane's kill switch for this agent (HOLDFAST_URL + HOLDFAST_TOKEN): deny every tool call while it is halted at level 3 or contained")
+	policyEvery := fs.Duration("policy-interval", 10*time.Second, "kill-switch poll interval")
+	failClosed := fs.Bool("fail-closed", false, "with --policy-agent: deny every tool call while the control plane cannot be reached")
+	blockSecrets := fs.Bool("block-secrets", false, "refuse tool calls whose arguments carry a credential and withhold tool output that carries one")
+	var allowHosts multiFlag
+	fs.Var(&allowHosts, "allow-host", "run every tool call through the approval firewall; hosts (and subdomains) calls may send data to (repeatable)")
+	// remote MCP gateway
+	remote := fs.String("remote", "", "guard a remote MCP server at this URL (Streamable HTTP) instead of a local command")
+	legacy := fs.Bool("legacy-sse", false, "with --remote: the server speaks the 2024-11-05 HTTP+SSE transport (the URL is its SSE endpoint)")
+	listen := fs.String("listen", "127.0.0.1:8787", "with --remote: address the gateway listens on")
+	upstreamAuthEnv := fs.String("upstream-auth-env", "", "with --remote: environment variable holding the gateway's own credential for the upstream (sent as Authorization: Bearer)")
+	passthrough := fs.Bool("passthrough-auth", false, "with --remote: forward the client's Authorization header upstream (token passthrough; an MCP anti-pattern, avoid)")
+	tokenEnv := fs.String("token-env", "", "with --remote: environment variable holding the bearer token clients must present to the gateway")
+	var origins multiFlag
+	fs.Var(&origins, "allow-origin", "with --remote: Origin a browser-based client may send (repeatable); other origins get 403")
+	tlsCert := fs.String("tls-cert", "", "with --remote: serve HTTPS with this certificate (PEM)")
+	tlsKey := fs.String("tls-key", "", "with --remote: private key for --tls-cert")
+	upstreamCA := fs.String("upstream-ca", "", "with --remote: PEM bundle trusted for the upstream, in addition to the system roots")
+	insecure := fs.Bool("insecure-no-auth", false, "with --remote: allow listening beyond loopback without --token-env")
 	_ = fs.Parse(args)
-	if fs.NArg() == 0 {
-		return 2, errors.New("usage: holdfast guard [flags] -- <mcp server command> [args...]")
+	if fs.NArg() == 0 && *remote == "" {
+		return 2, errors.New("usage: holdfast guard [flags] -- <mcp server command> [args...]\n       holdfast guard --remote https://mcp.example.com/mcp --listen 127.0.0.1:8787 [flags]")
 	}
 	if *pinMode != "enforce" && *pinMode != "warn" {
 		return 2, fmt.Errorf("--pin-mode must be enforce or warn, got %q", *pinMode)
@@ -71,7 +92,10 @@ func cmdGuard(ctx context.Context, args []string) (int, error) {
 		logw = f
 	}
 	g := &guard.Guard{Rules: r, BlockDangerous: *dangerous, BlockOutputInjection: *output, Log: logw,
-		PinFile: *pinPath, PinUpdate: *pinUpdate, PinWarn: *pinMode == "warn"}
+		PinFile: *pinPath, PinUpdate: *pinUpdate, PinWarn: *pinMode == "warn", BlockSecrets: *blockSecrets}
+	if len(allowHosts) > 0 {
+		g.Firewall = &approvals.Policy{AllowHosts: allowHosts}
+	}
 	if err := g.LoadPins(); err != nil { // fail before starting the server, not mid-session
 		return 2, err
 	}
@@ -85,6 +109,18 @@ func cmdGuard(ctx context.Context, args []string) (int, error) {
 				g.Decoys = append(g.Decoys, l)
 			}
 		}
+	}
+	if *policyAgent != "" {
+		srv, tok := os.Getenv("HOLDFAST_URL"), os.Getenv("HOLDFAST_TOKEN")
+		if srv == "" || tok == "" || *policyEvery < time.Second {
+			return 2, errors.New("--policy-agent needs HOLDFAST_URL and HOLDFAST_TOKEN, and --policy-interval of at least 1s")
+		}
+		g.DenyAll.Store(*failClosed) // fail closed until the first answer
+		go pollGuardPolicy(ctx, g, srv, tok, *policyAgent, *policyEvery, *failClosed)
+	}
+	if *remote != "" {
+		return serveGateway(ctx, g, gatewayOpts{upstream: *remote, legacy: *legacy, listen: *listen, upstreamAuthEnv: *upstreamAuthEnv,
+			passthrough: *passthrough, tokenEnv: *tokenEnv, origins: origins, tlsCert: *tlsCert, tlsKey: *tlsKey, upstreamCA: *upstreamCA, insecure: *insecure})
 	}
 	cmd := exec.CommandContext(ctx, fs.Arg(0), fs.Args()[1:]...) //nolint:gosec // G204: the operator names the server to wrap
 	cmd.Stderr = os.Stderr

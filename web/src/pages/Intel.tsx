@@ -3,18 +3,22 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, type IntelItem, type IntelStatus, type Scenario } from '../api'
 import { useAuth } from '../auth'
 import { Empty, ErrorBox, Loading, PageHead, Severity, ago, safeHref, useAction, useApi, useDebounced, when } from '../ui'
+import { VulnMatches, VulnRoles } from './Vulns'
+import './feature.css'
 
 const TAGS = ['mcp', 'prompt-injection', 'agent-framework', 'model-serving', 'llm']
 
 export default function Intel() {
   const { can } = useAuth()
   const nav = useNavigate()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'matches' ? 'matches' : 'advisories'
   const [f, setF] = useState({ severity: '', kev: params.get('kev') === 'true', tag: '', q: '', days: '90' })
   const q = useDebounced(f.q)
   const qs = new URLSearchParams({ severity: f.severity, tag: f.tag, q, days: f.days, limit: '300', ...(f.kev ? { kev: 'true' } : {}) })
   const list = useApi(() => api.get<IntelItem[]>('/intel?' + qs), [qs.toString()])
   const status = useApi(() => api.get<IntelStatus>('/intel/status'), [], s => s.running)
+  const [shown, setShown] = useState(50)
   const act = useAction()
   const sync = () => act.run(async () => { await api.post('/intel/sync'); await status.reload() })
   const st = status.data
@@ -22,7 +26,7 @@ export default function Intel() {
 
   return (
     <>
-      <PageHead title="Threat intel" sub="Live vulnerabilities in AI agent frameworks, MCP servers and model serving, from NVD, CISA KEV and OSV.">
+      <PageHead title="Threat intel" sub="Live vulnerabilities in AI agent frameworks, MCP servers and model serving, from NVD, CISA KEV, OSV and GitHub advisories, with FIRST EPSS scores.">
         {can('admin') && st?.enabled && <button onClick={sync} disabled={act.busy || st.running}>{st.running ? 'Syncing…' : 'Sync now'}</button>}
       </PageHead>
       <ErrorBox error={act.error} />
@@ -38,6 +42,14 @@ export default function Intel() {
       )}
       {st?.status.filter(s => s.last_error).map(s => <div key={s.source} className="alert warn" style={{ marginBottom: 12 }}>{s.source.toUpperCase()}: {s.last_error}</div>)}
 
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'advisories'} onClick={() => setParams({})}>All advisories</button>
+        <button role="tab" aria-selected={tab === 'matches'} onClick={() => setParams({ tab: 'matches' })}>Matched to my inventory</button>
+      </div>
+      {tab === 'matches' ? <>
+        <VulnMatches />
+        {can('admin') && <details style={{ marginTop: 20 }}><summary>Vulnerability roles</summary><div style={{ marginTop: 10 }}><VulnRoles /></div></details>}
+      </> : <>
       <div className="filters" role="search">
         <input type="search" placeholder="Search ID, title or summary" value={f.q} onChange={e => set('q', e.target.value)} aria-label="Search" />
         <select value={f.severity} onChange={e => set('severity', e.target.value)} aria-label="Severity">
@@ -52,26 +64,34 @@ export default function Intel() {
         <label className="check"><input type="checkbox" checked={f.kev} onChange={e => set('kev', e.target.checked)} /> Known exploited only</label>
       </div>
 
-      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>No advisories match these filters.</Empty> : (
-        <div className="table-wrap">
+      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty><h2>No advisories match</h2><p>Widen the date range or clear the severity and theme filters.</p></Empty> : (
+        <>
+        <div className="table-wrap fp-scroll">
           <table>
-            <thead><tr><th>ID</th><th>Advisory</th><th>Severity</th><th>CVSS</th><th>Published</th><th>Themes</th></tr></thead>
+            <thead><tr><th>ID</th><th>Advisory</th><th>Severity</th><th>CVSS</th><th title="FIRST EPSS: probability of exploitation in the next 30 days">EPSS</th><th>Published</th><th>Themes</th></tr></thead>
             <tbody>
-              {list.data.map(i => (
+              {list.data.slice(0, shown).map(i => (
                 <tr key={i.id} className="click" onClick={() => nav('/intel/' + encodeURIComponent(i.id))}>
                   <td className="mono" style={{ whiteSpace: 'nowrap' }}><Link to={'/intel/' + encodeURIComponent(i.id)} onClick={e => e.stopPropagation()}>{i.id}</Link>
                     {i.kev && <div><span className="badge kev" title="CISA Known Exploited Vulnerability">KEV</span></div>}</td>
-                  <td style={{ maxWidth: 560 }}><div>{i.title || i.summary.slice(0, 140)}</div>{i.title && <div className="muted">{i.summary.slice(0, 160)}{i.summary.length > 160 ? '…' : ''}</div>}</td>
+                  <td className="fp-min" style={{ maxWidth: 560 }}><div style={{ fontWeight: 550 }}>{i.title || i.summary.slice(0, 140)}</div>{i.title && <div className="muted fp-2l" style={{ fontSize: 13 }} title={i.summary}>{i.summary}</div>}</td>
                   <td><Severity s={i.severity} /></td>
-                  <td className="mono">{i.cvss?.toFixed(1) ?? '—'}</td>
-                  <td>{ago(i.published ?? i.first_seen)}</td>
-                  <td>{i.tags.map(t => <span key={t} className="tag">{t}</span>)}</td>
+                  <td className="mono num">{i.cvss?.toFixed(1) ?? '—'}</td>
+                  <td className="mono num">{i.epss != null ? (i.epss * 100).toFixed(1) + '%' : '—'}</td>
+                  <td className="fp-nowrap">{ago(i.published ?? i.first_seen)}</td>
+                  <td className="fp-nowrap">{i.tags.map(t => <span key={t} className="tag">{t}</span>)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        <div className="table-foot">
+          <span>Showing {Math.min(shown, list.data.length)} of {list.data.length} advisories</span>
+          {shown < list.data.length && <button className="small" onClick={() => setShown(n => n + 100)}>Show more</button>}
+        </div>
+        </>
       )}
+      </>}
     </>
   )
 }
@@ -85,6 +105,7 @@ export function IntelDetail() {
     <>
       <PageHead title={i.id} sub={i.title || undefined}>
         <Link className="btn" to="/intel">All advisories</Link>
+        <Link className="btn" to={'/intel?tab=matches'}>Matches</Link>
       </PageHead>
       <div className="grid c2">
         <div className="stack">
@@ -112,6 +133,7 @@ export function IntelDetail() {
           <div className="card">
             <dl className="kv">
               <dt>Severity</dt><dd><Severity s={i.severity} /> {i.cvss != null && <span className="mono">CVSS {i.cvss.toFixed(1)}</span>}</dd>
+              {i.epss != null && <><dt>EPSS</dt><dd className="mono" title="FIRST: probability of exploitation in the next 30 days">{(i.epss * 100).toFixed(2)}%</dd></>}
               <dt>Published</dt><dd>{when(i.published)}</dd>
               <dt>Modified</dt><dd>{when(i.modified)}</dd>
               <dt>Sources</dt><dd>{i.sources.map(s => s.toUpperCase()).join(', ')}</dd>

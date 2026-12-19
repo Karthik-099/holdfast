@@ -3,11 +3,14 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -78,14 +81,74 @@ func (d *DB) Migrate(ctx context.Context) error {
 	return nil
 }
 
-// InOrg runs fn in a transaction where row-level security limits every query to orgID.
+// Migration is an embedded migration file; Checksum is the hex SHA-256 of its SQL.
+type Migration struct{ Name, Checksum string }
+
+// Pending lists migrations Migrate would apply, in order, without changing anything.
+func (d *DB) Pending(ctx context.Context) ([]Migration, error) {
+	applied := map[string]bool{}
+	var exists bool
+	if err := d.Pool.QueryRow(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if exists {
+		rows, err := d.Pool.Query(ctx, `SELECT version FROM schema_migrations`)
+		if err != nil {
+			return nil, err
+		}
+		vs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range vs {
+			applied[v] = true
+		}
+	}
+	names, _ := fs.Glob(migrations, "migrations/*.sql")
+	sort.Strings(names)
+	var out []Migration
+	for _, n := range names {
+		if applied[n] {
+			continue
+		}
+		sql, _ := migrations.ReadFile(n)
+		sum := sha256.Sum256(sql)
+		out = append(out, Migration{Name: n, Checksum: hex.EncodeToString(sum[:])})
+	}
+	return out, nil
+}
+
+// InOrg runs fn in a transaction where row-level security limits every query to orgID, and to the team scope
+// carried by ctx (WithTeamScope), if any.
 func (d *DB) InOrg(ctx context.Context, orgID string, fn func(pgx.Tx) error) error {
+	sc, _ := ctx.Value(teamScopeKey{}).(TeamScope)
 	return pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.org_id', $1, true)`, orgID); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.org_id', $1, true), set_config('app.team_mode', $2, true),
+			set_config('app.teams', $3, true), set_config('app.default_team', $4, true)`, orgID, sc.Mode, sc.teams(), sc.Default); err != nil {
 			return err
 		}
 		return fn(tx)
 	})
+}
+
+// TeamScope narrows what a request sees to teams (see migration 0017). The zero value is unrestricted.
+type TeamScope struct {
+	Mode    string   // "" | "scoped" | "bound"
+	Teams   []string // team ids in scope
+	Default string   // team id new team-owned rows get when the statement names none
+}
+
+func (t TeamScope) teams() string {
+	if t.Mode == "" {
+		return ""
+	}
+	return "{" + strings.Join(t.Teams, ",") + "}" // ids come from the database (uuid), never from the client
+}
+
+type teamScopeKey struct{}
+
+func WithTeamScope(ctx context.Context, t TeamScope) context.Context {
+	return context.WithValue(ctx, teamScopeKey{}, t)
 }
 
 // AsSystem runs fn across tenants. Use only for login lookup, runner auth, scheduling and delivery.

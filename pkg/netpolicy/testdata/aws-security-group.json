@@ -1,0 +1,32 @@
+{
+  "Description": "Egress for support-bot exported from Holdfast",
+  "GroupName": "holdfast-support-bot",
+  "IpPermissionsEgress": [
+    {
+      "FromPort": 5432,
+      "IpProtocol": "tcp",
+      "IpRanges": [
+        {
+          "CidrIp": "10.20.0.0/16",
+          "Description": "holdfast allow 10.20.0.0/16:5432/tcp"
+        }
+      ],
+      "ToPort": 5432
+    },
+    {
+      "IpProtocol": "-1",
+      "IpRanges": [
+        {
+          "CidrIp": "10.30.0.0/16",
+          "Description": "holdfast allow 10.30.0.0/16"
+        }
+      ]
+    }
+  ],
+  "Unsupported": [
+    "allow api.payments.example.com:443/https (security groups match addresses; use AWS Network Firewall domain lists or Route 53 Resolver DNS Firewall)",
+    "allow *.internal.example.com (security groups match addresses; use AWS Network Firewall domain lists or Route 53 Resolver DNS Firewall)",
+    "deny 10.30.9.0/24 (security groups only allow; use a network ACL or AWS Network Firewall)",
+    "deny legacy.internal.example.com (security groups only allow; use a network ACL or AWS Network Firewall)"
+  ]
+}

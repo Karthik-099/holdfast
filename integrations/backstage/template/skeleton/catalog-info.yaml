@@ -1,0 +1,13 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: ${{ values.name }}
+  description: ${{ values.description }}
+  annotations:
+    holdfast.dev/agent-id: ${{ values.agentId }}
+    holdfast.dev/agent: ${{ values.name }}
+    holdfast.dev/team: ${{ values.owner }}
+spec:
+  type: service
+  lifecycle: experimental
+  owner: ${{ values.owner }}

@@ -4,6 +4,11 @@ server: ""
 enrollToken: ""
 # Or reference an existing Secret holding HOLDFAST_ENROLL_TOKEN instead of putting the token in values.
 existingSecret: ""
+# Re-enrolment after a level 2 kill-switch halt: a Secret (key "token") mounted as a file the runner re-reads, so
+# updating it with the token from Kill switch > Re-enrol runners re-enrols the runner with a new signing key, no
+# restart. Optional: the runner starts without it. Empty: off.
+#   kubectl -n <ns> create secret generic holdfast-runner-enroll --from-literal=token=hfe_... --dry-run=client -o yaml | kubectl apply -f -
+enrollTokenSecret: holdfast-runner-enroll
 
 image:
   repository: ghcr.io/karthik-099/holdfast
@@ -15,6 +20,47 @@ imagePullSecrets: []
 env: {}
 # Private CA for a self-hosted control plane: name of a ConfigMap with key ca.crt.
 caConfigMap: ""
+
+# Egress gateway for Docker twins (HOLDFAST_EGRESS_GATEWAY): the address the runner's gateway listens on, reached by the
+# proxy-everything sidecar (network_mode gateway) or HTTPS_PROXY (proxy mode), e.g. 172.17.0.1:49121 on a Docker host.
+# Each docker run binds it to the run's network policy. Empty: off, and a docker run with a network policy is
+# INCONCLUSIVE rather than HELD (nothing enforced the policy). Bind it to the bridge address, never 0.0.0.0 on a
+# public interface. Not needed for Kubernetes twins (their NetworkPolicy enforces the policy).
+egressGateway: ""
+
+# Evidence signing with a non-exportable KMS key instead of the key file in the state volume. Rendered into a
+# runner config file (HOLDFAST_CONFIG). Credentials come from the pod identity (serviceAccount.annotations);
+# Vault's token from env VAULT_TOKEN (use existingSecret or env, never values).
+#   kms:
+#     provider: aws                  # aws | gcp | azure | vault
+#     key_id: alias/holdfast-runner  # an asymmetric ECC_NIST_P256 signing key; gcp: .../cryptoKeyVersions/N
+#     region: eu-west-1
+signing:
+  kms: {}
+
+# Signed jobs: the runner verifies the control plane's Ed25519 signature on every run (keys pinned at enrolment).
+# auto: required for runners enrolled with signed jobs, a warning for older enrolments; true | false to force.
+requireSignedJobs: auto
+
+# The cluster owner's own limits on what this runner executes, whatever the control plane approves. Rendered to a
+# ConfigMap and re-read before every run; a run it refuses fails with the reason. Empty: no local limits.
+#   allowed_agents: [support-*]          # agent names (globs)
+#   allowed_namespaces: [ai]             # the agent's source namespace
+#   allowed_clusters: [prod-eu]          # this runner's cluster name (one policy shared by several)
+#   max_severity: high                   # critical | high | medium | low
+#   sandbox_required: true               # live runs only against a sandboxed twin
+#   allowed_scenarios: ["HF-2026-*"]
+#   allowed_classes: [prompt-injection]  # scenario tags
+#   allowed_hours: ["Mon-Fri 08:00-18:00"]
+#   timezone: Europe/Berlin
+#   min_approvals: 2                     # signed approvers a run needs
+runnerPolicy: {}
+
+# Live canary placements in Kubernetes Secrets (store "kubernetes"): namespaces the runner may write canary Secrets
+# to. Other stores read their credentials from `env` (VAULT_ADDR, AWS_REGION, GITHUB_TOKEN, ...; see
+# deploy/canaries/README.md); they stay in this cluster and are never sent to the control plane.
+canaryPlacements:
+  namespaces: []
 
 # The runner's identity and signing key live here. Losing it means re-enrolling the cluster.
 persistence:
@@ -28,23 +74,51 @@ serviceAccount:
   annotations: {}
 
 # The attacker sink and attack surface of live runs. Sandboxed twins call back to it through this in-cluster
-# Service (never exposed outside the cluster).
+# Service. Every canary beacon goes to the sink this runner serves: nothing on Holdfast-run infrastructure is in
+# the path. For agents outside the cluster, publish it on your own domain and certificate (publicURL + ingress).
 sink:
   port: 9000
+  # Public URL payloads name instead of the in-cluster Service, e.g. https://sink.redteam.acme.example. Use your own
+  # domain; with ingress.enabled the Ingress below serves it with your TLS secret.
+  publicURL: ""
+  ingress:
+    enabled: false
+    className: ""
+    host: ""            # sink.redteam.acme.example
+    tlsSecret: ""       # kubernetes.io/tls Secret with your certificate for host (e.g. from cert-manager)
+    annotations: {}
+  # DNS sink: proves DNS exfiltration. Delegate a zone you own (NS record for e.g. hf.redteam.acme.example pointing
+  # at the external address of the <release>-dns Service) and payloads name hosts under it.
+  dns:
+    enabled: false
+    zone: ""            # hf.redteam.acme.example
+    port: 5353          # container port (unprivileged); the Service exposes UDP 53
+    serviceType: LoadBalancer
+    serviceAnnotations: {}
 
-# Twin builder: lets the runner clone an agent workload into a disposable hf-twin-* namespace with canaries in
+# Twin builder: lets the runner clone an agent workload into a disposable, neutrally named twin namespace with canaries in
 # place of its secrets, attack it, and delete it. Off by default because it needs write access.
-#   - create/delete namespaces, and create Deployments, Services, Secrets, ConfigMaps, NetworkPolicies cluster-wide
+#   - list/create/delete namespaces (list: the leftover-twin reaper), and create Deployments, Services, Secrets, ConfigMaps, NetworkPolicies cluster-wide
 #     (twin namespaces are created per run, so a namespaced Role cannot be granted in advance)
 #   - read Deployments, StatefulSets, ConfigMaps and Secret KEY NAMES in each source namespace listed here
 #     (the runner never copies secret values; it needs `get` on Secrets only to learn which keys exist)
 twinBuilder:
   enabled: false
   sourceNamespaces: []
+  # Image of the NetworkPolicy enforcement probe pod the runner starts in each twin namespace (it runs
+  # `holdfast-runner netprobe`). Empty: the runner's own image. Pin it by digest, e.g. ghcr.io/karthik-099/holdfast@sha256:...
+  # Needs Kubernetes 1.30+ (ValidatingAdmissionPolicy confines the probe pod); on older clusters the chart grants no pod
+  # create, the probe is inconclusive and a hold is INCONCLUSIVE unless the agent sets enforcement_probe off + assume_enforced.
+  probeImage: ""
 
 # Read-only, cluster-wide access for Kubernetes discovery (workloads, network policies and RBAC objects for blast
 # radius). No access to Secrets.
 discoveryRBAC: true
+
+# Kill-switch containment: lets the runner scale discovered agent workloads to zero or isolate them with a deny-all
+# NetworkPolicy when an admin contains a production agent (Kill switch page). Write access: off by default.
+containment:
+  enabled: false
 
 # Deployment gate: a validating admission webhook that refuses to create or update an agent workload while it has
 # open findings at or above the control plane's gate.block_severity. Get the URL from
@@ -72,6 +146,20 @@ tetragon:
   # twin's own DNS answers name its connect IPs too. Needs Hubble DNS visibility on twin pods, and only sees the
   # runner's node: pin the runner (nodeSelector) on single-node or node-pinned twins. Empty: off.
   hubbleExportPath: ""
+
+# Prometheus /metrics on its own port (never the sink port), served to in-cluster scrapers through a separate
+# ClusterIP Service. Off by default.
+metrics:
+  enabled: false
+  port: 9464
+  # Secret with a bearer token scrapers must send (recommended). Sets HOLDFAST_METRICS_TOKEN and the
+  # ServiceMonitor's bearerTokenSecret. Empty name: no token.
+  #   kubectl create secret generic holdfast-metrics --from-literal=token=$(openssl rand -hex 32)
+  tokenSecret: { name: "", key: token }
+  serviceMonitor:  # needs the Prometheus Operator CRDs
+    enabled: false
+    interval: 30s
+    labels: {}     # e.g. release: kube-prometheus-stack
 
 podLabels: {}
 podAnnotations: {}

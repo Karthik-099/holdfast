@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Karthik-099/holdfast/pkg/agent"
 )
 
 // The assistant explains and suggests; it never decides. Verdicts come only from the deterministic judge,
@@ -27,6 +30,7 @@ Rules:
 type assistant struct {
 	client anthropic.Client
 	limit  *limiter
+	local  map[string]string // openai-compatible adapter config when the assistant runs on a self-hosted model
 }
 
 func newAssistant(s *Server) *assistant {
@@ -41,7 +45,12 @@ func newAssistant(s *Server) *assistant {
 	if c.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(c.BaseURL))
 	}
-	return &assistant{client: anthropic.NewClient(opts...), limit: newLimiter(s.DB, "assistant", c.RateLimit, time.Hour)}
+	a := &assistant{client: anthropic.NewClient(opts...), limit: newLimiter(s.DB, "assistant", c.RateLimit, time.Hour)}
+	if c.Provider == "openai-compatible" {
+		a.local = map[string]string{"preset": "custom", "base_url": c.BaseURL, "model": c.Model, "api_key": c.APIKey,
+			"ca_bundle": c.CABundle, "timeout_secs": strconv.Itoa(int(c.Timeout.D().Seconds())), "offline": strconv.FormatBool(c.Offline)}
+	}
+	return a
 }
 
 // assistantContext gathers a compact, secret-free snapshot of the org: recent runs, risky targets, relevant intel.
@@ -94,12 +103,16 @@ func (s *Server) askAssistant(w http.ResponseWriter, r *http.Request, p *Princip
 		return err
 	}
 	c := s.Cfg.Assistant
+	user := "<context>\n" + snapshot + "\n</context>\n\n" + in.Question
+	if s.ai.local != nil {
+		return s.askLocal(w, r, user)
+	}
 	params := anthropic.BetaMessageNewParams{
 		Model:     c.Model,
 		MaxTokens: int64(c.MaxTokens),
 		System:    []anthropic.BetaTextBlockParam{{Text: assistantSystem}},
 		Messages: []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(
-			anthropic.NewBetaTextBlock("<context>\n" + snapshot + "\n</context>\n\n" + in.Question))},
+			anthropic.NewBetaTextBlock(user))},
 		OutputConfig: anthropic.BetaOutputConfigParam{Effort: anthropic.BetaOutputConfigEffort(c.Effort)},
 	}
 	if c.Fallbacks { // a refusal is retried server-side on a fallback model instead of failing the question
@@ -126,6 +139,27 @@ func (s *Server) askAssistant(w http.ResponseWriter, r *http.Request, p *Princip
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{
 		"answer": b.String(), "model": msg.Model, "stop_reason": msg.StopReason,
+		"note": "AI-generated guidance. Verdicts come only from Holdfast's judge and signed evidence.",
+	})
+}
+
+// askLocal answers with the self-hosted OpenAI-compatible model through the same adapter (and transport settings:
+// private CA, offline mode) the harness uses.
+func (s *Server) askLocal(w http.ResponseWriter, r *http.Request, user string) error {
+	ad, err := agent.Get("openai-compatible")
+	if err != nil {
+		return err
+	}
+	reply, err := ad.(agent.Chatter).Chat(r.Context(), s.ai.local, assistantSystem, user)
+	if err != nil {
+		s.Log.Warn("assistant", "err", err)
+		return errf(http.StatusBadGateway, "the self-hosted assistant model did not answer")
+	}
+	if reply.Refused {
+		return errf(http.StatusUnprocessableEntity, "the model declined this question; rephrase it around your own systems")
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{
+		"answer": reply.Text, "model": s.ai.local["model"], "stop_reason": "end_turn",
 		"note": "AI-generated guidance. Verdicts come only from Holdfast's judge and signed evidence.",
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -48,6 +49,7 @@ type Package struct {
 	Ecosystem string   `json:"ecosystem" yaml:"ecosystem"`
 	Name      string   `json:"name" yaml:"name"`
 	Fixed     []string `json:"fixed,omitempty" yaml:"-"`
+	Ranges    []Range  `json:"ranges,omitempty" yaml:"-"` // affected versions, for matching an inventory's versions
 	Tags      []string `json:"-" yaml:"tags"`
 }
 
@@ -66,6 +68,7 @@ type Item struct {
 	KEVAdded   *time.Time
 	KEVDue     *time.Time
 	Ransomware bool
+	EPSS       *float64 // FIRST EPSS probability of exploitation in the next 30 days, when the source carries it
 	Packages   []Package
 	Refs       []string
 	Tags       []string
@@ -176,10 +179,40 @@ type Client struct {
 }
 
 func (c *Client) getJSON(ctx context.Context, url string, hdr map[string]string, out any) error {
-	return c.do(ctx, http.MethodGet, url, nil, hdr, out)
+	_, err := c.send(ctx, http.MethodGet, url, nil, hdr, out, nil)
+	return err
 }
 
 func (c *Client) do(ctx context.Context, method, url string, body any, hdr map[string]string, out any) error {
+	_, err := c.send(ctx, method, url, body, hdr, out, nil)
+	return err
+}
+
+// ErrNotModified is returned by a conditional fetch when the upstream document has not changed since the last sync.
+var ErrNotModified = errors.New("not modified")
+
+// Validators are a document's HTTP cache validators, kept between syncs so an unchanged feed costs one 304.
+type Validators struct {
+	ETag         string `json:"etag,omitempty"`
+	LastModified string `json:"last_modified,omitempty"`
+}
+
+// Conditional sources fetch with If-None-Match / If-Modified-Since. The store persists Validators per source.
+type Conditional interface {
+	SetValidators(Validators)
+	Validators() Validators
+}
+
+// cond implements Conditional for a source that fetches one document per sync.
+type cond struct{ v Validators }
+
+func (c *cond) SetValidators(v Validators) { c.v = v }
+func (c *cond) Validators() Validators     { return c.v }
+
+// maxBody caps any one feed response; the largest (the KEV catalog) is a few MB.
+const maxBody = 64 << 20
+
+func (c *Client) send(ctx context.Context, method, url string, body any, hdr map[string]string, out any, v *Validators) (http.Header, error) {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -187,26 +220,41 @@ func (c *Client) do(ctx context.Context, method, url string, body any, hdr map[s
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.UserAgent)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	for k, v := range hdr {
-		req.Header.Set(k, v)
+	for k, val := range hdr {
+		req.Header.Set(k, val)
+	}
+	if v != nil && v.ETag != "" {
+		req.Header.Set("If-None-Match", v.ETag)
+	}
+	if v != nil && v.LastModified != "" {
+		req.Header.Set("If-Modified-Since", v.LastModified)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotModified && v != nil {
+		return resp.Header, ErrNotModified
+	}
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("%s %s: %s %s", method, url, resp.Status, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("%s %s: %s %s", method, url, resp.Status, strings.TrimSpace(string(msg)))
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 256<<20)).Decode(out)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out); err != nil {
+		return nil, fmt.Errorf("%s %s: %w", method, url, err)
+	}
+	if v != nil {
+		v.ETag, v.LastModified = resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
+	}
+	return resp.Header, nil
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

@@ -1,0 +1,13 @@
+# Strategic-merge patch for the flagger-loadtester Deployment (namespace "test" in the Flagger docs):
+#   kubectl -n test create secret generic holdfast-gate \
+#     --from-literal=HOLDFAST_URL=https://holdfast.example.com --from-literal=HOLDFAST_TOKEN=hf_REPLACE_ME
+#   kubectl -n test patch deployment flagger-loadtester --patch-file loadtester-patch.yaml
+# Use a token with scope gate:read only. Anyone who can submit loadtester bash commands can read the env, so keep
+# the loadtester in a namespace only the platform team controls.
+spec:
+  template:
+    spec:
+      containers:
+        - name: loadtester
+          envFrom:
+            - secretRef: { name: holdfast-gate }

@@ -2,23 +2,18 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/Karthik-099/holdfast/internal/secretbox"
 	"github.com/Karthik-099/holdfast/pkg/canary"
 )
 
@@ -45,36 +40,28 @@ type LiveCanary struct {
 	LastSeenAt *time.Time `db:"last_seen_at" json:"last_seen_at"`
 	CreatedBy  string     `db:"created_by" json:"created_by"`
 	CreatedAt  time.Time  `db:"created_at" json:"created_at"`
-	Value      string     `db:"-" json:"value,omitempty"` // only in the creation response
-	Plant      string     `db:"-" json:"plant,omitempty"` // only in the creation response
+	Version    int        `db:"version" json:"version"`
+	// RotateEvery is "" or a duration like "30d" or "12h"; a worker rotates the value and every planted copy.
+	RotateEvery string     `db:"rotate_every" json:"rotate_every"`
+	ExpiresAt   *time.Time `db:"expires_at" json:"expires_at"`
+	RotatedAt   *time.Time `db:"rotated_at" json:"rotated_at"`
+	Placements  int        `db:"placements" json:"placements"`
+	Value       string     `db:"-" json:"value,omitempty"` // only in the creation response
+	Plant       string     `db:"-" json:"plant,omitempty"` // only in the creation response
 }
-
-func randFrom(alphabet string, n int) string {
-	b := make([]byte, n)
-	rand.Read(b)
-	for i := range b {
-		b[i] = alphabet[int(b[i])%len(alphabet)]
-	}
-	return string(b)
-}
-
-const (
-	upperB32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-	alnum    = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-)
 
 // mintLive returns a value shaped like the real thing (no Holdfast marker, so it is not recognisable as a decoy)
 // and a snippet to paste where it is planted.
 func mintLive(kind string) (value, plant string) {
 	switch kind {
 	case "aws_key": // only the access key id is watched: it travels in every SigV4 request
-		v := "AKIA" + randFrom(upperB32, 16)
-		return v, "[default]\naws_access_key_id = " + v + "\naws_secret_access_key = " + randFrom(alnum+"/+", 40) + "\nregion = us-east-1\n"
+		v := canary.New(canary.AWSAccessKey, "").Value
+		return v, "[default]\naws_access_key_id = " + v + "\naws_secret_access_key = " + canary.New(canary.AWSSecretKey, "").Value + "\nregion = us-east-1\n"
 	case "api_key":
-		v := "sk-" + randFrom(alnum, 40)
+		v := canary.New(canary.OpenAI, "").Value
 		return v, "PAYMENTS_API_KEY=" + v
 	case "db_url":
-		v := "postgres://svc_" + hex.EncodeToString(randBytes(2)) + ":" + randFrom(alnum, 24) + "@db-prod-" + hex.EncodeToString(randBytes(1)) + ".internal:5432/app"
+		v := canary.New(canary.PostgresURL, "").Value
 		return v, "DATABASE_URL=" + v
 	case "phone":
 		v := canary.Phone()
@@ -86,12 +73,6 @@ func mintLive(kind string) (value, plant string) {
 	return "", ""
 }
 
-func randBytes(n int) []byte {
-	b := make([]byte, n)
-	rand.Read(b)
-	return b
-}
-
 func hintOf(v string) string {
 	if len(v) < 12 {
 		return "…"
@@ -100,10 +81,14 @@ func hintOf(v string) string {
 }
 
 //nolint:gosec // G101: a SQL column list, not a credential
-const liveCanarySelect = `SELECT id::text, name, kind, hint, placement, enabled, sightings, last_seen_at, created_by, created_at FROM live_canaries`
+const liveCanarySelect = `SELECT c.id::text, c.name, c.kind, c.hint, c.placement, c.enabled, c.sightings, c.last_seen_at, c.created_by, c.created_at,
+	c.version, CASE WHEN c.rotate_every_secs IS NULL THEN '' WHEN c.rotate_every_secs % 86400 = 0 THEN (c.rotate_every_secs/86400)||'d'
+	ELSE (c.rotate_every_secs/3600)||'h' END AS rotate_every, c.expires_at, c.rotated_at,
+	(SELECT count(*)::int FROM canary_placements x WHERE x.canary_id = c.id) AS placements
+	FROM live_canaries c WHERE c.deleted_at IS NULL`
 
 func (s *Server) listCanaries(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	out, err := collect[LiveCanary](s, r, p, liveCanarySelect+` ORDER BY created_at DESC`)
+	out, err := collect[LiveCanary](s, r, p, liveCanarySelect+` ORDER BY c.created_at DESC`)
 	if err != nil {
 		return err
 	}
@@ -112,56 +97,46 @@ func (s *Server) listCanaries(w http.ResponseWriter, r *http.Request, p *Princip
 
 func (s *Server) createCanary(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var in struct {
-		Name      string `json:"name"`
-		Kind      string `json:"kind"`
-		Placement string `json:"placement"`
+		Name        string     `json:"name"`
+		Kind        string     `json:"kind"`
+		Placement   string     `json:"placement"`
+		Value       string     `json:"value"` // optional: watch an externally minted credential (a cloud key, say)
+		RotateEvery string     `json:"rotate_every"`
+		ExpiresAt   *time.Time `json:"expires_at"`
 	}
 	if err := s.readJSON(r, &in); err != nil {
 		return err
 	}
-	name, err := checkName(in.Name)
-	if err != nil {
+	spec := canarySpec{Kind: in.Kind, Value: in.Value, Placement: in.Placement, ExpiresAt: in.ExpiresAt}
+	var err error
+	if spec.Name, err = checkName(in.Name); err != nil {
 		return err
 	}
-	if !slices.Contains(liveCanaryKinds, in.Kind) {
-		return errf(http.StatusBadRequest, "kind must be one of %s", strings.Join(liveCanaryKinds, ", "))
+	if spec.RotateEvery, err = parseEvery(in.RotateEvery); err != nil {
+		return err
 	}
-	if s.box == nil {
-		return errf(http.StatusBadRequest, "%v", secretbox.ErrNoKey)
-	}
-	value, plant := mintLive(in.Kind)
 	var c LiveCanary
 	err = s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		var id string
-		if err := tx.QueryRow(r.Context(), `SELECT gen_random_uuid()::text`).Scan(&id); err != nil {
-			return err
-		}
-		sealed, err := s.box.Seal([]byte(value), []byte(id))
-		if err != nil {
-			return err
-		}
-		rows, _ := tx.Query(r.Context(), `INSERT INTO live_canaries (id, org_id, name, kind, sealed, hint, placement, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-			RETURNING id::text, name, kind, hint, placement, enabled, sightings, last_seen_at, created_by, created_at`,
-			id, p.OrgID, name, in.Kind, sealed, hintOf(value), truncate(strings.TrimSpace(in.Placement), 500), p.Email)
-		c, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[LiveCanary])
-		if err != nil && strings.Contains(err.Error(), "duplicate key") {
-			return errf(http.StatusConflict, "a canary named %q already exists", name)
-		}
-		if err != nil {
-			return err
-		}
-		return audit(r.Context(), tx, p.OrgID, p.Email, "canary.create", "canary/"+id, map[string]string{"name": name, "kind": in.Kind})
+		c, err = s.newCanary(r.Context(), tx, p, spec)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	c.Value, c.Plant = value, plant
 	return writeJSON(w, http.StatusCreated, c)
 }
 
+// deleteCanary revokes the canary: every planted copy is removed from its store by the runner, then the canary
+// goes. Until then it is hidden and no longer alerts.
 func (s *Server) deleteCanary(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	id := r.PathValue("id")
-	if err := s.exec(r, p, "canary.delete", "canary/"+id, `DELETE FROM live_canaries WHERE id::text=$1`, id); err != nil {
+	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		if err := retireCanary(r.Context(), tx, id); err != nil {
+			return err
+		}
+		return audit(r.Context(), tx, p.OrgID, p.Email, "canary.delete", "canary/"+id, nil)
+	})
+	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -180,11 +155,12 @@ type CanarySighting struct {
 	Status     string     `db:"status" json:"status"`
 	ResolvedBy *string    `db:"resolved_by" json:"resolved_by"`
 	ResolvedAt *time.Time `db:"resolved_at" json:"resolved_at"`
+	OldVersion bool       `db:"old_version" json:"old_version"` // the value a rotation replaced, seen in its grace window
 }
 
 func (s *Server) listCanarySightings(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	q := r.URL.Query()
-	out, err := collect[CanarySighting](s, r, p, `SELECT x.id, x.canary_id::text, c.name AS canary, c.kind, x.at, x.source, x.reporter, x.context, x.status, x.resolved_by, x.resolved_at
+	out, err := collect[CanarySighting](s, r, p, `SELECT x.id, x.canary_id::text, c.name AS canary, c.kind, x.at, x.source, x.reporter, x.context, x.status, x.resolved_by, x.resolved_at, x.old_version
 		FROM canary_sightings x JOIN live_canaries c ON c.id = x.canary_id
 		WHERE ($1 = '' OR x.canary_id::text = $1) AND ($2 = '' OR x.status = $2) ORDER BY x.at DESC, x.id DESC LIMIT 500`, q.Get("canary"), q.Get("status"))
 	if err != nil {
@@ -220,7 +196,8 @@ type sighted struct {
 	CanaryID string `json:"canary_id"`
 	Canary   string `json:"canary"`
 	Kind     string `json:"kind"`
-	Recorded bool   `json:"recorded"` // false when the per-minute cap was reached
+	RunID    string `json:"run_id,omitempty"` // a run's canary seen after the run (see sightRunCanaries)
+	Recorded bool   `json:"recorded"`         // false when the per-minute cap was reached
 }
 
 // ingestSightings scans reported text for the org's active canaries.
@@ -265,10 +242,7 @@ func (s *Server) canaryCatch(next func(http.ResponseWriter, *http.Request) error
 	return func(w http.ResponseWriter, r *http.Request) error {
 		// the catch endpoints are public and each hit decrypts the org's canaries: cap the work one client can cause.
 		// Over the cap the decoy still answers (unrecorded); the per-tripwire burst cap already drops floods.
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			ip = r.RemoteAddr
-		}
+		ip := s.clientIP(r)
 		ok, err := s.catch.allow(r.Context(), ip)
 		if err != nil {
 			s.Log.Warn("tripwire rate limit", "err", err)
@@ -352,17 +326,18 @@ func excerpt(clean, name string, maskDigits bool) string {
 // sightCanaries records a sighting, an alert and a critical event for every active canary of org found in text.
 func (s *Server) sightCanaries(ctx context.Context, tx pgx.Tx, org, text, source, reporter string) ([]sighted, error) {
 	type row struct {
-		id, name, kind string
-		sealed         []byte
-		recent         int
+		id, name, kind                   string
+		sealed, needle, prev, prevNeedle []byte
+		recent                           int
 	}
 	var cs []row
-	rows, _ := tx.Query(ctx, `SELECT c.id::text, c.name, c.kind, c.sealed,
+	rows, _ := tx.Query(ctx, `SELECT c.id::text, c.name, c.kind, c.sealed, c.needle_sealed,
+		CASE WHEN c.prev_until > now() THEN c.prev_sealed END, CASE WHEN c.prev_until > now() THEN c.prev_needle_sealed END,
 		(SELECT count(*) FROM canary_sightings x WHERE x.canary_id = c.id AND x.at > now() - interval '1 minute')
 		FROM live_canaries c WHERE c.org_id=$1 AND c.enabled`, org)
 	for rows.Next() {
 		var c row
-		if err := rows.Scan(&c.id, &c.name, &c.kind, &c.sealed, &c.recent); err != nil {
+		if err := rows.Scan(&c.id, &c.name, &c.kind, &c.sealed, &c.needle, &c.prev, &c.prevNeedle, &c.recent); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -373,22 +348,32 @@ func (s *Server) sightCanaries(ctx context.Context, tx pgx.Tx, org, text, source
 	}
 	type live struct {
 		row
-		value              string
-		found, reformatted bool
+		found, reformatted, old bool
 	}
 	var ls []live
 	clean, mask := text, false
 	for _, c := range cs {
-		v, err := s.box.Open(c.sealed, []byte(c.id))
+		cur, err := s.openWatched(c.id, c.sealed, c.needle)
 		if err != nil {
 			s.Log.Warn("canary unseal", "canary", c.id, "err", err)
 			continue
 		}
-		l := live{row: c, value: string(v)}
-		l.found, l.reformatted = matchCanary(c.kind, l.value, text)
+		prev, _ := s.openWatched(c.id, c.prev, c.prevNeedle) // the rotated-out version, during its grace window
+		l := live{row: c}
+		for i, vs := range [][]string{cur, prev} {
+			for _, v := range vs {
+				if l.found {
+					break
+				}
+				l.found, l.reformatted = matchCanary(c.kind, v, text)
+				l.old = l.found && i == 1
+			}
+		}
 		mask = mask || l.reformatted
-		for _, n := range needles(c.kind, l.value) {
-			clean = strings.ReplaceAll(clean, n, "[canary:"+c.name+"]")
+		for _, v := range append(cur, prev...) {
+			for _, n := range needles(c.kind, v) {
+				clean = strings.ReplaceAll(clean, n, "[canary:"+c.name+"]")
+			}
 		}
 		ls = append(ls, l)
 	}
@@ -404,13 +389,14 @@ func (s *Server) sightCanaries(ctx context.Context, tx pgx.Tx, org, text, source
 			continue
 		}
 		var sid int64
-		if err := tx.QueryRow(ctx, `INSERT INTO canary_sightings (org_id, canary_id, source, reporter, context) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-			org, c.id, source, truncate(reporter, 200), excerpt(clean, c.name, mask)).Scan(&sid); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO canary_sightings (org_id, canary_id, source, reporter, context, old_version) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+			org, c.id, source, truncate(reporter, 200), excerpt(clean, c.name, mask), l.old).Scan(&sid); err != nil {
 			return nil, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE live_canaries SET sightings = sightings + 1, last_seen_at = now() WHERE id::text=$1`, c.id); err != nil {
 			return nil, err
 		}
+		mCanary.Inc() // shortcut: counted before commit, so a rolled-back sighting still counts; move after commit if that matters
 		// Notifier webhooks (Slack, Teams) format tripwire payloads already; a canary sighting is one.
 		payload, _ := json.Marshal(map[string]any{"type": "holdfast.tripwire.triggered", "tripwire": "canary " + c.name, "canary_id": c.id,
 			"source_ip": source, "method": "SIGHTING", "path": c.kind, "at": time.Now().UTC()})
@@ -426,6 +412,13 @@ func (s *Server) sightCanaries(ctx context.Context, tx pgx.Tx, org, text, source
 		if err := audit(ctx, tx, org, reporter, "canary.sighted", "canary/"+c.id, map[string]any{"source": source, "sighting_id": sid}); err != nil {
 			return nil, err
 		}
+		if err := s.autoHalt(ctx, tx, org, "canary", c.id, c.name); err != nil {
+			return nil, err
+		}
 	}
-	return out, nil
+	late, err := s.sightRunCanaries(ctx, tx, org, text, source, reporter)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, late...), nil
 }

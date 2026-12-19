@@ -67,7 +67,7 @@ export const useCases: UseCase[] = [
     description: 'Clone agents into disposable Kubernetes twins with canary secrets, see the IAM and RBAC blast radius of a leak, find exposed AI infrastructure and gate deployments on open findings.',
     problem: 'An agent\'s risk is not only its prompt. It is what its identity can do and where its packets can go. A single injected document is enough when an agent reads untrusted content, holds credentials and has open egress.',
     does: [
-      ['Kubernetes twins: an ephemeral hf-twin namespace, every secret swapped for a canary, default-deny egress, deleted after the run.', '/docs/sandboxes/'],
+      ['Kubernetes twins: an ephemeral, neutrally named twin namespace, every secret swapped for a canary, default-deny egress, deleted after the run.', '/docs/sandboxes/'],
       ['Blast radius ranks every action a leaked credential could take, from AWS IAM policies and Kubernetes RBAC.', '/docs/blast-radius/'],
       ['Discovery finds Ollama, vLLM, Ray, Jupyter and vector stores exposed through LoadBalancers and Ingresses, and exports a CycloneDX AI-BOM.', '/docs/ai-infrastructure/'],
       ['The deployment gate refuses agents with open findings via CLI, API or a Kubernetes admission webhook.', '/docs/findings-gate/#gate'],

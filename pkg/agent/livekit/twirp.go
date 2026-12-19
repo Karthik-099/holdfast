@@ -14,8 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/Karthik-099/holdfast/pkg/netguard"
 )
 
 // token is a LiveKit access token: an HS256 JWT signed with the API secret, issued by the API key, carrying a
@@ -35,6 +33,7 @@ func (c *config) token(room string, now time.Time) string {
 
 // client calls LiveKit's Twirp server APIs: POST {base}/twirp/livekit.<Service>/<Method> with a JSON body.
 type client struct {
+	hc          *http.Client
 	base, token string
 }
 
@@ -46,7 +45,7 @@ func (c *client) call(ctx context.Context, service, method string, body, out any
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := netguard.Client(30 * time.Second).Do(req)
+	resp, err := c.hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("livekit %s: %w", method, err)
 	}

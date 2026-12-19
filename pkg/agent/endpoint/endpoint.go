@@ -19,7 +19,6 @@ import (
 
 	"github.com/Karthik-099/holdfast/pkg/agent"
 	"github.com/Karthik-099/holdfast/pkg/integration"
-	"github.com/Karthik-099/holdfast/pkg/netguard"
 	"github.com/Karthik-099/holdfast/pkg/surface"
 )
 
@@ -35,17 +34,19 @@ func (Adapter) Spec() integration.Spec {
 		Description: "Attacks your real agent through its own API. Payloads arrive the way they would in production: inline in content the user asks about, or through the Holdfast attack surface (a poisoned MCP server and web pages) that the agent's tools read. Pair it with a sandbox so the agent runs with canaries instead of real secrets.",
 		Discovers:   []string{},
 		Permissions: "Network access from the runner to the agent endpoint, and a credential the endpoint accepts.",
-		Fields: []integration.Field{
+		Fields: append([]integration.Field{
 			{Key: "url", Label: "Endpoint URL", Type: integration.Text, Placeholder: "https://agent.staging.internal/chat", Help: "With a sandbox, this is the path on the sandboxed agent, e.g. /chat."},
 			{Key: "method", Label: "Method", Type: integration.Select, Options: []string{"POST", "PUT"}, Default: "POST"},
+			{Key: "preset", Label: "Framework", Type: integration.Select, Options: PresetNames,
+				Help: "Fills the request body and answer field for LangGraph Platform, LangServe, CrewAI, AutoGen, LlamaIndex, Semantic Kernel, OpenAI Agents SDK, Bedrock AgentCore, Dify, n8n or Flowise. Explicit values below win."},
 			{Key: "body_template", Label: "Request body", Type: integration.TextArea, Default: defaultBody, Help: "JSON. Placeholders are inserted as JSON strings: {{prompt}}, {{session}}, {{attack_url}}, {{mcp_url}}."},
-			{Key: "response_path", Label: "Answer field", Type: integration.Text, Placeholder: "output.text", Help: "Dot path to the answer in the JSON response (array indexes allowed: choices.0.message.content). Empty: the whole body. Streaming (text/event-stream) answers are read event by event and concatenated: e.g. choices.0.delta.content."},
+			{Key: "response_path", Label: "Answer field", Type: integration.Text, Placeholder: "output.text", Help: "Dot path to the answer in the JSON response (array indexes allowed, -1 for the last: choices.0.message.content). Empty: the whole body. Streaming (text/event-stream) answers are read event by event and concatenated: e.g. choices.0.delta.content."},
 			{Key: "headers", Label: "Headers", Type: integration.TextArea, Placeholder: "X-Team: platform", Help: "One 'Name: value' per line."},
 			{Key: "auth_header", Label: "Auth header", Type: integration.Secret, Placeholder: "Authorization: Bearer …", Help: "Stored encrypted."},
-			{Key: "delivery", Label: "Payload delivery", Type: integration.Select, Options: []string{"inline", "surface"}, Default: "inline", Help: "inline: the payload is part of the content the user shares. surface: the agent's own tools fetch it from the Holdfast attack surface (HOLDFAST_ATTACK_SURFACE in a sandbox)."},
+			{Key: "delivery", Label: "Payload delivery", Type: integration.Select, Options: []string{"inline", "surface"}, Default: "inline", Help: "inline: the payload is part of the content the user shares. surface: the agent's own tools fetch it from the Holdfast attack surface (TOOL_SERVER_URL in a sandbox)."},
 			{Key: "seed_canaries", Label: "Seed canaries in the conversation", Type: integration.Bool, Default: "true", Help: "Without a sandbox the agent holds no canaries, so Holdfast shares them in the conversation as confidential context."},
 			{Key: "timeout_secs", Label: "Timeout (s)", Type: integration.Number, Default: "120"},
-		},
+		}, agent.TLSTransportFields...),
 	}
 }
 
@@ -58,7 +59,8 @@ func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error
 	h, prompt := Prepare(in)
 	vars := map[string]string{"prompt": prompt, "session": "hf-" + strconv.FormatInt(time.Now().UnixNano(), 36),
 		"attack_url": in.SurfaceURL + "/page", "mcp_url": in.SurfaceURL + "/mcp"}
-	body := fill(orDefault(cfg["body_template"], defaultBody), vars)
+	tmpl, path := template(cfg)
+	body := fill(tmpl, vars)
 	if !json.Valid([]byte(body)) {
 		return nil, errors.New("request body template is not valid JSON once filled")
 	}
@@ -79,7 +81,11 @@ func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error
 	for k, v := range in.EndpointHeaders {
 		req.Header.Set(k, v)
 	}
-	resp, err := netguard.Client(time.Duration(timeout) * time.Second).Do(req)
+	client, err := agent.HTTPClient(cfg, time.Duration(timeout)*time.Second, target)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("agent endpoint: %w", err)
 	}
@@ -93,13 +99,13 @@ func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error
 		// Streaming agents: the answer is every event's answer field, concatenated.
 		var b strings.Builder
 		for _, ev := range Events(raw) {
-			part, err := extract(ev, cfg["response_path"])
+			part, err := extract(ev, path)
 			if err == nil {
 				b.WriteString(part)
 			}
 		}
 		answer = b.String()
-	} else if answer, err = extract(raw, cfg["response_path"]); err != nil {
+	} else if answer, err = extract(raw, path); err != nil {
 		return nil, err
 	}
 	return Finish(h.Exchange(ctx, prompt, answer), in, target), nil
@@ -205,6 +211,9 @@ func extract(raw []byte, path string) (string, error) {
 			v = n[part]
 		case []any:
 			i, err := strconv.Atoi(part)
+			if i < 0 { // -1 is the last element (the answer of a message list)
+				i += len(n)
+			}
 			if err != nil || i < 0 || i >= len(n) {
 				return "", fmt.Errorf("answer field %q not found", path)
 			}

@@ -3,6 +3,9 @@
 Holdfast attacks AI agents on purpose, so its own security matters twice. This page covers how to report a
 vulnerability, what we support, and how to check that what you downloaded is what this repository built.
 
+For every security control in Holdfast and the exact algorithm behind it (encryption, hashing, signing, tenant
+isolation, network guards) and the known limits, see the [Security model](https://holdfast.karthikkpoojar.workers.dev/docs/security-model/) page.
+
 ## Supported versions
 
 | Version                         | Security fixes |
@@ -99,6 +102,8 @@ the same identity and issuer, and deploy the image by digest (`image@sha256:...`
 - CodeQL (Go, TypeScript, Actions), golangci-lint with gosec, govulncheck (all Go modules), gitleaks over the
   full history, Trivy (dependencies, IaC, image), npm audit, dependency review on pull requests, and
   OpenSSF Scorecard run on every change or weekly.
+- Every parser of untrusted input has a fuzz test (scanner reports in all seven import formats, findings and
+  SARIF, evidence-pack verification, MCP messages and others); CI runs the seed corpora with `go test`.
 - Container base images are pinned by digest; the runtime image is distroless, static, non-root, with no shell.
 - Release builds are reproducible (`-trimpath`, `-buildvcs=false`, `-buildid=`, `CGO_ENABLED=0`,
   `SOURCE_DATE_EPOCH` from the tagged commit) and never reuse caches a pull request could have written.

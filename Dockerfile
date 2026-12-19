@@ -10,6 +10,8 @@ RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go
 ARG TARGETOS TARGETARCH VERSION=dev COMMIT=unknown
+# FIPS=1 builds against the frozen Go Cryptographic Module (FIPS 140-3) and defaults to GODEBUG=fips140=on
+ARG FIPS=0 FIPS140=v1.0.0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -19,7 +21,8 @@ COPY content/ content/
 COPY cmd/ cmd/
 COPY internal/ internal/
 COPY pkg/ pkg/
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -mod=readonly \
+RUN if [ "$FIPS" = 1 ]; then export GOFIPS140=$FIPS140; fi; \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -mod=readonly \
     -ldflags="-s -w -buildid= -X github.com/Karthik-099/holdfast/pkg/version.Version=${VERSION} -X github.com/Karthik-099/holdfast/pkg/version.Commit=${COMMIT}" \
     -o /out/ ./cmd/...
 

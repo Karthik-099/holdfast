@@ -30,7 +30,9 @@ const features: Feature[] = [
   { t: 'MCP guard and pinning', hook: 'A fail-closed proxy in front of every MCP server.', d: 'Poisoned descriptions, injected outputs and decoys are blocked. A pinned tool whose definition changes in a new release is hidden until you review it.', href: '/docs/mcp/', where: 'Docs', icon: 'plug' },
   { t: 'Evidence and trust centre', hook: 'Signed verdicts an auditor can check offline.', d: 'Every verdict is an in-toto statement signed by the runner, mapped to SOC 2, ISO 27001, ISO 42001, NIST AI RMF and the EU AI Act.', href: '/demo/#/runs', where: 'Runs', icon: 'seal' },
   { t: 'Monitoring and deploy gate', hook: 'A model upgrade that reopens a hole stops the deploy.', d: 'Schedules per agent. A regression flips a verdict, pages the owner, and the gate in CI or Kubernetes admission blocks the agent until a run holds.', href: '/demo/#/schedules', where: 'Monitoring', icon: 'pulse' },
-  { t: 'Connectors', hook: 'Findings land where your team already works.', d: 'Tickets in Jira, Linear and GitHub that close when a finding is fixed, approvals from Slack, paging through PagerDuty and Opsgenie, events to Splunk, Datadog or OpenTelemetry.', href: '/integrations/', where: 'Integrations', icon: 'wire' },
+  { t: 'Kill switch', hook: 'A brake that works under pressure.', d: 'Halt an org, cluster, agent or scenario at three levels, from the console, CLI, Slack, a paging incident or an offline break-glass token. Runners cancel within about a second; resuming needs a second person.', href: '/docs/kill-switch/', where: 'Docs', icon: 'lock' },
+  { t: 'Enterprise controls', hook: 'Your IdP, your policies, your keys.', d: 'OIDC group mapping, SCIM, security keys, teams walled off by row-level security, policy as code, signed runner jobs, KMS keys, signed audit checkpoints, and per-org switches for every optional feature.', href: '/docs/governance/', where: 'Docs', icon: 'shield' },
+  { t: 'Connectors', hook: 'Findings land where your team already works.', d: 'Tickets in Jira, Linear, GitHub and ServiceNow that close when a finding is fixed, approvals from Slack, approval requests in Teams and email, paging through PagerDuty and Opsgenie, events to Splunk, Datadog, Sentinel, Elastic, Google SecOps or OpenTelemetry.', href: '/integrations/', where: 'Integrations', icon: 'wire' },
 ]
 
 const shipping = [
@@ -61,6 +63,8 @@ const faq: [string, string][] = [
   ['Does it attack production?', 'No. Live tests run against a twin where every secret is a canary, or a staging endpoint you choose. Every run needs an approver or an approved schedule, and there is a kill switch.'],
   ['Which agents can it test?', 'Anything with an HTTP API, through a JSON body template. For agents still in development, the model harness runs your model and system prompt against an emulated toolset.'],
   ['Where does my data go?', 'Nowhere. The control plane and its PostgreSQL run in your cloud and runners connect outbound only. Nothing is sent to us.'],
+  ['Can it run with our own models, or with no internet at all?', 'Yes. Agents and the optional assistant can use self-hosted models (vLLM, Ollama, NIM, TGI and others) with your private CA, mutual TLS and an offline mode, and an air-gap bundle carries images, charts and the attack library across.'],
+  ['Does it fit our SSO and change process?', 'OpenID Connect with group-to-role mapping (SAML through a Keycloak or Dex bridge), SCIM, security keys, teams, run policies as code, ServiceNow change references and four-eyes approvals. Each optional feature can be switched off per organisation.'],
   ['What does it cost?', 'The core is Apache-2.0: control plane, runners, adapters, sandboxes, integrations, the attack library, the MCP server and the guard.'],
 ]
 
@@ -192,7 +196,7 @@ export default function Home() {
         <header className="cf-head">
           <span className="eyebrow">Run it your way</span>
           <h2 id="install-h">From a laptop to <em>every cluster.</em></h2>
-          <p>Start with one command on your laptop. When the team needs it, run the same thing on Kubernetes. Both give you the same console, the same 42 attacks and the same signed evidence; only where it runs changes.</p>
+          <p>Start with one command on your laptop. When the team needs it, run the same thing on Kubernetes. Both give you the same console, the same {lib.length} attacks and the same signed evidence; only where it runs changes.</p>
         </header>
         <div className="ra">
           <CodeTabs tabs={anywhere} note={<>Exit codes: 0 all held, 1 any breach, 2 inconclusive or error. Step by step, with an Ingress and managed PostgreSQL: <Link href="/docs/getting-started/">Getting started</Link>. <Link href="/docs/ci/">GitLab, Jenkins, Azure DevOps and Buildkite</Link> are in the docs.</>} />

@@ -1,0 +1,45 @@
+/* Feature-page helpers (agents, runs, findings, scenarios, intel...). Scoped with an fp- prefix so they never
+   change pages that do not opt in; the global look lives in index.css. */
+
+/* wide tables scroll sideways inside their frame on narrow screens instead of crushing every column */
+.fp-scroll > table { min-width: 820px; }
+.fp-scroll.fp-narrow > table { min-width: 640px; }
+
+/* ids, hashes and names that must stay on one line; long ones end in an ellipsis with a title tooltip */
+.fp-id { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.fp-nowrap { white-space: nowrap; }
+.fp-clip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.fp-clip.w16 { max-width: 16ch; } .fp-clip.w24 { max-width: 24ch; } .fp-clip.w32 { max-width: 32ch; }
+.fp-min { min-width: 260px; }
+.fp-2l { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.fp-4l { display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+td.fp-actions { white-space: nowrap; text-align: right; width: 1%; }
+td.fp-actions > .row { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
+
+/* "More" row menu: secondary row actions behind one button so each row shows a single obvious action */
+.fp-menu { position: relative; display: inline-block; }
+.fp-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; height: 28px; min-width: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink-2); font-size: 13px; font-weight: 500; }
+.fp-menu > summary::-webkit-details-marker { display: none; }
+.fp-menu > summary:hover { background: var(--panel-2); color: var(--ink); }
+.fp-menu > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fp-menu[open] > summary { background: var(--neutral-bg); color: var(--ink); }
+.fp-menu-list { position: fixed; z-index: 40; min-width: 180px; display: flex; flex-direction: column; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); text-align: left; }
+.fp-menu-list > button, .fp-menu-list > a { border: 0; background: none; justify-content: flex-start; height: 32px; padding: 0 10px; border-radius: 4px; color: var(--ink); font-size: 13px; width: 100%; }
+.fp-menu-list > button:hover, .fp-menu-list > a:hover { background: var(--neutral-bg); text-decoration: none; }
+.fp-menu-list > .danger-item { color: var(--breached); }
+.fp-menu-list > hr { border: 0; border-top: 1px solid var(--line-2); margin: 4px 2px; }
+
+/* section tabs on detail pages */
+.fp-tabs { margin: 4px 0 16px; }
+
+/* integrations catalog: equal cards, long descriptions clamp with the full text in a tooltip */
+.catalog .card.fp-cat p { flex: 0 1 auto; }
+.catalog .card.fp-cat .fp-cat-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+
+@media (max-width: 640px) {
+  td.fp-actions > .row { flex-wrap: wrap; }
+}
+
+/* attack paths: headline number then the three legs; one column on phones */
+.grid.k4.fp-ap-kpis { grid-template-columns: auto repeat(3, minmax(0, 1fr)); align-items: center; }
+@media (max-width: 960px) { .grid.k4.fp-ap-kpis { grid-template-columns: minmax(0, 1fr); } }

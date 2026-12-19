@@ -5,6 +5,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/tls"
 	"crypto/x509"
@@ -17,17 +18,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Karthik-099/holdfast/internal/config"
+	"github.com/Karthik-099/holdfast/internal/jobsign"
 	"github.com/Karthik-099/holdfast/internal/runnerapi"
 	_ "github.com/Karthik-099/holdfast/pkg/agent/providers"
+	"github.com/Karthik-099/holdfast/pkg/canary/stores"
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/providers"
+	"github.com/Karthik-099/holdfast/pkg/kms"
+	"github.com/Karthik-099/holdfast/pkg/netpolicy"
+	"github.com/Karthik-099/holdfast/pkg/observe/egress"
 	"github.com/Karthik-099/holdfast/pkg/observe/tetragon"
+	"github.com/Karthik-099/holdfast/pkg/sandbox"
 	_ "github.com/Karthik-099/holdfast/pkg/sandbox/providers"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 	"github.com/Karthik-099/holdfast/pkg/version"
@@ -38,35 +46,72 @@ type creds struct {
 	ClusterID   string `json:"cluster_id"`
 	ClusterName string `json:"cluster_name"`
 	RunnerToken string `json:"runner_token"`
+	// JobKeys are the pinned job-signing public keys (base64 Ed25519); RequireSignedJobs came with the enrolment.
+	JobKeys           []string `json:"job_keys,omitempty"`
+	RequireSignedJobs bool     `json:"require_signed_jobs,omitempty"`
+	// UsedEnrollTokens are SHA-256 prefixes of enrollment tokens already enrolled with or refused: one-time
+	// tokens are never sent twice, so a stale HOLDFAST_ENROLL_TOKEN or token file is ignored.
+	UsedEnrollTokens []string `json:"used_enroll_tokens,omitempty"`
 }
 
 type Runner struct {
 	cfg    *config.Runner
 	log    *slog.Logger
 	creds  creds
-	key    *ecdsa.PrivateKey
+	key    crypto.Signer // ECDSA P-256: local signing.key or a KMS key
 	engine *engine.Engine
 	http   *http.Client
+
+	flight inflight  // work in flight, cancellable by the kill switch
+	kube   *kubeHalt // halt ConfigMap reader; nil outside Kubernetes
+
+	activeMu sync.Mutex
+	active   map[string]bool // runs this process is executing; their twins are never reaped
+
+	keysMu sync.Mutex // guards creds.JobKeys, creds.RunnerToken, creds.UsedEnrollTokens and credentials.json
+
+	reenrollMu sync.Mutex // one re-enrolment at a time (reenroll.go)
+	revoked    bool       // the revocation was logged; guarded by reenrollMu
 }
+
+func (r *Runner) pub() *ecdsa.PublicKey { return r.key.Public().(*ecdsa.PublicKey) }
 
 func New(ctx context.Context, cfg *config.Runner, log *slog.Logger) (*Runner, error) {
 	cfg.Server = strings.TrimRight(cfg.Server, "/")
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return nil, err
 	}
-	key, err := evidence.LoadOrCreateKey(filepath.Join(cfg.StateDir, "signing.key"))
+	var key crypto.Signer
+	var err error
+	if cfg.Signing.KMS.Enabled() {
+		key, err = kms.NewSigner(ctx, cfg.Signing.KMS, nil)
+	} else {
+		key, err = evidence.LoadOrCreateKey(filepath.Join(cfg.StateDir, "signing.key"))
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("signing key: %w", err)
 	}
 	client, err := httpClient(cfg)
 	if err != nil {
 		return nil, err
 	}
-	r := &Runner{cfg: cfg, log: log, key: key, http: client}
+	if _, err := LoadLocalPolicy(cfg.PolicyFile); err != nil { // fail at start, not on the first run
+		return nil, err
+	}
+	key = newSwapKey(key) // re-enrolment rotates the key behind it (reenroll.go)
+	r := &Runner{cfg: cfg, log: log, key: key, http: client, kube: newKubeHalt()}
 	if err := r.loadOrEnroll(ctx); err != nil {
 		return nil, err
 	}
 	r.engine = &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: r.creds.ClusterName, SinkAddr: cfg.SinkAddr, SinkURL: cfg.SinkURL, DNSAddr: cfg.DNSAddr, DNSZone: cfg.DNSZone}
+	if cfg.EgressGateway != "" {
+		g := &egress.Gateway{Policy: &netpolicy.Policy{}} // default deny until a run binds it
+		if err := g.Start(ctx, cfg.EgressGateway); err != nil {
+			return nil, fmt.Errorf("egress_gateway: %w", err)
+		}
+		r.engine.Gateway = g
+		log.Info("egress gateway for docker twins on", "addr", g.Addr())
+	}
 	if t := cfg.Tetragon; t.ExportPath != "" || t.Namespace != "" {
 		// connects carry IPs; the engine maps them back to host names (observe.Names) before judging
 		src := &tetragon.Source{ExportPath: t.ExportPath, Namespace: t.Namespace, HubblePath: t.HubbleExport}
@@ -87,26 +132,51 @@ func (r *Runner) loadOrEnroll(ctx context.Context) error {
 		}
 		r.log.Warn("stored credentials are for a different server; enrolling again", "stored", r.creds.Server)
 	}
-	if r.cfg.EnrollToken == "" {
-		return errors.New("not enrolled: set HOLDFAST_ENROLL_TOKEN (create one under Clusters in the UI)")
+	used := r.creds.UsedEnrollTokens // stored credentials for another server: their spent tokens are still spent
+	r.creds = creds{UsedEnrollTokens: used}
+	tok := r.freshEnrollToken()
+	if tok == "" {
+		return errors.New("not enrolled: set HOLDFAST_ENROLL_TOKEN or enroll_token_file to a new enrollment token (create one under Clusters in the UI)")
 	}
 	var out runnerapi.EnrollResponse
-	err := r.call(ctx, "/enroll", "", runnerapi.EnrollRequest{EnrollToken: r.cfg.EnrollToken, PublicKey: evidence.PublicKeyPEM(&r.key.PublicKey), Version: version.Version}, &out)
+	err := r.call(ctx, "/enroll", "", runnerapi.EnrollRequest{EnrollToken: tok, PublicKey: evidence.PublicKeyPEM(r.pub()), Version: version.Version}, &out)
 	if err != nil {
 		return fmt.Errorf("enroll: %w", err)
 	}
-	r.creds = creds{Server: r.cfg.Server, ClusterID: out.ClusterID, ClusterName: out.ClusterName, RunnerToken: out.RunnerToken}
-	b, _ := json.MarshalIndent(r.creds, "", "  ")
-	if err := os.WriteFile(p, b, 0o600); err != nil {
+	r.creds = creds{Server: r.cfg.Server, ClusterID: out.ClusterID, ClusterName: out.ClusterName, RunnerToken: out.RunnerToken, RequireSignedJobs: out.RequireSignedJobs, UsedEnrollTokens: used}
+	r.markUsed(tok)
+	if out.JobKeys != nil {
+		pinned, err := jobsign.PinnedFrom(out.JobKeys)
+		if err != nil {
+			return fmt.Errorf("enroll: job signing keys: %w", err)
+		}
+		r.creds.JobKeys = pinned.Encode()
+	}
+	if err := r.saveCreds(); err != nil {
 		return err
 	}
-	r.log.Info("enrolled", "cluster", out.ClusterName, "key_id", evidence.KeyID(&r.key.PublicKey))
+	r.log.Info("enrolled", "cluster", out.ClusterName, "key_id", evidence.KeyID(r.pub()))
 	return nil
 }
 
 // Run starts the workers and blocks until ctx is cancelled. In-flight runs finish before it returns.
 func (r *Runner) Run(ctx context.Context) {
 	r.log.Info("runner started", "cluster", r.creds.ClusterName, "server", r.cfg.Server, "workers", r.cfg.Workers)
+	go func() { // twins of runs a crashed runner never tore down: at start-up, then periodically for expired ones
+		for {
+			r.ReapTwins(ctx, false)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(15 * time.Minute):
+			}
+		}
+	}()
+	go r.watchHalts(ctx)
+	go r.watchLocal(ctx)
+	if r.cfg.Metrics.Addr != "" {
+		go r.serveMetrics(ctx)
+	}
 	done := make(chan struct{})
 	for i := 0; i < r.cfg.Workers; i++ {
 		go func() { r.worker(ctx); done <- struct{}{} }()
@@ -119,10 +189,22 @@ func (r *Runner) Run(ctx context.Context) {
 func (r *Runner) worker(ctx context.Context) {
 	backoff := time.Second // first retry; doubles up to backoff_max
 	for ctx.Err() == nil {
-		job, err := r.lease(ctx)
+		if r.flight.local.Load() || r.localHalted(ctx) { // the cluster owner's kill switch: lease nothing
+			sleep(ctx, time.Second)
+			continue
+		}
+		tok := r.token()
+		job, err := r.lease(ctx, tok)
 		if err != nil {
+			if revokedErr(err) {
+				if !r.reenroll(ctx, tok) {
+					sleep(ctx, revokedPoll) // re-reads the token file on the next attempt
+				}
+				backoff = time.Second
+				continue
+			}
 			if ctx.Err() == nil {
-				r.log.Warn("lease failed; retrying", "err", err, "in", backoff)
+				r.log.Warn("lease failed; retrying", "err", err, "in", backoff.String())
 				sleep(ctx, backoff)
 				backoff = min(backoff*2, r.cfg.BackoffMax.D())
 			}
@@ -138,11 +220,14 @@ func (r *Runner) worker(ctx context.Context) {
 	}
 }
 
-func (r *Runner) lease(ctx context.Context) (runnerapi.Lease, error) {
+func (r *Runner) lease(ctx context.Context, tok string) (runnerapi.Lease, error) {
 	var l runnerapi.Lease
-	err := r.call(ctx, "/lease", r.creds.RunnerToken, runnerapi.LeaseRequest{Version: version.Version}, &l)
+	err := r.call(ctx, "/lease", tok, runnerapi.LeaseRequest{Version: version.Version, JobSigning: jobsign.Version}, &l)
 	if errors.Is(err, errNoContent) {
 		return runnerapi.Lease{}, nil
+	}
+	if err == nil && l.Run != nil && l.Keys != nil {
+		r.followKeys(l.Keys)
 	}
 	return l, err
 }
@@ -150,13 +235,48 @@ func (r *Runner) lease(ctx context.Context) (runnerapi.Lease, error) {
 // executeTask runs an integration test or discovery with the runner's own platform identity.
 func (r *Runner) executeTask(ctx context.Context, t *runnerapi.Task) {
 	log := r.log.With("task", t.ID, "kind", t.Kind, "provider", t.Provider, "attempt", t.Attempt)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer r.flight.track("task:"+t.ID, cancel)()
+	if t.Kind == "contain" || t.Kind == "restore" {
+		res := r.runContain(ctx, t)
+		log.Warn("kill switch containment", "err", res.Error)
+		r.post(context.WithoutCancel(ctx), log, "/tasks/"+t.ID+"/result", res)
+		return
+	}
+	if t.Kind == "canary" && t.Canary != nil {
+		res := runCanaryOp(ctx, t.Canary, r.cfg.TaskTimeout.D())
+		log.Info("canary placement", "op", t.Canary.Op, "store", t.Canary.Store, "err", res.Error)
+		r.post(context.WithoutCancel(ctx), log, "/placements/"+t.ID+"/result", res)
+		return
+	}
 	res := runTask(ctx, t, r.cfg.TaskTimeout.D())
+	if ctx.Err() != nil && res.Error != "" {
+		log.Warn("task cancelled by the kill switch")
+		return // the server failed the task when it halted
+	}
 	if res.Error != "" {
 		log.Warn("task failed", "err", res.Error)
 	} else {
 		log.Info("task finished", "targets", len(res.Targets))
 	}
 	r.post(context.WithoutCancel(ctx), log, "/tasks/"+t.ID+"/result", res)
+}
+
+// runCanaryOp writes, rotates, removes or checks a canary with the store credentials of the runner's environment.
+func runCanaryOp(ctx context.Context, op *runnerapi.CanaryOp, timeout time.Duration) (res runnerapi.TaskResult) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	defer func() {
+		if p := recover(); p != nil {
+			res = runnerapi.TaskResult{Error: fmt.Sprintf("store %s panicked: %v", op.Store, p)}
+		}
+	}()
+	out, err := stores.Do(ctx, os.Getenv, op.Op, op.Store, op.Path, op.Secret)
+	if err != nil {
+		return runnerapi.TaskResult{Error: err.Error()}
+	}
+	return runnerapi.TaskResult{Canary: &out}
 }
 
 func runTask(ctx context.Context, t *runnerapi.Task, timeout time.Duration) (res runnerapi.TaskResult) {
@@ -199,20 +319,63 @@ func (r *Runner) execute(ctx context.Context, job *runnerapi.Job) {
 	log := r.log.With("run", job.RunID, "attempt", job.Attempt)
 	sc, err := scenario.Parse([]byte(job.ScenarioYAML))
 	if err != nil || sc.SHA256 != job.ScenarioSHA256 {
-		// refuse rather than run something other than what was approved; the lease expires and the run fails INCONCLUSIVE
+		// refuse rather than run something other than what was approved
 		log.Error("scenario rejected: content does not match approved hash", "err", err)
+		r.refuse(ctx, log, job, "scenario content does not match the approved hash")
+		return
+	}
+	if why := r.admit(job, sc, time.Now()); why != "" {
+		log.Error("run refused", "reason", why)
+		r.refuse(ctx, log, job, why)
 		return
 	}
 	log.Info("executing", "scenario", sc.ID, "target", job.Target)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer r.flight.track("run:"+job.RunID, cancel)()
 	go r.heartbeat(ctx, cancel, log, job)
+	r.setActive(job.RunID, true)
 	o := r.engine.Run(ctx, &engine.Job{RunID: job.RunID, Target: job.Target, EgressAllow: job.EgressAllow, ApprovedBy: job.ApprovedBy, Live: job.Live, Scenario: sc})
+	r.setActive(job.RunID, false)
+	recordOutcome(o)
 	log.Info("finished", "verdict", o.Verdict)
 	if ctx.Err() != nil {
 		return // lease lost or shutting down: the server re-leases the run
 	}
-	r.post(ctx, log, "/runs/"+job.RunID+"/result", runnerapi.ResultRequest{Outcome: o})
+	// the canaries go along so the control plane keeps watching for them after the run (late sightings)
+	r.post(ctx, log, "/runs/"+job.RunID+"/result", runnerapi.ResultRequest{Outcome: o, Canaries: o.Canaries(), Nonce: job.Nonce})
+}
+
+func (r *Runner) setActive(runID string, on bool) {
+	r.activeMu.Lock()
+	defer r.activeMu.Unlock()
+	if r.active == nil {
+		r.active = map[string]bool{}
+	}
+	if on {
+		r.active[runID] = true
+	} else {
+		delete(r.active, runID)
+	}
+}
+
+// ReapTwins deletes leftover twins (Kubernetes namespaces, Docker containers on the local engine) that carry
+// Holdfast's labels and twin marker: this runner's own once their run is no longer executing here, and
+// anyone's past their expiry. all deletes every one of them, running or not: the halt switch.
+func (r *Runner) ReapTwins(ctx context.Context, all bool) {
+	r.activeMu.Lock()
+	active := make([]string, 0, len(r.active))
+	for id := range r.active {
+		active = append(active, id)
+	}
+	r.activeMu.Unlock()
+	deleted, err := sandbox.Reap(ctx, sandbox.ReapPolicy{Active: active, Owner: sandbox.Owner(), All: all})
+	if len(deleted) > 0 {
+		r.log.Info("reaped leftover twins", "deleted", deleted)
+	}
+	if err != nil && ctx.Err() == nil {
+		r.log.Warn("reaping leftover twins", "err", err)
+	}
 }
 
 // heartbeat keeps the run's lease while the engine works; losing the lease cancels the run, since another
@@ -221,7 +384,8 @@ func (r *Runner) heartbeat(ctx context.Context, cancel context.CancelFunc, log *
 	if job.LeaseSeconds <= 0 {
 		return // older control plane
 	}
-	t := time.NewTicker(max(time.Duration(job.LeaseSeconds)*time.Second/3, 5*time.Second))
+	// at most every 5 s: an aborted run (kill switch) answers 409, a backstop to the halt long-poll
+	t := time.NewTicker(min(max(time.Duration(job.LeaseSeconds)*time.Second/3, time.Second), 5*time.Second))
 	defer t.Stop()
 	for {
 		select {
@@ -229,7 +393,7 @@ func (r *Runner) heartbeat(ctx context.Context, cancel context.CancelFunc, log *
 			return
 		case <-t.C:
 		}
-		err := r.call(ctx, "/runs/"+job.RunID+"/heartbeat", r.creds.RunnerToken, runnerapi.Heartbeat{Attempt: job.Attempt}, nil)
+		err := r.call(ctx, "/runs/"+job.RunID+"/heartbeat", r.token(), runnerapi.Heartbeat{Attempt: job.Attempt}, nil)
 		var se *statusErr
 		if errors.As(err, &se) && se.code == http.StatusConflict {
 			log.Warn("lease lost; abandoning run")
@@ -245,7 +409,7 @@ func (r *Runner) heartbeat(ctx context.Context, cancel context.CancelFunc, log *
 // post delivers a result, retrying transient failures; a 4xx means the server refused it for good.
 func (r *Runner) post(ctx context.Context, log *slog.Logger, path string, body any) {
 	for i, wait := 0, time.Second; i < r.cfg.ResultRetries; i, wait = i+1, min(wait*2, r.cfg.BackoffMax.D()) {
-		err := r.call(ctx, path, r.creds.RunnerToken, body, nil)
+		err := r.call(ctx, path, r.token(), body, nil)
 		var se *statusErr
 		if err == nil || (errors.As(err, &se) && se.code >= 400 && se.code < 500) {
 			if err != nil {

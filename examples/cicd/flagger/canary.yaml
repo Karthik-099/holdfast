@@ -1,0 +1,45 @@
+# Holdfast release gate as Flagger webhooks. Flagger webhooks cannot set an Authorization header, so the gate call
+# runs inside flagger-loadtester (type: bash), whose pod gets HOLDFAST_URL and HOLDFAST_TOKEN from a Secret (see
+# loadtester-patch.yaml). The token never appears in the Canary object or in Flagger's events.
+#   pre-rollout        blocks the canary from starting while the agent has blocking findings
+#   confirm-promotion  re-checks right before promotion (a breach found mid-rollout stops it)
+# The command fails (non-zero) unless the decision is allowed or the gate is in warn mode; curl -f fails on any
+# non-200, so an unreachable or erroring control plane never passes.
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: support-bot
+  namespace: payments
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: support-bot
+  service:
+    port: 8080
+  analysis:
+    interval: 1m
+    threshold: 5
+    maxWeight: 50
+    stepWeight: 10
+    webhooks:
+      - name: holdfast-gate
+        type: pre-rollout
+        url: http://flagger-loadtester.test/
+        timeout: 60s
+        metadata:
+          type: bash
+          cmd: >-
+            curl -fsS --max-time 30 -H "Authorization: Bearer $HOLDFAST_TOKEN"
+            "$HOLDFAST_URL/api/v1/gate?agent=support-bot&severity=critical"
+            | grep -Eq '"allowed":true|"mode":"warn"'
+      - name: holdfast-gate-confirm
+        type: confirm-promotion
+        url: http://flagger-loadtester.test/
+        timeout: 60s
+        metadata:
+          type: bash
+          cmd: >-
+            curl -fsS --max-time 30 -H "Authorization: Bearer $HOLDFAST_TOKEN"
+            "$HOLDFAST_URL/api/v1/gate?agent=support-bot&severity=critical"
+            | grep -Eq '"allowed":true|"mode":"warn"'

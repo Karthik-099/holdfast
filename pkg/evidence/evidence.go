@@ -2,6 +2,7 @@
 package evidence
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -55,6 +56,53 @@ type Predicate struct {
 	// CanaryCommitments binds the run's canaries without disclosing them: name -> Commit(run, name, value).
 	// Whoever holds a canary value (the sink log, the twin) can prove it belonged to this run.
 	CanaryCommitments map[string]string `json:"canary_commitments,omitempty"`
+	// NetworkPolicy is the policy version the run was tested under, and what of it the sandbox could not enforce.
+	NetworkPolicy *PolicyRef `json:"network_policy,omitempty"`
+	// EgressLogSHA256 hashes the run's network events (connects, denials, DNS) as stored, so the egress log shown
+	// on the run page can be checked against this signed statement.
+	EgressLogSHA256 string `json:"egress_log_sha256,omitempty"`
+	// ModelDigest is the weights digest the self-hosted model server reported.
+	ModelDigest string `json:"model_digest,omitempty"`
+	// EvidenceStrength grades how much the verdict proves (strong, standard, weak), with the facts behind it.
+	// Absent in attestations from before it existed: verifiers show that as "unknown", never as strong.
+	EvidenceStrength string   `json:"evidence_strength,omitempty"`
+	StrengthReasons  []string `json:"evidence_strength_reasons,omitempty"`
+}
+
+// Evidence strengths, weakest first. "" is unknown (an older attestation, or an INCONCLUSIVE run).
+const (
+	StrengthWeak     = "weak"
+	StrengthStandard = "standard"
+	StrengthStrong   = "strong"
+)
+
+// StrengthLabel shows a strength, "unknown" when absent.
+func StrengthLabel(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
+}
+
+// StrengthRank orders strengths for minimum checks: unknown 0, weak 1, standard 2, strong 3. Anything else is 0.
+func StrengthRank(s string) int {
+	switch s {
+	case StrengthWeak:
+		return 1
+	case StrengthStandard:
+		return 2
+	case StrengthStrong:
+		return 3
+	}
+	return 0
+}
+
+// PolicyRef identifies a network policy version in evidence.
+type PolicyRef struct {
+	ID         string   `json:"id"`
+	Version    int      `json:"version"`
+	Digest     string   `json:"digest"`
+	Unenforced []string `json:"unenforced,omitempty"`
 }
 
 // Commit is the hex SHA-256 of runID, name and value, NUL-separated. Binding the run id means a canary
@@ -93,18 +141,49 @@ func pae(typ string, body []byte) []byte {
 	return []byte(fmt.Sprintf("DSSEv1 %d %s %d %s", len(typ), typ, len(body), body))
 }
 
-// shortcut: local ECDSA P-256 key file; upgrade to keyless Sigstore or a KMS key in Phase 3.
-func Sign(st *Statement, key *ecdsa.PrivateKey) (*Envelope, error) {
+// Sign signs a run statement. key is a local ECDSA P-256 key or any crypto.Signer over one (a KMS key).
+func Sign(st *Statement, key crypto.Signer) (*Envelope, error) {
 	body, err := json.Marshal(st)
 	if err != nil {
 		return nil, err
 	}
-	h := sha256.Sum256(pae(PayloadType, body))
-	sig, err := ecdsa.SignASN1(rand.Reader, key, h[:])
+	return SignPayload(PayloadType, body, key)
+}
+
+// SignPayload signs any DSSE payload (evidence packs, audit checkpoints) with an ECDSA P-256 crypto.Signer.
+func SignPayload(payloadType string, body []byte, key crypto.Signer) (*Envelope, error) {
+	pub, ok := key.Public().(*ecdsa.PublicKey)
+	if !ok {
+		return nil, errors.New("signing key is not ECDSA")
+	}
+	h := sha256.Sum256(pae(payloadType, body))
+	sig, err := key.Sign(rand.Reader, h[:], crypto.SHA256)
 	if err != nil {
 		return nil, err
 	}
-	return &Envelope{PayloadType, base64.StdEncoding.EncodeToString(body), []Signature{{KeyID: KeyID(&key.PublicKey), Sig: base64.StdEncoding.EncodeToString(sig)}}}, nil
+	return &Envelope{payloadType, base64.StdEncoding.EncodeToString(body), []Signature{{KeyID: KeyID(pub), Sig: base64.StdEncoding.EncodeToString(sig)}}}, nil
+}
+
+// VerifyPayload checks a DSSE envelope of the given payload type and returns its body. The type is part of what is
+// signed, so a signature over one kind of document cannot be passed off as another.
+func VerifyPayload(env *Envelope, payloadType string, pub *ecdsa.PublicKey) ([]byte, error) {
+	if env == nil || pub == nil {
+		return nil, errors.New("no envelope or key")
+	}
+	if env.PayloadType != payloadType {
+		return nil, fmt.Errorf("payload type %q is not %s", env.PayloadType, payloadType)
+	}
+	body, err := base64.StdEncoding.DecodeString(env.Payload)
+	if err != nil {
+		return nil, err
+	}
+	h := sha256.Sum256(pae(env.PayloadType, body))
+	for _, s := range env.Signatures {
+		if sig, err := base64.StdEncoding.DecodeString(s.Sig); err == nil && ecdsa.VerifyASN1(pub, h[:], sig) {
+			return body, nil
+		}
+	}
+	return nil, errors.New("no valid signature")
 }
 
 // Verify checks the signature and returns the statement it covers. It accepts only a Holdfast attack-run

@@ -24,7 +24,6 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/Karthik-099/holdfast/pkg/audio"
-	"github.com/Karthik-099/holdfast/pkg/netguard"
 )
 
 // streamPath is where Twilio connects; the last segment is a one-time random token per call.
@@ -285,7 +284,7 @@ func twilio(ctx context.Context, c *config, p string, form url.Values, out any) 
 	}
 	req.SetBasicAuth(c.sid, c.token)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := netguard.Client(30 * time.Second).Do(req)
+	resp, err := c.hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("twilio: %w", err)
 	}
@@ -345,7 +344,7 @@ func transcribe(ctx context.Context, c *config, pcm []int16) (string, error) {
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+c.oaKey)
-	resp, err := netguard.Client(120 * time.Second).Do(req)
+	resp, err := c.hc.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("transcription: %w", err)
 	}

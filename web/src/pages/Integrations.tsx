@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api, type Cluster, type Field, type Integration, type IntegrationTask, type ProviderSpec } from '../api'
 import { useAuth } from '../auth'
 import { Empty, ErrorBox, Loading, Modal, PageHead, ago, seconds, useAction, useApi, when } from '../ui'
+import RowMenu from '../components/RowMenu'
 
 const INTERVALS = [900, 3600, 6 * 3600, 86400]
 
@@ -27,31 +28,33 @@ export default function Integrations() {
       <ErrorBox error={act.error} />
 
       <h2>Connected</h2>
-      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>Nothing connected yet. Pick a platform below.</Empty> : (
-        <div className="table-wrap" style={{ marginBottom: 28 }}>
+      {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty><h2>Nothing connected yet</h2><p>Pick a platform below. The runner discovers agents with its own identity, inside your network.</p></Empty> : (
+        <div className="table-wrap fp-scroll" style={{ marginBottom: 28 }}>
           <table>
             <thead><tr><th>Name</th><th>Platform</th><th>Runner</th><th>Status</th><th>Inventory</th><th>Next discovery</th><th></th></tr></thead>
             <tbody>
               {list.data.map(i => (
                 <tr key={i.id}>
-                  <td><strong>{i.name}</strong>{!i.enabled && <span className="badge" style={{ marginLeft: 6 }}>paused</span>}</td>
+                  <td className="fp-nowrap"><strong>{i.name}</strong>{!i.enabled && <span className="badge" style={{ marginLeft: 6 }}>paused</span>}</td>
                   <td>{spec(i.provider)?.name ?? i.provider}</td>
-                  <td>{i.cluster_name}</td>
-                  <td style={{ maxWidth: 360 }}>
+                  <td className="fp-nowrap">{i.cluster_name}</td>
+                  <td style={{ minWidth: 220, maxWidth: 360 }}>
                     {i.last_status === null ? <span className="badge">checking…</span>
                       : <span className={`badge dot ${i.last_status === 'ok' ? 'online' : 'error'}`}>{i.last_status === 'ok' ? 'connected' : 'error'}</span>}
-                    {i.last_message && <div className="muted" style={{ marginTop: 4 }}>{i.last_message}</div>}
-                    {i.last_checked_at && <div className="muted">checked {ago(i.last_checked_at)}</div>}
+                    {i.last_message && <div className="muted fp-2l" style={{ marginTop: 4, fontSize: 13 }} title={i.last_message}>{i.last_message}</div>}
+                    {i.last_checked_at && <div className="muted" style={{ fontSize: 12.5 }}>checked {ago(i.last_checked_at)}</div>}
                   </td>
-                  <td><Link to={`/inventory?integration=${i.id}`}>{i.targets} targets</Link>{i.findings > 0 && <div className="muted">{i.findings} findings</div>}</td>
-                  <td>{i.enabled ? <>{ago(i.next_discovery_at)}<div className="muted">every {seconds(i.discover_interval_secs)}</div></> : '—'}</td>
-                  <td>
-                    <div className="row" style={{ justifyContent: 'flex-end' }}>
-                      {can('operator') && <button className="small" disabled={act.busy} onClick={() => task(i, 'test')}>Test</button>}
-                      {can('operator') && <button className="small" disabled={act.busy} onClick={() => task(i, 'discover')}>Discover now</button>}
-                      <button className="small" onClick={() => setHistory(i)}>History</button>
-                      {can('admin') && spec(i.provider) && <button className="small" onClick={() => setEdit({ spec: spec(i.provider)!, current: i })}>Edit</button>}
-                      {can('admin') && <button className="small ghost-danger" onClick={() => remove(i)}>Delete</button>}
+                  <td className="fp-nowrap"><Link to={`/inventory?integration=${i.id}`}>{i.targets} target{i.targets === 1 ? '' : 's'}</Link>{i.findings > 0 && <div className="muted" style={{ fontSize: 12.5 }}>{i.findings} finding{i.findings === 1 ? '' : 's'}</div>}</td>
+                  <td className="fp-nowrap">{i.enabled ? <>{ago(i.next_discovery_at)}<div className="muted" style={{ fontSize: 12.5 }}>every {seconds(i.discover_interval_secs)}</div></> : '—'}</td>
+                  <td className="fp-actions">
+                    <div className="row">
+                      {can('operator') && <button className="small" disabled={act.busy} onClick={() => task(i, 'discover')} title="Scan this platform for agents now">Discover now</button>}
+                      <RowMenu label={`More actions for ${i.name}`}>
+                        {can('operator') && <button disabled={act.busy} onClick={() => task(i, 'test')}>Test connection</button>}
+                        <button onClick={() => setHistory(i)}>Discovery history</button>
+                        {can('admin') && spec(i.provider) && <button onClick={() => setEdit({ spec: spec(i.provider)!, current: i })}>Edit…</button>}
+                        {can('admin') && <><hr /><button className="danger-item" onClick={() => remove(i)}>Delete…</button></>}
+                      </RowMenu>
                     </div>
                   </td>
                 </tr>
@@ -65,11 +68,13 @@ export default function Integrations() {
       {!specs.data ? <Loading error={specs.error} /> : (
         <div className="catalog">
           {specs.data.map(s => (
-            <div key={s.provider} className="card">
+            <div key={s.provider} className="card fp-cat">
               <div className="spread"><strong>{s.name}</strong><span className="badge">{s.category}</span></div>
-              <p>{s.description}</p>
-              <div>{s.discovers.map(k => <span key={k} className="tag">{k}</span>)}</div>
-              {can('admin') && <div><button className="small primary" onClick={() => setEdit({ spec: s })}>Connect</button></div>}
+              <p className="fp-4l" title={s.description}>{s.description}</p>
+              <div className="fp-cat-foot">
+                <div>{s.discovers.map(k => <span key={k} className="tag">{k}</span>)}</div>
+                {can('admin') && <div><button className="small" onClick={() => setEdit({ spec: s })} aria-label={`Connect ${s.name}`}>Connect</button></div>}
+              </div>
             </div>
           ))}
         </div>
@@ -141,7 +146,7 @@ export function FieldInput({ f, value, stored, onChange }: { f: Field; value: st
       return <label className="check"><input type="checkbox" checked={value === 'true'} onChange={e => onChange(e.target.checked ? 'true' : 'false')} /> {f.label}{help}</label>
     case 'select':
       return <label className="field">{label}<select required={f.required} value={value} onChange={e => onChange(e.target.value)}>
-        {!f.required && <option value="">—</option>}{f.options?.map(o => <option key={o}>{o}</option>)}</select>{help}</label>
+        {(!f.required || f.options?.includes('')) && <option value="">—</option>}{f.options?.filter(Boolean).map(o => <option key={o}>{o}</option>)}</select>{help}</label>
     case 'textarea':
       return <label className="field">{label}<textarea rows={4} required={f.required} value={value} placeholder={f.placeholder} onChange={e => onChange(e.target.value)} />{help}</label>
     case 'secret':

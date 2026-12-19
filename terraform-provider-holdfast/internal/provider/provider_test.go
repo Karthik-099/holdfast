@@ -26,7 +26,7 @@ type fakeAPI struct {
 const testToken = "hf_test_token"
 
 func newFake(t *testing.T) *httptest.Server {
-	f := &fakeAPI{objs: map[string]map[string]map[string]any{"agents": {}, "schedules": {}, "notifiers": {}, "connectors": {}, "tripwires": {}}}
+	f := &fakeAPI{objs: map[string]map[string]map[string]any{"agents": {}, "schedules": {}, "notifiers": {}, "connectors": {}, "tripwires": {}, "canaries": {}, "placements": {}}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return srv
@@ -70,6 +70,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"agent": agent, "known": false, "allowed": true, "reasons": []string{"not a registered agent"}, "blocking": nil, "mode": "enforce"})
+		return
+	case parts[0] == "canaries":
+		f.serveCanaries(w, r, parts)
 		return
 	}
 	coll, ok := f.objs[parts[0]]

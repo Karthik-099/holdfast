@@ -299,6 +299,27 @@ export const DEMO_CONNECTOR_KINDS: ConnectorKind[] = [
     ]
    }
   ]
+ },
+ {
+  "kind": "servicenow",
+  "category": "change",
+  "label": "ServiceNow change requests",
+  "help": "Checks a run's change reference against the Change Request table: it must be Scheduled or Implement, with now inside its planned start and end.",
+  "fields": [
+   { "key": "site_url", "label": "Instance URL", "required": true, "placeholder": "https://acme.service-now.com" },
+   { "key": "username", "label": "Username", "required": true, "placeholder": "holdfast.integration" },
+   { "key": "password", "label": "Password", "secret": true, "required": true }
+  ]
+ },
+ {
+  "kind": "change_webhook",
+  "category": "change",
+  "label": "Change webhook",
+  "help": "POSTs {change_ref, agent, environment, scenarios} to your endpoint; a 2xx answer with {\"valid\": true} approves the reference.",
+  "fields": [
+   { "key": "url", "label": "HTTPS URL", "required": true, "placeholder": "https://change.acme.example/holdfast/validate" },
+   { "key": "token", "label": "Bearer token", "secret": true }
+  ]
  }
 ]
 
@@ -319,6 +340,9 @@ export const DEMO_CONNECTORS: Connector[] = [
   { ...base, id: 'c0a1e000-0000-4000-8000-000000000005', kind: 'otlp', name: 'otel-to-sentinel', category: 'siem', min_severity: 'high', pending: 4,
     config: { endpoint: 'https://otel.acme.example:4318' }, secret_keys: ['headers'], last_status: 'error',
     last_message: 'OTLP endpoint returned 503: the service had an error; Holdfast will retry', last_checked_at: at(300e3), created_at: at(3 * day) },
+  { ...base, id: 'c0a1e000-0000-4000-8000-000000000006', kind: 'servicenow', name: 'servicenow-changes', category: 'change', min_severity: 'high',
+    config: { site_url: 'https://acme.service-now.example', username: 'holdfast.integration' }, secret_keys: ['password'],
+    last_message: 'ServiceNow accepted the credentials: change requests are readable.', last_checked_at: at(day), created_at: at(9 * day) },
 ]
 
 // handleConnectors answers /connectors calls in the demo; it returns undefined for other paths.

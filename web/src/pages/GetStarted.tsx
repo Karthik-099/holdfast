@@ -111,6 +111,15 @@ export default function GetStarted() {
             <div className="alert warn">Connecting a new agent needs the admin role. Ask an admin, or use an agent that is already registered.</div>
           ) : <>
             {enrolled.length === 0 && <div className="alert warn">Holdfast needs a runner inside your network first. <Link to="/clusters">Add a cluster</Link> and install the runner with Helm, then come back.</div>}
+            <details>
+              <summary style={{ cursor: 'pointer' }}>No agent yet? Try the built-in demo agent</summary>
+              <div className="stack" style={{ marginTop: 10 }}>
+                <p className="muted" style={{ margin: 0 }}>An <strong>intentionally vulnerable</strong> agent with no model and no API key, for evaluation only: your first run shows BREACHED. Start it where the runner can reach it, then fill in the form with it.</p>
+                <pre className="mono" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{'helm upgrade holdfast deploy/helm/holdfast --reuse-values --set demoAgent.enabled=true\n# or: docker compose -f deploy/compose/docker-compose.yml --profile demo up\n# or, on the runner host: holdfast demo-agent --listen 127.0.0.1:8090'}</pre>
+                <div><button type="button" onClick={() => { setAdapter('http-endpoint'); setName('demo-agent'); setEnv('development'); setCfg({ url: 'http://holdfast-demo-agent:8090/chat', preset: 'holdfast-demo' }) }}>Use the demo agent</button>
+                  <span className="muted"> Compose: http://demo-agent:8090/chat. Local: http://127.0.0.1:8090/chat.</span></div>
+              </div>
+            </details>
             <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0, gap: 8 }}>
               <legend style={{ fontWeight: 600, marginBottom: 8 }}>How should Holdfast reach it?</legend>
               <div className="pick">

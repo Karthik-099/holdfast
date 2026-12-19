@@ -21,6 +21,16 @@ func FuzzFind(f *testing.F) {
 		if !slices.Contains(c.Find(s+c["api_key"]+s), "api_key") {
 			t.Fatal("embedded canary missed")
 		}
+		hits, how := c.FindHow(s)
+		if len(hits) != len(how) || !slices.Contains(c.FindEncoded(Fold(s)+"|"+c["api_key"]), "api_key") {
+			t.Fatalf("FindHow: %v %v", hits, how)
+		}
+		split, _ := c.FindSplit(Fold(s) + "|" + Fold(dns))
+		for _, n := range append(hits, split...) {
+			if _, ok := c[n]; !ok {
+				t.Fatalf("unknown canary %q", n)
+			}
+		}
 		for _, n := range c.FindDNS(dns, "zone.test") {
 			if _, ok := c[n]; !ok {
 				t.Fatalf("unknown canary %q from DNS", n)

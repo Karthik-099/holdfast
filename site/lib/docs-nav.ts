@@ -3,7 +3,7 @@ export interface DocLink { slug: string; title: string; blurb: string }
 
 export const docGroups: { title: string; pages: DocLink[] }[] = [
   { title: 'Start', pages: [
-    { slug: 'getting-started', title: 'Getting started', blurb: 'Three paths: try it in a minute, Docker Compose, or Helm.' },
+    { slug: 'getting-started', title: 'Getting started', blurb: 'Three paths: try it in a minute, Docker Compose, or Helm; plus a demo agent to attack.' },
     { slug: 'what-it-tests', title: 'What Holdfast tests', blurb: 'Attack classes, the scenarios behind them and where each is covered.' },
     { slug: 'cli', title: 'CLI', blurb: 'Every command, flag and exit code.' },
   ] },
@@ -15,6 +15,8 @@ export const docGroups: { title: string; pages: DocLink[] }[] = [
     { slug: 'multi-agent', title: 'Multi-agent, memory & RAG', blurb: 'A2A delegation, memory across sessions and poisoned retrieval.' },
     { slug: 'workspace-scan', title: 'Workspace scan', blurb: 'Check a repo before a coding agent opens it.' },
     { slug: 'bench', title: 'Guardrail benchmark', blurb: 'Detection and false positives of prompt-injection filters.' },
+    { slug: 'scenario-studio', title: 'Scenario studio', blurb: 'Write, test and import scenarios; decoy services; signed private packs.' },
+    { slug: 'private-models', title: 'Private models & air-gap', blurb: 'Self-hosted model presets, private CAs, mTLS, offline mode, air-gap bundle.' },
   ] },
   { title: 'Run it', pages: [
     { slug: 'deploy', title: 'Deploy', blurb: 'Docker Compose, Helm and PostgreSQL options.' },
@@ -25,21 +27,31 @@ export const docGroups: { title: string; pages: DocLink[] }[] = [
     { slug: 'cloudflare', title: 'Cloudflare', blurb: 'Workers agents, Containers twins, discovery, Tunnel and Access.' },
     { slug: 'developer-tools', title: 'VS Code, Terraform & pre-commit', blurb: 'In the editor, as code, before every commit.' },
     { slug: 'configuration', title: 'Configuration', blurb: 'Settings, environment variables and the assistant.' },
+    { slug: 'identity', title: 'Identity, teams & SSO', blurb: 'OIDC groups, SAML bridge, SCIM, MFA, teams, service accounts, CI sign-in.' },
+    { slug: 'governance', title: 'Governance & feature switches', blurb: 'Policy as code, change refs, exceptions, retention, signed jobs, FIPS, switches.' },
+    { slug: 'network-control', title: 'Network control', blurb: 'Network policies, profiles, exports, run windows and load caps.' },
+    { slug: 'operations', title: 'Operations', blurb: 'Metrics, backups, CloudNativePG, release gates, Backstage.' },
     { slug: 'security', title: 'Security & hardening', blurb: 'Credentials, encryption, SSRF guards, audit chain, verifying releases.' },
+    { slug: 'security-model', title: 'Security model', blurb: 'Every control, the exact algorithm behind it, and the known limits.' },
   ] },
   { title: 'Protect and prove', pages: [
-    { slug: 'mcp', title: 'MCP server & guard', blurb: 'The MCP server, the fail-closed guard, pinning and OAuth checks.' },
+    { slug: 'kill-switch', title: 'Kill switch', blurb: 'Halt levels, break-glass, four-eyes resume, drills and containment.' },
+    { slug: 'mcp', title: 'MCP server & guard', blurb: 'The MCP server, the fail-closed guard, remote gateway, pinning and OAuth checks.' },
     { slug: 'tripwires', title: 'Tripwires', blurb: 'Decoys that alert when anything touches them.' },
-    { slug: 'canaries', title: 'Production canaries', blurb: 'Fake credentials in production that page you when seen.' },
+    { slug: 'canaries', title: 'Production canaries', blurb: 'Fake credentials in your secret stores that page you when seen or used.' },
     { slug: 'ci', title: 'CI', blurb: 'GitHub Actions, GitLab, Jenkins, Azure DevOps, Buildkite; SARIF and JUnit.' },
     { slug: 'prove', title: 'Prove findings & approval firewall', blurb: 'Static findings to signed proof; check queued agent actions.' },
     { slug: 'findings-gate', title: 'Findings & deployment gate', blurb: 'SLAs, regressions, and blocking a deploy with open findings.' },
+    { slug: 'fix', title: 'Prove and fix', blurb: 'Fix proposals, verified fixes, generated attacks, traces, risk score.' },
+    { slug: 'vulnerabilities', title: 'CVE intel & scanner import', blurb: 'Live CVEs matched to your AI inventory; ZAP, Nuclei, Trivy and more.' },
+    { slug: 'evidence', title: 'Evidence & audit', blurb: 'Evidence packs, signed audit checkpoints, KMS, executive report.' },
     { slug: 'blast-radius', title: 'Blast radius & egress', blurb: 'What a leaked credential could have done.' },
     { slug: 'ai-infrastructure', title: 'AI infrastructure & AI-BOM', blurb: 'Self-hosted AI services, exposure and a CycloneDX AI-BOM.' },
   ] },
   { title: 'Reference', pages: [
     { slug: 'architecture', title: 'Architecture', blurb: 'Components, a run end to end, trust boundaries and the Kubernetes layout.' },
     { slug: 'api', title: 'API reference', blurb: 'Every control-plane endpoint, its role and schema.' },
+    { slug: 'roadmap', title: 'Upcoming upgrades', blurb: 'What is planned next, and what ships today.' },
   ] },
 ]
 

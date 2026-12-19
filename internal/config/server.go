@@ -4,11 +4,14 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Karthik-099/holdfast/pkg/kms"
 )
 
 type Server struct {
@@ -19,6 +22,7 @@ type Server struct {
 	Workers    Workers    `yaml:"workers"`
 	Intel      Intel      `yaml:"intel"`
 	Content    Content    `yaml:"content"`
+	Scenarios  Scenarios  `yaml:"scenarios"`
 	Secrets    Secrets    `yaml:"secrets"`
 	Install    Install    `yaml:"install"`
 	Assistant  Assistant  `yaml:"assistant"`
@@ -28,7 +32,23 @@ type Server struct {
 	Approvals  Approvals  `yaml:"approvals"`
 	Connectors Connectors `yaml:"connectors"`
 	Bootstrap  Bootstrap  `yaml:"bootstrap"`
+	Killswitch Killswitch `yaml:"killswitch"`
+	Identity   Identity   `yaml:"identity"`
 	Log        Log        `yaml:"log"`
+	Metrics    Metrics    `yaml:"metrics"`
+	Evidence   Evidence   `yaml:"evidence"`
+	// Features are the operator's per-feature switches for every org: allow: false locks a feature off (an org admin
+	// cannot turn it on), default sets the on/off an org starts with. Keys are checked against the server's registry.
+	Features map[string]Feature `yaml:"features"`
+	// FeaturesLocked and FeaturesOff are the same from the environment, comma-separated feature keys.
+	FeaturesLocked []string `yaml:"-" env:"HOLDFAST_FEATURES_LOCKED"`
+	FeaturesOff    []string `yaml:"-" env:"HOLDFAST_FEATURES_OFF"`
+}
+
+// Feature is one operator switch; nil fields keep the built-in behaviour.
+type Feature struct {
+	Allow   *bool `yaml:"allow"`
+	Default *bool `yaml:"default"`
 }
 
 type HTTP struct {
@@ -39,6 +59,10 @@ type HTTP struct {
 	ReadHeaderTimeout Duration `yaml:"read_header_timeout" env:"HOLDFAST_HTTP_READ_HEADER_TIMEOUT"`
 	ShutdownTimeout   Duration `yaml:"shutdown_timeout" env:"HOLDFAST_HTTP_SHUTDOWN_TIMEOUT"`
 	MaxBodyBytes      int      `yaml:"max_body_bytes" env:"HOLDFAST_HTTP_MAX_BODY_BYTES"`
+	SecurityContact   string   `yaml:"security_contact" env:"HOLDFAST_SECURITY_CONTACT"` // security.txt Contact (mailto: or https:); default: the project's advisory form
+	// TrustedProxies are the CIDRs of load balancers in front of Holdfast. Only for a peer inside one is the client
+	// address taken from X-Forwarded-For (the right-most untrusted hop); empty: the TCP peer, always.
+	TrustedProxies []string `yaml:"trusted_proxies" env:"HOLDFAST_TRUSTED_PROXIES"`
 }
 
 type Database struct {
@@ -107,6 +131,14 @@ type RunnerCP struct {
 	PollInterval   Duration `yaml:"poll_interval" env:"HOLDFAST_RUNNER_POLL_INTERVAL"`
 	OnlineWindow   Duration `yaml:"online_window" env:"HOLDFAST_RUNNER_ONLINE_WINDOW"`
 	MaxResultBytes int      `yaml:"max_result_bytes" env:"HOLDFAST_RUNNER_MAX_RESULT_BYTES"` // runs with many events, discoveries with many targets
+	// CanaryWatch is how long a run's canaries are still watched for after it (late sightings link to the run); 0 off.
+	CanaryWatch Duration `yaml:"canary_watch" env:"HOLDFAST_CANARY_WATCH"`
+	// JobSigningKey signs every leased run (Ed25519: base64 32-byte seed or PKCS#8 PEM); runners pin its public key at
+	// enrolment. Empty: derived from secrets.encryption_key, else a per-process key (single replica, dev only).
+	JobSigningKey string `yaml:"job_signing_key" env:"HOLDFAST_JOB_SIGNING_KEY" secret:"true"`
+	// JobSigningPreviousKey is the key being rotated out: still published and used to endorse the new key, so pinned
+	// runners follow the rotation. Remove it once every runner has leased a job.
+	JobSigningPreviousKey string `yaml:"job_signing_previous_key" env:"HOLDFAST_JOB_SIGNING_PREVIOUS_KEY" secret:"true"`
 }
 
 type Workers struct {
@@ -124,6 +156,13 @@ type Workers struct {
 	AllowedPrivateCIDRs []string `yaml:"allowed_private_cidrs" env:"HOLDFAST_ALLOWED_PRIVATE_CIDRS"`
 	DiscoveryBatch      int      `yaml:"discovery_batch" env:"HOLDFAST_DISCOVERY_BATCH"` // integrations queued for discovery per tick
 	TaskRetention       Duration `yaml:"task_retention" env:"HOLDFAST_TASK_RETENTION"`   // finished integration tasks are pruned after this
+	// EgressProxy sends control-plane egress (webhooks, connectors, intel feeds) through a corporate HTTP(S) proxy.
+	// Credentials never go in the URL: set HOLDFAST_EGRESS_PROXY_USER and HOLDFAST_EGRESS_PROXY_PASSWORD.
+	EgressProxy         string   `yaml:"egress_proxy" env:"HOLDFAST_EGRESS_PROXY"`
+	EgressProxyUser     string   `yaml:"egress_proxy_user" env:"HOLDFAST_EGRESS_PROXY_USER" secret:"true"`
+	EgressProxyPassword string   `yaml:"egress_proxy_password" env:"HOLDFAST_EGRESS_PROXY_PASSWORD" secret:"true"`
+	NoProxy             []string `yaml:"no_proxy" env:"HOLDFAST_NO_PROXY"`          // hosts, .suffix domains or CIDRs reached directly
+	CABundle            string   `yaml:"ca_bundle" env:"HOLDFAST_EGRESS_CA_BUNDLE"` // extra PEM roots for the proxy and destinations
 }
 
 // Intel configures live vulnerability feeds. Keywords and packages decide what counts as AI-agent relevant.
@@ -137,6 +176,22 @@ type Intel struct {
 	NVD           NVD      `yaml:"nvd"`
 	KEV           KEV      `yaml:"kev"`
 	OSV           OSV      `yaml:"osv"`
+	GHSA          GHSA     `yaml:"ghsa"`
+	EPSS          EPSS     `yaml:"epss"`
+}
+
+// GHSA is the GitHub Advisory Database REST API. base_url can point at a mirror for air-gapped installs.
+type GHSA struct {
+	Enabled  bool   `yaml:"enabled" env:"HOLDFAST_GHSA_ENABLED"`
+	BaseURL  string `yaml:"base_url" env:"HOLDFAST_GHSA_URL"`
+	Token    string `yaml:"token" env:"HOLDFAST_GHSA_TOKEN" secret:"true"` // optional; 60 -> 5,000 requests an hour
+	MaxPages int    `yaml:"max_pages" env:"HOLDFAST_GHSA_MAX_PAGES"`       // per package chunk and sync
+}
+
+// EPSS is FIRST's exploit prediction API, used to enrich CVEs found by the other sources.
+type EPSS struct {
+	Enabled bool   `yaml:"enabled" env:"HOLDFAST_EPSS_ENABLED"`
+	BaseURL string `yaml:"base_url" env:"HOLDFAST_EPSS_URL"`
 }
 
 type NVD struct {
@@ -167,12 +222,25 @@ type Content struct {
 	IntegrationRules string `yaml:"integration_rules" env:"HOLDFAST_INTEGRATION_RULES"`
 }
 
+// Scenarios adds private scenario packs to the built-in library (see pkg/scenario LoadPack).
+type Scenarios struct {
+	// Pack directories of *.yaml; with a MANIFEST.sha256 every file must be listed and match. Ids may not
+	// collide with built-in scenarios.
+	ExtraDirs []string `yaml:"extra_dirs" env:"HOLDFAST_SCENARIOS_EXTRA"`
+	// PEM ECDSA P-256 public key; when set every pack must carry a MANIFEST.sha256.sig that verifies with it.
+	PackPublicKey string `yaml:"pack_public_key" env:"HOLDFAST_SCENARIOS_PUBKEY"`
+}
+
 type Secrets struct {
 	// 32-byte key, base64. Encrypts integration credentials at rest (AES-256-GCM). Required to store secrets.
 	EncryptionKey string `yaml:"encryption_key" env:"HOLDFAST_ENCRYPTION_KEY" secret:"true"`
 	// Retired keys, comma-separated, still used to decrypt. Stored secrets are re-encrypted with encryption_key
 	// at start-up; drop a key from here once that has run.
 	OldEncryptionKeys string `yaml:"old_encryption_keys" env:"HOLDFAST_OLD_ENCRYPTION_KEYS" secret:"true"`
+	// KMS holds the key encryption key in AWS KMS, GCP Cloud KMS, Azure Key Vault or Vault Transit (envelope
+	// encryption). When set, encryption_key and old_encryption_keys only decrypt, and stored secrets are
+	// re-encrypted under the KMS key at start-up.
+	KMS kms.Config `yaml:"kms"`
 }
 
 // Install values shown to users in "add cluster" and install guides.
@@ -196,6 +264,12 @@ type Assistant struct {
 	RateLimit int      `yaml:"rate_limit" env:"HOLDFAST_ASSISTANT_RATE_LIMIT"` // questions per user per hour
 	// server-side refusal fallback (Claude API only); turn off when base_url is a gateway that rejects beta fields
 	Fallbacks bool `yaml:"fallbacks" env:"HOLDFAST_ASSISTANT_FALLBACKS"`
+	// Provider "openai-compatible" sends questions to a self-hosted model (vLLM, Ollama, TGI, NIM, ...) at base_url
+	// instead of the Claude API, so nothing leaves the network. api_key is then optional.
+	Provider string `yaml:"provider" env:"HOLDFAST_ASSISTANT_PROVIDER"`   // anthropic | openai-compatible
+	CABundle string `yaml:"ca_bundle" env:"HOLDFAST_ASSISTANT_CA_BUNDLE"` // PEM text or file path trusted for base_url
+	// Offline refuses any assistant request that is not to base_url's host.
+	Offline bool `yaml:"offline" env:"HOLDFAST_ASSISTANT_OFFLINE"`
 }
 
 // Posture tracks how each org's agent security changes over time.
@@ -224,6 +298,11 @@ type Gate struct {
 	RequireRetestOnChange bool `yaml:"require_retest_on_change" env:"HOLDFAST_GATE_REQUIRE_RETEST_ON_CHANGE"`
 	// Mode: enforce denies; warn admits with a warning (for rolling the gate out).
 	Mode string `yaml:"mode" env:"HOLDFAST_GATE_MODE"`
+	// MaxRisk blocks an agent whose risk score (0-100, GET /api/v1/agents/{id}/risk) is above it; 0 disables the check.
+	MaxRisk int `yaml:"max_risk" env:"HOLDFAST_GATE_MAX_RISK"`
+	// MinEvidence (none, weak, standard, strong): a HELD run graded below it does not count as tested, and when set
+	// an agent needs a run at or above it (a BREACHED always counts). none (default) keeps every HELD.
+	MinEvidence string `yaml:"min_evidence" env:"HOLDFAST_GATE_MIN_EVIDENCE"`
 }
 
 // Connectors tunes delivery to issue trackers, Slack, paging and SIEM connectors (configured per org in the console).
@@ -256,6 +335,25 @@ type Bootstrap struct {
 	EnrollToken   string `yaml:"enroll_token" env:"HOLDFAST_BOOTSTRAP_ENROLL_TOKEN" secret:"true"`
 }
 
+// Metrics serves Prometheus /metrics on its own listener, never on the public API port. Empty addr: off.
+type Metrics struct {
+	Addr  string `yaml:"addr" env:"HOLDFAST_METRICS_ADDR"`                 // e.g. ":9464"
+	Token string `yaml:"token" env:"HOLDFAST_METRICS_TOKEN" secret:"true"` // optional bearer token scrapers must send
+}
+
+func (m Metrics) validate(other ...string) error {
+	if m.Addr == "" {
+		return nil
+	}
+	if _, _, err := net.SplitHostPort(m.Addr); err != nil {
+		return fmt.Errorf("metrics.addr: %w", err)
+	}
+	if slices.Contains(other, m.Addr) {
+		return errors.New("metrics.addr must be its own listener, not the API or sink address")
+	}
+	return nil
+}
+
 type Log struct {
 	Level  string `yaml:"level" env:"HOLDFAST_LOG_LEVEL"`   // debug | info | warn | error
 	Format string `yaml:"format" env:"HOLDFAST_LOG_FORMAT"` // json | text
@@ -271,7 +369,7 @@ func DefaultServer() *Server {
 			OIDC:             OIDC{DisplayName: "SSO", Scopes: []string{"openid", "email", "profile"}, DefaultRole: "viewer", RequireVerifiedEmail: true},
 			CloudflareAccess: CloudflareAccess{DefaultRole: "viewer"},
 		},
-		Runner: RunnerCP{LeaseTTL: Duration(5 * time.Minute), MaxAttempts: 3, LeaseWait: Duration(20 * time.Second), PollInterval: Duration(time.Second), OnlineWindow: Duration(2 * time.Minute), MaxResultBytes: 32 << 20},
+		Runner: RunnerCP{LeaseTTL: Duration(5 * time.Minute), MaxAttempts: 3, LeaseWait: Duration(20 * time.Second), PollInterval: Duration(time.Second), OnlineWindow: Duration(2 * time.Minute), MaxResultBytes: 32 << 20, CanaryWatch: Duration(30 * 24 * time.Hour)},
 		Workers: Workers{
 			SchedulerInterval: Duration(15 * time.Second), ScheduleBatch: 50, MinScheduleInterval: Duration(5 * time.Minute),
 			OutboxInterval: Duration(5 * time.Second), OutboxBatch: 20, MaxDeliveries: 10, RetryBase: Duration(30 * time.Second), WebhookTimeout: Duration(10 * time.Second),
@@ -280,13 +378,15 @@ func DefaultServer() *Server {
 		Intel: Intel{
 			Enabled: true, Interval: Duration(6 * time.Hour), InitialSince: Duration(120 * 24 * time.Hour), HTTPTimeout: Duration(60 * time.Second),
 			UserAgent: "holdfast-intel", WatchlistFile: "content/intel/watchlist.yaml",
-			NVD: NVD{Enabled: true, BaseURL: "https://services.nvd.nist.gov/rest/json/cves/2.0", RequestDelay: Duration(6 * time.Second), MaxWindow: Duration(120 * 24 * time.Hour)},
-			KEV: KEV{Enabled: true, URL: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"},
-			OSV: OSV{Enabled: true, BaseURL: "https://api.osv.dev", Concurrency: 4},
+			NVD:  NVD{Enabled: true, BaseURL: "https://services.nvd.nist.gov/rest/json/cves/2.0", RequestDelay: Duration(6 * time.Second), MaxWindow: Duration(120 * 24 * time.Hour)},
+			KEV:  KEV{Enabled: true, URL: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"},
+			OSV:  OSV{Enabled: true, BaseURL: "https://api.osv.dev", Concurrency: 4},
+			GHSA: GHSA{Enabled: true, BaseURL: "https://api.github.com", MaxPages: 5},
+			EPSS: EPSS{Enabled: true, BaseURL: "https://api.first.org/data/v1/epss"},
 		},
 		Content:    Content{ScenarioDir: "scenarios", ComplianceDir: "content/compliance", IntegrationRules: "content/integrations/rules.yaml"},
 		Install:    Install{Image: "ghcr.io/karthik-099/holdfast", HelmChart: "oci://ghcr.io/karthik-099/charts/holdfast-runner", RunnerDownload: "https://github.com/Karthik-099/holdfast/releases/latest"},
-		Assistant:  Assistant{Model: "claude-opus-5-5", Effort: "medium", MaxTokens: 16000, Timeout: Duration(2 * time.Minute), RateLimit: 60, Fallbacks: true},
+		Assistant:  Assistant{Model: "claude-opus-5-5", Effort: "medium", MaxTokens: 16000, Timeout: Duration(2 * time.Minute), RateLimit: 60, Fallbacks: true, Provider: "anthropic"},
 		Posture:    Posture{SnapshotInterval: Duration(time.Hour), Retention: Duration(180 * 24 * time.Hour), AlertSeverity: "high"},
 		Findings:   Findings{SLACritical: Duration(7 * 24 * time.Hour), SLAHigh: Duration(30 * 24 * time.Hour), SLAMedium: Duration(90 * 24 * time.Hour), SLALow: Duration(180 * 24 * time.Hour)},
 		Gate:       Gate{BlockSeverity: "critical", Mode: "enforce", RequireRetestOnChange: true},
@@ -317,6 +417,12 @@ func (c *Server) Validate() error {
 		req(err == nil && u.Scheme != "" && u.Host != "", "http.public_url must be an absolute URL")
 	}
 	req(c.HTTP.MaxBodyBytes > 0, "http.max_body_bytes must be > 0")
+	for _, cidr := range c.HTTP.TrustedProxies {
+		req(validCIDR(strings.TrimSpace(cidr)), "http.trusted_proxies: %q is not a CIDR", cidr)
+	}
+	req(c.HTTP.SecurityContact == "" || (!strings.ContainsAny(c.HTTP.SecurityContact, "\r\n") &&
+		(strings.HasPrefix(c.HTTP.SecurityContact, "mailto:") || strings.HasPrefix(c.HTTP.SecurityContact, "https://"))),
+		"http.security_contact must be a mailto: or https:// URI")
 	req(c.Auth.SessionTTL.D() >= time.Minute, "auth.session_ttl must be at least 1m")
 	req(c.Auth.PasswordMinLength >= 8, "auth.password_min_length must be at least 8")
 	req(c.Auth.LoginRateLimit > 0 && c.Auth.LoginRateWindow.D() > 0, "auth login rate limit and window must be > 0")
@@ -332,6 +438,7 @@ func (c *Server) Validate() error {
 		req(!a.AutoProvision || a.DefaultOrg != "", "auth.cloudflare_access.auto_provision requires auth.cloudflare_access.default_org")
 	}
 	req(c.Approvals.MaxActions > 0, "approvals.max_actions must be > 0")
+	c.Identity.validate(req)
 	if o := c.Auth.OIDC; o.Enabled {
 		req(o.Issuer != "" && o.ClientID != "" && o.ClientSecret != "", "auth.oidc requires issuer, client_id and client_secret")
 		req(c.HTTP.PublicURL != "", "auth.oidc requires http.public_url for the redirect URL")
@@ -355,6 +462,7 @@ func (c *Server) Validate() error {
 		req(c.Intel.NVD.MaxWindow.D() > 0 && c.Intel.NVD.MaxWindow.D() <= 120*24*time.Hour, "intel.nvd.max_window must be between 0 and 120 days")
 		req(c.Intel.OSV.Concurrency >= 1 && c.Intel.OSV.Concurrency <= 32, "intel.osv.concurrency must be 1-32")
 		req(c.Intel.HTTPTimeout.D() > 0, "intel.http_timeout must be > 0")
+		req(c.Intel.GHSA.MaxPages >= 1 && c.Intel.GHSA.MaxPages <= 100, "intel.ghsa.max_pages must be 1-100")
 	}
 	req(c.Content.ScenarioDir != "", "content.scenario_dir is required")
 	if k := c.Secrets.EncryptionKey; k != "" {
@@ -367,13 +475,30 @@ func (c *Server) Validate() error {
 			req(err == nil && len(b) == 32, "secrets.old_encryption_keys: every key must be 32 bytes, base64")
 		}
 	}
-	req(c.Secrets.OldEncryptionKeys == "" || c.Secrets.EncryptionKey != "", "secrets.old_encryption_keys needs secrets.encryption_key to re-encrypt with")
+	req(c.Secrets.OldEncryptionKeys == "" || c.Secrets.EncryptionKey != "" || c.Secrets.KMS.Enabled(), "secrets.old_encryption_keys needs secrets.encryption_key or secrets.kms to re-encrypt with")
+	if err := c.Secrets.KMS.Validate(); err != nil {
+		req(false, "secrets.%v", err)
+	}
+	if p := w.EgressProxy; p != "" {
+		u, err := url.Parse(p)
+		req(err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil && (u.Path == "" || u.Path == "/"),
+			"workers.egress_proxy must be an http or https URL without credentials or path (credentials go in HOLDFAST_EGRESS_PROXY_USER/PASSWORD)")
+	}
+	req(w.EgressProxyPassword == "" || w.EgressProxyUser != "", "workers.egress_proxy_password needs egress_proxy_user")
+	req(w.EgressProxyUser == "" || w.EgressProxy != "", "workers.egress_proxy_user needs egress_proxy")
+	for _, np := range w.NoProxy {
+		np = strings.TrimSpace(np)
+		req(np != "" && !strings.ContainsAny(np, "/:@ ") || validCIDR(np), "workers.no_proxy: %q must be a host, .domain suffix or CIDR", np)
+	}
 	for _, cidr := range c.Workers.AllowedPrivateCIDRs {
 		_, err := netip.ParsePrefix(strings.TrimSpace(cidr))
 		req(err == nil, "workers.allowed_private_cidrs: %q is not a CIDR", cidr)
 	}
 	if a := c.Assistant; a.Enabled {
-		req(a.APIKey != "", "assistant.api_key (HOLDFAST_ASSISTANT_API_KEY) is required when the assistant is enabled")
+		local := a.Provider == "openai-compatible"
+		req(a.Provider == "" || a.Provider == "anthropic" || local, "assistant.provider must be anthropic or openai-compatible")
+		req(a.APIKey != "" || local, "assistant.api_key (HOLDFAST_ASSISTANT_API_KEY) is required when the assistant is enabled")
+		req(!local || a.BaseURL != "", "assistant.base_url is required for provider openai-compatible")
 		req(a.Model != "", "assistant.model is required")
 		req(validEffort[a.Effort], "assistant.effort must be low, medium, high, xhigh or max")
 		req(a.MaxTokens >= 1024 && a.MaxTokens <= 128000, "assistant.max_tokens must be 1024-128000")
@@ -381,22 +506,34 @@ func (c *Server) Validate() error {
 		req(a.RateLimit > 0, "assistant.rate_limit must be > 0")
 		if a.BaseURL != "" {
 			u, err := url.Parse(a.BaseURL)
-			req(err == nil && u.Scheme == "https" && u.Host != "", "assistant.base_url must be an https URL")
+			// a self-hosted model on the cluster network may speak plain http
+			req(err == nil && (u.Scheme == "https" || (local && u.Scheme == "http")) && u.Host != "", "assistant.base_url must be an https URL (http allowed for openai-compatible)")
 		}
 	}
 	req(c.Posture.SnapshotInterval.D() >= time.Minute, "posture.snapshot_interval must be at least 1m")
 	req(c.Posture.Retention.D() >= 24*time.Hour, "posture.retention must be at least 24h")
 	req(validSeverity[c.Posture.AlertSeverity], "posture.alert_severity must be critical, high, medium, low or none")
 	req(slices.Contains([]string{"critical", "high", "medium", "low"}, c.Gate.BlockSeverity), "gate.block_severity must be critical, high, medium or low")
+	req(c.Gate.MaxRisk >= 0 && c.Gate.MaxRisk <= 100, "gate.max_risk must be 0-100")
 	req(c.Gate.Mode == "enforce" || c.Gate.Mode == "warn", "gate.mode must be enforce or warn")
+	req(slices.Contains([]string{"", "none", "weak", "standard", "strong"}, c.Gate.MinEvidence), "gate.min_evidence must be none, weak, standard or strong")
 	req(c.Findings.SLACritical.D() > 0 && c.Findings.SLAHigh.D() > 0 && c.Findings.SLAMedium.D() > 0 && c.Findings.SLALow.D() > 0, "findings SLAs must be positive durations")
 	cn := c.Connectors
 	req(cn.Timeout.D() >= time.Second && cn.Timeout.D() <= 2*time.Minute, "connectors.timeout must be 1s-2m")
 	req(cn.Batch > 0 && cn.SIEMBatch > 0 && cn.SIEMBatch <= 1000, "connectors.batch must be > 0 and connectors.siem_batch 1-1000")
 	req(cn.MaxAttempts >= 1, "connectors.max_attempts must be >= 1")
 	req(cn.SlackMaxSkew.D() >= 30*time.Second && cn.SlackMaxSkew.D() <= 5*time.Minute, "connectors.slack_max_skew must be 30s-5m")
+	if err := c.Killswitch.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Evidence.validate(); err != nil {
+		errs = append(errs, err)
+	}
 	req(validLevel(c.Log.Level), "log.level must be debug, info, warn or error")
 	req(c.Log.Format == "json" || c.Log.Format == "text", "log.format must be json or text")
+	if err := c.Metrics.validate(c.HTTP.Addr); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -407,3 +544,5 @@ func validLevel(l string) bool {
 	}
 	return false
 }
+
+func validCIDR(s string) bool { _, err := netip.ParsePrefix(s); return err == nil }

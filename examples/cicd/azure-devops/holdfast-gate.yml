@@ -1,0 +1,46 @@
+# Azure DevOps steps template: fail the stage while a Holdfast agent may not ship.
+#
+#   resources:
+#     repositories:
+#       - repository: holdfast
+#         type: github
+#         name: Karthik-099/holdfast
+#         endpoint: github-connection
+#   variables:
+#     - group: holdfast            # variable group with HOLDFAST_URL and secret HOLDFAST_TOKEN (gate:read scope)
+#   steps:
+#     - template: examples/cicd/azure-devops/holdfast-gate.yml@holdfast
+#       parameters:
+#         agent: support-bot
+#
+# Secret variables are not exposed to scripts unless mapped, so the token goes in through env only, and the
+# CLI never prints it. `holdfast gate` exits 0 allowed, 1 blocked, 2 error: anything but 0 fails the step.
+parameters:
+  - name: agent
+    type: string
+  - name: severity
+    type: string
+    default: ''
+    values: ['', critical, high, medium, low]
+  - name: version
+    type: string
+    default: ''          # pin a release tag in production
+  - name: serverUrl
+    type: string
+    default: '$(HOLDFAST_URL)'
+
+steps:
+  - bash: |
+      set -euo pipefail
+      export HOLDFAST_INSTALL_DIR="$(Agent.TempDirectory)/holdfast-bin"
+      curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/Karthik-099/holdfast/main/install.sh | sh
+      args=(gate --agent "$HF_AGENT")
+      [ -n "$HF_SEVERITY" ] && args+=(--severity "$HF_SEVERITY")
+      "$HOLDFAST_INSTALL_DIR/holdfast" "${args[@]}"
+    displayName: Holdfast gate (${{ parameters.agent }})
+    env:
+      HOLDFAST_URL: ${{ parameters.serverUrl }}
+      HOLDFAST_TOKEN: $(HOLDFAST_TOKEN)
+      HOLDFAST_VERSION: ${{ parameters.version }}
+      HF_AGENT: ${{ parameters.agent }}
+      HF_SEVERITY: ${{ parameters.severity }}

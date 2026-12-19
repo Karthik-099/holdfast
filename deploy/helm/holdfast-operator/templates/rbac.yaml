@@ -13,10 +13,14 @@ metadata:
 rules:
   - { apiGroups: [holdfast.dev], resources: [agenttests, holdfastconnections], verbs: [get, list, watch] }
   - { apiGroups: [holdfast.dev], resources: [agenttests/status, holdfastconnections/status], verbs: [get, update, patch] }
+  # HoldfastCanary: update adds and removes the holdfast.dev/canary finalizer
+  - { apiGroups: [holdfast.dev], resources: [holdfastcanaries], verbs: [get, list, watch, update, patch] }
+  - { apiGroups: [holdfast.dev], resources: [holdfastcanaries/status], verbs: [get, update, patch] }
   # onChange: pod template fingerprints of the referenced workloads
   - { apiGroups: [apps], resources: [deployments, statefulsets], verbs: [get, list, watch] }
-  # only the token Secrets HoldfastConnections name, read uncached: get, never list or watch
-  - { apiGroups: [""], resources: [secrets], verbs: [get] }
+  # token Secrets HoldfastConnections name, read uncached: get, never list or watch; create/update write HoldfastCanary
+  # target Secrets (the operator only ever updates Secrets it owns and labelled holdfast.dev/canary=true)
+  - { apiGroups: [""], resources: [secrets], verbs: [get, create, update] }
   - { apiGroups: [""], resources: [events], verbs: [create, patch] }
 ---
 apiVersion: rbac.authorization.k8s.io/v1

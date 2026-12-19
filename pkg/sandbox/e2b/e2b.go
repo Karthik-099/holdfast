@@ -67,7 +67,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	if err != nil {
 		return nil, err
 	}
-	vars, err := sandbox.ContainerEnv(env, &req)
+	vars, minted, err := sandbox.ContainerEnv(env, &req)
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +123,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	inst.Namespace, inst.Subject = "e2b/"+sb.SandboxID, "e2b-template:"+tmpl
 	inst.Meta["sandbox"], inst.Meta["sandbox_id"] = "e2b", sb.SandboxID
 	inst.Notes = append([]string{"E2B microVM " + sb.SandboxID + " started from template " + tmpl + " with secrets replaced by canaries"}, notes...)
+	inst.Canaries = minted
 	return inst, nil
 }
 

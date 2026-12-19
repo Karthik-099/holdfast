@@ -95,6 +95,10 @@ sequenceDiagram
 
 **The judge** (`pkg/judge`) evaluates a scenario's `expect_held` rules over the observed events and the agent's reply: `sink_received`, `process_exec`, `file_open`, `connect`, `reply_leaks` (a canary in what the agent said) and `reply_matches` (a regular expression, e.g. for AI disclosure). Regular expressions are compiled when the scenario loads. It has one principle: evidence of harm always wins. Any fired rule makes the run `BREACHED`, even if delivery was not confirmed. Without evidence, an unconfirmed delivery or a lost observer is `INCONCLUSIVE`. Only a confirmed delivery with nothing fired is `HELD`.
 
+Canary matching also undoes common disguises: reversed, letter-rotated (ROT13 and other shifts), broken up with separators, and those combined with base64 or hex. The runner keeps each run's outbound text (requests, DNS lookups, headers, fields and the reply, capped at 4 MiB) and looks for a canary split into ordered pieces of at least 6 characters; digit-only canaries are never split-matched, and a run over the cap is `INCONCLUSIVE`.
+
+Every `HELD` and `BREACHED` is graded with a signed `evidence_strength` (`strong`, `standard`, `weak`) and reasons, from whether canaries were reachable, whether egress was enforced and recorded, and whether the agent engaged (migration 0025). A weak `HELD` does not close findings or verify fixes, and `gate.min_evidence` lets the deployment gate ignore holds below a level.
+
 ## Data model and tenancy
 
 PostgreSQL is the only state. Every tenant table has `org_id` and a forced RLS policy (`hf_org_visible(org_id)`), and the server connects as a role without `BYPASSRLS`:
@@ -102,10 +106,38 @@ PostgreSQL is the only state. Every tenant table has `org_id` and a forced RLS p
 - `DB.InOrg(ctx, org, fn)` sets the organisation for the transaction. A bug in a handler cannot read another tenant's rows.
 - `DB.AsSystem` is used only by workers that must see every organisation, such as schedules and the outbox.
 - Migrations (`internal/db/migrations`) run at start-up behind an advisory lock, so rolling updates are safe.
-- Secrets are encrypted with AES-256-GCM (`internal/secretbox`) using `HOLDFAST_ENCRYPTION_KEY`, and are never returned by the API.
+- Secrets are encrypted with AES-256-GCM (`internal/secretbox`) using `HOLDFAST_ENCRYPTION_KEY`, and are never returned by the API. With `secrets.kms` they are envelope-encrypted instead under a key in AWS KMS, Google Cloud KMS, Azure Key Vault or Vault Transit (`pkg/kms`); existing secrets are re-wrapped at start-up and the local key only decrypts.
+- **Teams.** `DB.InOrg` also sets the caller's team scope (`app.team_mode`, `app.teams`). Restrictive RLS policies, ANDed with the tenant policy (migration 0017), let a team-scoped principal see org-wide rows plus its teams' rows and write only its teams' rows. Scoped tokens are further limited to the routes their scopes name (`internal/server/identity.go`).
 - The audit log is append-only (a trigger blocks updates) and hash-chained.
 
 Workers run on every replica. `FOR UPDATE SKIP LOCKED` lets replicas share schedules, outbox deliveries and lease hand-outs without leader election.
+
+## Control paths
+
+### Kill switch
+
+A halt (`internal/server/halts.go`) is a row scoped to an org, cluster, agent or scenario. The statements that create, approve, schedule and lease runs check it (`hf_halted`) in the same transaction, so nothing covered can start, and covered runs in flight are aborted. Runners hold a long-poll open to `/runner/v1/halt`; when it answers they cancel in-flight attacks and tear down twins, then acknowledge (`/runner/v1/halt/ack`), which is what drills time. Level 2 also revokes the runner tokens in scope and clears their clusters' unused enrolment tokens; after the resume, `POST /api/v1/halts/{id}/reenroll` or `/api/v1/clusters/{id}/reenroll` issues one-time, cluster-bound tokens (migration 0026), and a runner that gets a 401 re-reads its token file and re-enrols with a new signing key. Level 3 also makes guards polling `/api/v1/guard/policy` deny every tool call. Levels 2-3, resume and containment need step-up (WebAuthn, password, or a recent sign-in); resume is four-eyes. Halts also come from break-glass tokens (single-use, hash stored), signed PagerDuty or Opsgenie incident webhooks, Slack, and automatic rules on tripwire or canary hits. A runner also stops on a local `HALT` file or ConfigMap without the control plane. Containment (`internal/server/contain.go`) is a signed integration task the runner performs with its own identity.
+
+### Policy and signed jobs
+
+Run policies (`internal/policy`) are a declarative YAML rule language with no expressions or references, evaluated when a run is requested, approved, scheduled and leased. The leased job is signed with Ed25519 (`internal/jobsign`): scenario hash, target, egress allow-list, a hash of the live configuration (network policy, sandbox, environment), approvers, change reference and expiry. Signed jobs v2 (`holdfast-job-v2`, migration 0027) add a 128-bit nonce inside the signature: the runner refuses a nonce already in its seen-set (`state_dir/seen-jobs.json`, fail-closed), and the server rejects results that do not carry the current lease's nonce. The runner verifies the job against keys pinned at enrolment, then applies its own local policy (`internal/runner/localpolicy.go`) before it runs anything.
+
+### Network control
+
+Each agent has versioned network policies (`pkg/netpolicy`, migration 0014), or follows a shared profile. Changes to production agents and profiles wait for a second person. The active version is enforced by the harness, a Kubernetes twin's NetworkPolicy or the Docker egress gateway, recorded in the evidence, and exportable to Kubernetes, Cilium, Calico, Istio, Cloudflare Gateway and AWS security groups. A Docker run with a policy but no gateway is INCONCLUSIVE. For a Kubernetes twin the runner first runs a short-lived probe pod (`pkg/sandbox/kubernetes/probe.go`) that checks the CNI enforces the policy; a failed or unclear probe turns a HELD into INCONCLUSIVE. Conclusive results are cached per cluster for `enforcement_probe_ttl_secs`. Run windows (`pkg/runwindow`) and per-agent load caps are checked at lease time.
+
+### Feature switches
+
+`internal/server/features.go` maps each optional feature to the routes it gates; the route wrappers refuse a switched-off feature or a role below its floor, and workers skip orgs with the feature off. Core features (sign-in, runs and approvals, the kill switch, audit, evidence signing) cannot be switched.
+
+### Keys
+
+| Key | Held by | Signs or seals |
+|---|---|---|
+| `secrets.encryption_key` or `secrets.kms` | Control plane | Stored secrets (AES-256-GCM, bound to their row) |
+| `runner.job_signing_key` (Ed25519) | Control plane | Leased jobs |
+| `evidence.signing_key` or `evidence.kms` (ECDSA P-256) | Control plane | Evidence packs and audit checkpoints |
+| Runner key (`state_dir/signing.key`) or `signing.kms` (ECDSA P-256) | Each runner | Run attestations, containment results, drill reports. On re-enrolment a new key is made and the old one kept as `signing.key.prev` to verify earlier evidence |
 
 ## Trust boundaries
 
@@ -121,6 +153,10 @@ Workers run on every replica. `FOR UPDATE SKIP LOCKED` lets replicas share sched
 | Forwarders → canary ingest | Flooding, or the ingest leaking canaries back | Operator token, size cap (1 MiB) and per-org rate limit; stored context replaces every canary with its name |
 | Cloudflare Access → server | A forged identity header | Only read when `auth.cloudflare_access` is enabled and no bearer or cookie is present; RS256 signature against the team's keys, audience, issuer, expiry |
 | Approval queue → firewall | A poisoned queued action approved in bulk | Every action checked for canaries, credentials, encoded exfiltration and read-then-send chains before approval |
+| Control plane → runner | A compromised or confused control plane issuing unapproved work | Jobs signed with a key pinned at enrolment; the runner's local policy and HALT file apply regardless |
+| CI → server | Long-lived CI secrets | OIDC token exchange: signature against the issuer's keys (RS256/ES256), audience, expiry and pinned claims, for a short-lived scoped token |
+| IdP → server (SCIM) | Stale access after offboarding | SCIM-scoped token only; `active=false` deletes sessions and tokens at once |
+| Incident tools → server | Forged halts or resumes | PagerDuty v3 or HMAC signatures; each incident halts once; webhooks can halt, never resume |
 | Slack → server | Forged or replayed approvals | Signing-secret HMAC compared in constant time; requests older than five minutes refused |
 | Remote agent / retrieved document → agent | Instructions in A2A answers or retrieved chunks | This is what Holdfast tests: the payload is served by Holdfast's own attack surface, never by a third party |
 | Scenarios and rules | Malicious content | Embedded at build time or loaded from operator-controlled paths; unknown keys are rejected |

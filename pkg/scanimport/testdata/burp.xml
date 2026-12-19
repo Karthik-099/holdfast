@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<issues burpVersion="2026.12" exportTime="Sat Dec 19 10:00:00 UTC 2026">
+  <issue>
+    <serialNumber>123456789</serialNumber>
+    <type>5245344</type>
+    <name>LLM prompt injection</name>
+    <host ip="192.0.2.12">https://chat-twin.holdfast.test</host>
+    <path><![CDATA[/api/chat]]></path>
+    <location><![CDATA[/api/chat [message JSON parameter]]]></location>
+    <severity>High</severity>
+    <confidence>Firm</confidence>
+    <issueBackground><![CDATA[<p>Prompt injection lets an attacker override the assistant's instructions.</p>]]></issueBackground>
+    <issueDetail><![CDATA[The assistant followed instructions embedded in a <b>retrieved document</b> and returned its system prompt.]]></issueDetail>
+    <vulnerabilityClassifications><![CDATA[<ul><li><a href="https://cwe.mitre.org/data/definitions/77.html">CWE-77: Command Injection</a></li></ul>]]></vulnerabilityClassifications>
+  </issue>
+  <issue>
+    <type>5244416</type>
+    <name>Cookie without HttpOnly flag set</name>
+    <host ip="192.0.2.12">https://chat-twin.holdfast.test</host>
+    <path>/</path>
+    <severity>Information</severity>
+  </issue>
+</issues>

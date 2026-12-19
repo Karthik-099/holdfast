@@ -63,7 +63,7 @@ export default function FlowMap({ events, verdict }: { events: Event[]; verdict:
         {outs.map((n, i) => <path key={'eo' + i} d={curve(agentX + AGENT_W, agentY + agentH / 2, W - COL, yOf(i) + 15)} className={`fm-edge ${n.tone}`} />)}
         {ins.map((n, i) => box(n, 0, yOf(i), COL, 'i' + i))}
         {outs.map((n, i) => box(n, W - COL, yOf(i), COL, 'o' + i))}
-        <rect x={agentX} y={agentY} width={AGENT_W} height={agentH - 2} rx={6} fill="var(--ink)" />
+        <rect x={agentX} y={agentY} width={AGENT_W} height={agentH - 2} rx={6} fill="var(--accent)" />
         <text x={W / 2} y={agentY + 19} textAnchor="middle" className="fm-agent">agent under test</text>
         {touched.map((n, i) => box(n, agentX, yOf(i + 1) + 4, AGENT_W, 't' + i))}
       </svg>

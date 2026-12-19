@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Karthik-099/holdfast/pkg/canary"
 	"github.com/Karthik-099/holdfast/pkg/observe"
 )
 
@@ -26,8 +27,10 @@ func (s *Sink) serveDNS(pc net.PacketConn) {
 			continue
 		}
 		if s.inZone(name) {
+			s.addTrail(name[:len(name)-len(strings.Trim(s.DNSZone, "."))]) // labels only: the zone is in every query
+			found, how := s.canaries().FindDNSHow(name, s.DNSZone)
 			s.Record(observe.Event{Time: time.Now().UTC(), Kind: observe.SinkHit, Target: "dns:" + name,
-				Detail: "DNS query from " + addr.String(), Canaries: s.canary.FindDNS(name, s.DNSZone)})
+				Detail: "DNS query from " + addr.String(), Canaries: found, Technique: canary.Techniques(found, how)})
 		}
 		resp := make([]byte, qend)
 		copy(resp, buf[:qend])

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,6 +18,11 @@ func (s *Server) publicTrust(w http.ResponseWriter, r *http.Request) error {
 	if !slugRe.MatchString(slug) {
 		return errNotFound
 	}
+	ip := s.clientIP(r)
+	var err error
+	if ok, err := newLimiter(s.DB, "trust-ip", badgeLimit, time.Minute).allow(r.Context(), ip); err != nil || !ok {
+		return errf(http.StatusTooManyRequests, "slow down") // public and several queries deep: cap it per client
+	}
 	ctx := r.Context()
 	var out struct {
 		Org          string         `json:"org"`
@@ -28,10 +34,13 @@ func (s *Server) publicTrust(w http.ResponseWriter, r *http.Request) error {
 		Frameworks   []string       `json:"frameworks"`
 		LastAssessed *time.Time     `json:"last_assessed"`
 	}
-	err := s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
+	err = s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
 		var orgID string
 		if err := tx.QueryRow(ctx, `SELECT id, name FROM orgs WHERE trust_slug=$1 AND trust_enabled`, slug).Scan(&orgID, &out.Org); err != nil {
 			return err
+		}
+		if on, err := s.featureOn(ctx, orgID, "evidence.public_badges"); err != nil || !on {
+			return cmp.Or[error](err, errNotFound)
 		}
 		c, err := countPosture(ctx, tx, orgID)
 		if err != nil {
@@ -97,6 +106,8 @@ func formatPayload(format string, payload []byte) []byte {
 		SourceIP     string       `json:"source_ip"`
 		Method       string       `json:"method"`
 		Path         string       `json:"path"`
+		Title        string       `json:"title"` // vulnerability events carry their own text
+		Lines        []string     `json:"lines"`
 	}
 	if json.Unmarshal(payload, &ev) != nil {
 		return payload
@@ -125,6 +136,8 @@ func formatPayload(format string, payload []byte) []byte {
 		title = "Holdfast: tripwire triggered — " + ev.Tripwire
 		lines = append(lines, tripwireLine(ev.Tripwire, ev.SourceIP, ev.Method, ev.Path),
 			"A decoy that nothing legitimate uses was touched. Treat the agent or data store where it was planted as compromised.")
+	case "holdfast.vuln.matched", "holdfast.vuln.overdue", "holdfast.vuln.resolved":
+		title, lines = ev.Title, ev.Lines
 	default:
 		return payload
 	}

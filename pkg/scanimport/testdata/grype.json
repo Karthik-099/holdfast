@@ -1,0 +1,4 @@
+{"matches":[{"vulnerability":{"id":"GHSA-0000-0000-0001","dataSource":"https://example.test/GHSA-0000-0000-0001","severity":"High","description":"Fictional langchain-core issue for tests.","fix":{"versions":["0.3.85"],"state":"fixed"}},
+ "relatedVulnerabilities":[{"id":"CVE-2099-0004"}],
+ "artifact":{"name":"langchain-core","version":"0.3.10","type":"python","purl":"pkg:pypi/langchain-core@0.3.10"}}],
+ "source":{"type":"image","target":{"userInput":"registry.holdfast.test/ai/support-bot:1.4.2"}}}

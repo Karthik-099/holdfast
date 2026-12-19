@@ -1,0 +1,52 @@
+# Air-gapped install: helm install holdfast <chart> -f values-airgap.yaml
+# Every image comes from your internal registry and nothing calls the internet.
+# scripts/airgap-bundle.sh --registry HOST rewrites registry.internal.example below to HOST.
+
+image:
+  repository: registry.internal.example/karthik-099/holdfast
+  tag: ""                 # empty = the chart appVersion (the bundle's version)
+  pullPolicy: IfNotPresent
+imagePullSecrets: []      # e.g. [{name: internal-registry}] if your registry needs credentials
+
+postgresql:
+  # Only used with postgresql.enabled: true. Mirrored with `skopeo copy --all`, so the digest still matches.
+  image: registry.internal.example/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+
+config:
+  http:
+    public_url: ""        # e.g. https://holdfast.corp.internal
+    secure_cookies: true
+  intel:
+    # Live CVE feeds (NVD, CISA KEV, OSV) need the internet. Off by default here.
+    # To use an internal mirror instead, set enabled: true and point each source at it, e.g.:
+    #   nvd: { enabled: true, base_url: https://nvd-mirror.corp.internal/rest/json/cves/2.0 }
+    #   kev: { enabled: true, url: https://mirror.corp.internal/known_exploited_vulnerabilities.json }
+    #   osv: { enabled: true, base_url: https://osv-mirror.corp.internal }
+    enabled: false
+    nvd: { enabled: false }
+    kev: { enabled: false }
+    osv: { enabled: false }
+  assistant:
+    # "Ask Holdfast" calls a model API; off in an air gap. base_url can point at an internal gateway that
+    # speaks the Claude Messages API (set HOLDFAST_ASSISTANT_API_KEY in existingSecret), e.g.:
+    #   enabled: true
+    #   base_url: https://llm-gateway.corp.internal
+    #   model: claude-opus-5-5
+    #   fallbacks: false   # gateways often reject beta fields
+    # A local OpenAI-compatible model (vLLM, Ollama, LM Studio) is not supported by the server config yet.
+    enabled: false
+  install:
+    # What the console shows in "Add cluster" and install guides.
+    image: registry.internal.example/karthik-099/holdfast
+    helm_chart: oci://registry.internal.example/charts/holdfast-runner
+    runner_download: ""
+    docs_url: ""
+# Holdfast sends no telemetry. The only outbound calls are intel feeds, the assistant, SSO and the webhooks/connectors
+# you configure; the first two are off above.
+
+networkPolicy:
+  enabled: true
+  egress:
+    dns: true
+    # Outbound HTTPS only to private ranges (internal SSO, webhooks, mirrors). Never the internet.
+    httpsCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]

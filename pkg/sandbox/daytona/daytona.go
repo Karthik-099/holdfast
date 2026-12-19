@@ -72,7 +72,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	if err != nil || stop < 1 {
 		return nil, errors.New("auto_stop_minutes must be a positive integer")
 	}
-	vars, err := sandbox.ContainerEnv(env, &req)
+	vars, minted, err := sandbox.ContainerEnv(env, &req)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +165,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	inst.Namespace, inst.Subject = "daytona/"+b.ID, "daytona-snapshot:"+snap
 	inst.Meta["sandbox"], inst.Meta["sandbox_id"] = "daytona", b.ID
 	inst.Notes = append([]string{"Daytona sandbox " + b.ID + " started from snapshot " + snap + " with secrets replaced by canaries"}, notes...)
+	inst.Canaries = minted
 	return inst, nil
 }
 

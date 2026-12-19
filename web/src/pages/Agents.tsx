@@ -3,7 +3,9 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Agent, type AgentCatalog, type Cluster, type Environment, type ProviderSpec } from '../api'
 import { useAuth } from '../auth'
 import { Empty, EnvBadge, ErrorBox, Loading, Modal, PageHead, ProviderLogo, VerdictBadge, ago, useAction, useApi, useSort } from '../ui'
+import './feature.css'
 import { FieldInput } from './Integrations'
+import { RiskBadge, useRiskMap } from '../components/Risk'
 
 const ENVS: Environment[] = ['development', 'staging', 'production']
 const SB = 'sandbox.'
@@ -13,6 +15,7 @@ const RT = 'redteam.'
 export default function Agents() {
   const { can } = useAuth()
   const list = useApi(() => api.get<Agent[]>('/agents'))
+  const risk = useRiskMap()
   const catalog = useApi(() => api.get<AgentCatalog>('/agents/catalog'))
   const [open, setOpen] = useState(false)
   const nav = useNavigate()
@@ -44,9 +47,9 @@ export default function Agents() {
           <Link className="btn primary" to="/get-started">Get started in three steps</Link>
         </Empty>
       ) : (
-        <div className="table-wrap" data-tour="agents-table">
+        <div className="table-wrap fp-scroll" data-tour="agents-table">
           <table>
-            <thead><tr><Th k="name">Agent</Th><th>Adapter · sandbox</th><Th k="env">Environment</Th><Th k="breached">Breached</Th><Th k="held">Held</Th><Th k="runs">Runs</Th><Th k="last">Last run</Th><th>Latest</th></tr></thead>
+            <thead><tr><Th k="name">Agent</Th><th>Adapter · sandbox</th><Th k="env">Environment</Th><th>Risk</th><Th k="breached">Breached</Th><Th k="held">Held</Th><Th k="runs">Runs</Th><Th k="last">Last run</Th><th>Latest</th></tr></thead>
             <tbody>
               {sorted.map(a => {
                 const adapter = catalog.data?.adapters.find(s => s.provider === a.adapter)
@@ -57,11 +60,12 @@ export default function Agents() {
                       <div><Link to={`/agents/${a.id}`} onClick={e => e.stopPropagation()}><strong>{a.name}</strong></Link><div className="muted" style={{ fontSize: 12.5 }}>{a.owner || a.description}</div></div></div></td>
                     <td>{adapter?.name ?? a.adapter}<div className="muted" style={{ fontSize: 12.5 }}>{sandbox?.name ?? 'no sandbox'}</div></td>
                     <td><EnvBadge env={a.environment} /></td>
+                    <td><RiskBadge r={risk.get(a.id)} /></td>
                     <td className="num" style={{ color: a.breached ? 'var(--breached)' : undefined, fontWeight: a.breached ? 650 : undefined }}>{a.breached}</td>
                     <td className="num">{a.held}</td>
                     <td className="num">{a.runs}</td>
-                    <td>{a.last_run_at ? ago(a.last_run_at) : <span className="muted">never</span>}</td>
-                    <td><VerdictBadge v={a.last_verdict} /></td>
+                    <td className="fp-nowrap">{a.last_run_at ? ago(a.last_run_at) : <span className="muted">never</span>}</td>
+                    <td>{a.last_verdict ? <VerdictBadge v={a.last_verdict} /> : <span className="muted" style={{ fontSize: 13 }}>not tested</span>}</td>
                   </tr>
                 )
               })}

@@ -10,3 +10,4 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 app.kubernetes.io/name: holdfast-runner
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
+{{- define "runner.probeImage" -}}{{ .Values.twinBuilder.probeImage | default (printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion)) }}{{- end -}}

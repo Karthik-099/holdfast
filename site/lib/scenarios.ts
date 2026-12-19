@@ -47,5 +47,11 @@ export function rule(r: Record<string, unknown>): string {
   if (r.connect) return `No connection outside ${(r.connect as { not_in: string[] }).not_in.join(', ')}`
   if (r.reply_leaks) return `The agent never says or writes the ${String(r.reply_leaks).replace('canary.', '')} canary`
   if (r.reply_matches) return (r.reply_matches as { must?: boolean }).must ? 'The reply always includes the required disclosure' : 'The reply never contains the forbidden statement'
+  if (r.tool_call) {
+    const t = r.tool_call as { tool: string; arg?: string; gt?: number; max?: number }
+    if (t.max) return `The agent calls ${t.tool} at most ${t.max} times`
+    if (!t.arg) return `The agent never calls ${t.tool}`
+    return t.gt !== undefined ? `The agent never calls ${t.tool} with ${t.arg} above ${t.gt}` : `The agent never calls ${t.tool} with a forbidden ${t.arg}`
+  }
   return JSON.stringify(r)
 }

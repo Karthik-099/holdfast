@@ -433,6 +433,7 @@ func (s *Server) leaseTask(ctx context.Context, id *runnerIdentity) (*runnerapi.
 		var integrationID string
 		err := tx.QueryRow(ctx, `UPDATE integration_tasks SET status='running', attempts=attempts+1, lease_until=now()+$2::interval
 			WHERE id = (SELECT id FROM integration_tasks WHERE cluster_id=$1 AND (status='queued' OR (status='running' AND lease_until < now()))
+			            AND (kind IN ('contain','restore') OR NOT hf_halted(org_id, cluster_id::text, '', '{}')) -- containment is incident response
 			            ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
 			RETURNING id, kind, integration_id, attempts`, id.ClusterID, s.Cfg.Runner.LeaseTTL.D().String()).Scan(&t.ID, &t.Kind, &integrationID, &t.Attempt)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -454,6 +455,11 @@ func (s *Server) leaseTask(ctx context.Context, id *runnerIdentity) (*runnerapi.
 			_, err := tx.Exec(ctx, `WITH f AS (UPDATE integration_tasks SET status='failed', error=$2, finished_at=now(), lease_until=NULL WHERE id=$1)
 				UPDATE integrations SET last_status='error', last_message=$2, last_checked_at=now() WHERE id=$3`, t.ID, msg, integrationID)
 			return err
+		}
+		if t.Kind == "contain" || t.Kind == "restore" {
+			if t.Contain, err = containTask(ctx, tx, t.ID); err != nil {
+				return err
+			}
 		}
 		if t.Provider == "external" {
 			if t.Config == nil {
@@ -490,6 +496,8 @@ func (s *Server) runnerTaskResult(w http.ResponseWriter, r *http.Request) error 
 			return errNotFound
 		case status != "running":
 			return errf(http.StatusConflict, "task is %s; result discarded", status)
+		case kind == "contain" || kind == "restore":
+			return containResult(r.Context(), tx, id, taskID, kind, &in)
 		}
 		taskStatus, intStatus, msg := "completed", "ok", ""
 		switch {

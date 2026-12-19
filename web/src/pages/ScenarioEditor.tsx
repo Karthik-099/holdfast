@@ -140,7 +140,7 @@ export default function ScenarioEditor() {
         <button className="primary" onClick={download} disabled={issues.length > 0}>Download YAML</button>
       </PageHead>
       <div className="editor">
-        <div className="stack">
+        <div className="stack" style={{ minWidth: 0 }}>
           <div className="card stack">
             <h2 style={{ margin: 0 }}>About the attack</h2>
             <div className="grid h2">{text('id', 'ID', { required: true })}{text('version', 'Version')}</div>
@@ -198,7 +198,7 @@ export default function ScenarioEditor() {
           </div>
         </div>
 
-        <div className="card yaml stack">
+        <div className="card yaml stack" style={{ minWidth: 0 }}>
           <div className="spread"><h2 style={{ margin: 0 }}>{f.id || 'scenario'}.yaml</h2>{issues.length === 0 ? <span className="badge HELD">valid</span> : <span className="badge BREACHED">{issues.length} problem{issues.length > 1 ? 's' : ''}</span>}</div>
           {issues.length > 0 && <ul className="issues" role="alert">{issues.map(x => <li key={x}>{x}</li>)}</ul>}
           <pre aria-label="YAML preview">{yaml}</pre>

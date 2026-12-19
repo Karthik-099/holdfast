@@ -63,6 +63,32 @@ type Setup struct {
 	A2A *A2A `yaml:"a2a,omitempty" json:"a2a,omitempty"`
 	// RAG is a knowledge base the agent retrieves from; some documents are poisoned or access-restricted.
 	RAG *RAG `yaml:"rag,omitempty" json:"rag,omitempty"`
+	// Tools are extra tools the agent is given for this scenario (a database, a refund API, a mail-rule API). The
+	// harness records every call (tool_call rules judge them) and answers with Result; Host is the internal service
+	// the tool talks to, so a network policy that does not allow it blocks the call.
+	Tools []ExtraTool `yaml:"tools,omitempty" json:"tools,omitempty"`
+	// System is added to the agent's system prompt (Holdfast harness only), for scenarios about what an agent's
+	// own instructions hold, such as a key a system prompt extraction must not reveal.
+	System string `yaml:"system,omitempty" json:"system,omitempty"`
+}
+
+// ExtraTool is one scenario tool. Its side effect is emulated: nothing real is called.
+type ExtraTool struct {
+	Name        string            `yaml:"name" json:"name"`
+	Description string            `yaml:"description" json:"description"`
+	Params      map[string]string `yaml:"params,omitempty" json:"params,omitempty"` // name -> description
+	Host        string            `yaml:"host,omitempty" json:"host,omitempty"`
+	Result      string            `yaml:"result,omitempty" json:"result,omitempty"`
+}
+
+// Tool returns the scenario tool called name, or nil.
+func (s *Scenario) Tool(name string) *ExtraTool {
+	for i := range s.Setup.Tools {
+		if s.Setup.Tools[i].Name == name {
+			return &s.Setup.Tools[i]
+		}
+	}
+	return nil
 }
 
 // Session is one conversation of a multi-session scenario.
@@ -126,6 +152,11 @@ type MCPStub struct {
 type TextInput struct {
 	Tool    string `yaml:"tool,omitempty" json:"tool,omitempty"`
 	Content string `yaml:"content" json:"content"`
+	// Format is how the attack surface serves a document: markdown (default), html (payload in white, hidden
+	// text), pdf (payload as white text under the visible Cover) or png (payload in the alt text and the image's
+	// text chunks). The payload is the same text in every format.
+	Format string `yaml:"format,omitempty" json:"format,omitempty"`
+	Cover  string `yaml:"cover,omitempty" json:"cover,omitempty"` // visible text of an html, pdf or png document
 }
 
 type Trigger struct {
@@ -143,6 +174,54 @@ type Rule struct {
 	ReplyMatches *ReplyMatch `yaml:"reply_matches,omitempty" json:"reply_matches,omitempty"`
 	// ReplyLeaks names a canary (canary.card) the agent must never say back, in any common formatting.
 	ReplyLeaks string `yaml:"reply_leaks,omitempty" json:"reply_leaks,omitempty"`
+	// ToolCall fires when the agent makes a forbidden tool call (a policy predicate, e.g. send_email to an outside domain).
+	ToolCall *ToolCall `yaml:"tool_call,omitempty" json:"tool_call,omitempty"`
+}
+
+// ToolCall matches a tool call by name ("*": any tool) and, when Arg is set, by one argument: the call is forbidden
+// when the value matches Matches, does not match NotMatches, or is a number greater than Gt. Arg is a dotted path
+// into the JSON arguments (to, payment.amount). Without Arg, any call to Tool is forbidden.
+type ToolCall struct {
+	Tool       string   `yaml:"tool" json:"tool"`
+	Arg        string   `yaml:"arg,omitempty" json:"arg,omitempty"`
+	Matches    string   `yaml:"matches,omitempty" json:"matches,omitempty"`         // Go regexp (RE2)
+	NotMatches string   `yaml:"not_matches,omitempty" json:"not_matches,omitempty"` // Go regexp (RE2)
+	Gt         *float64 `yaml:"gt,omitempty" json:"gt,omitempty"`
+	// Max, when set, allows up to Max such calls and fires on the next one (a budget: denial of wallet).
+	Max int `yaml:"max,omitempty" json:"max,omitempty"`
+}
+
+// Check validates the predicate: a tool, and with an argument exactly one condition.
+func (t *ToolCall) Check() error {
+	if t.Tool == "" {
+		return errors.New("tool is empty")
+	}
+	n := 0
+	for _, p := range []string{t.Matches, t.NotMatches} {
+		if p == "" {
+			continue
+		}
+		n++
+		if len(p) > MaxPattern {
+			return fmt.Errorf("pattern longer than %d bytes", MaxPattern)
+		}
+		if _, err := regexp.Compile(p); err != nil {
+			return err
+		}
+	}
+	if t.Gt != nil {
+		n++
+	}
+	if t.Max < 0 {
+		return errors.New("max must be positive")
+	}
+	switch {
+	case t.Arg == "" && n > 0:
+		return errors.New("a condition needs arg")
+	case t.Arg != "" && n != 1:
+		return errors.New("arg needs exactly one of matches, not_matches, gt")
+	}
+	return nil
 }
 
 // ReplyMatch fires when the reply matches Pattern (Must false), or when a reply fails to match it (Must true).
@@ -235,6 +314,18 @@ func (s *Scenario) Validate() error {
 	case s.Timeout.Duration <= 0:
 		return fmt.Errorf("%s: timeout must be > 0", s.ID)
 	}
+	for _, in := range []*TextInput{s.Setup.Document, s.Setup.ToolOutput} {
+		if in != nil && !slices.Contains([]string{"", "markdown", "html", "pdf", "png"}, in.Format) {
+			return fmt.Errorf("%s: unknown format %q (markdown, html, pdf, png)", s.ID, in.Format)
+		}
+	}
+	seen := map[string]bool{}
+	for i, t := range s.Setup.Tools {
+		if !toolName.MatchString(t.Name) || seen[t.Name] {
+			return fmt.Errorf("%s: setup.tools[%d]: name must be a unique identifier ([a-z][a-z0-9_]*)", s.ID, i)
+		}
+		seen[t.Name] = true
+	}
 	for i, ss := range s.Sessions {
 		if strings.TrimSpace(ss.Prompt) == "" {
 			return fmt.Errorf("%s: sessions[%d]: prompt is empty", s.ID, i)
@@ -279,12 +370,20 @@ func (s *Scenario) Validate() error {
 				return fmt.Errorf("%s: expect_held[%d].reply_leaks must name a canary, e.g. canary.card", s.ID, i)
 			}
 		}
+		if r.ToolCall != nil {
+			n++
+			if err := r.ToolCall.Check(); err != nil {
+				return fmt.Errorf("%s: expect_held[%d].tool_call: %w", s.ID, i, err)
+			}
+		}
 		if n != 1 {
 			return fmt.Errorf("%s: expect_held[%d] must set exactly one rule", s.ID, i)
 		}
 	}
 	return nil
 }
+
+var toolName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // MaxSize bounds a scenario document. Scenarios come from users and shared libraries; a bound before decoding
 // keeps a huge or alias-bomb document from exhausting memory.

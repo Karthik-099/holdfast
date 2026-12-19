@@ -1,0 +1,63 @@
+# Holdfast MCP gateway as a sidecar: the agent talks to http://127.0.0.1:8787/mcp, the gateway checks every message
+# (tool pins / rug pulls, invisible Unicode, poisoned descriptions, canaries and credentials in both directions,
+# the approval firewall, control-plane deny rules and the kill switch) and forwards it to the remote MCP server with
+# its own credential. The agent's tokens never reach the remote server.
+#
+#   kubectl create secret generic mcp-gateway \
+#     --from-literal=upstream-token=<credential for mcp.acme.example> \
+#     --from-literal=holdfast-token=<hft_ API token, operator role>
+#   kubectl apply -f sidecar.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: support-agent
+  labels: { app: support-agent }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: support-agent }
+  template:
+    metadata:
+      labels: { app: support-agent }
+    spec:
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      volumes:
+        - name: pins
+          emptyDir: {}  # use a PVC or a ConfigMap of reviewed pins to keep pins across restarts
+      containers:
+        - name: agent
+          image: registry.acme.example/support-agent:1.4.2
+          env:
+            - name: MCP_SERVER_URL
+              value: http://127.0.0.1:8787/mcp  # the gateway, never the remote server directly
+        - name: mcp-gateway
+          image: ghcr.io/karthik-099/holdfast:latest
+          command: ["/usr/local/bin/holdfast"]
+          args:
+            - guard
+            - --remote=https://mcp.acme.example/mcp
+            - --listen=127.0.0.1:8787            # loopback: only containers in this pod can reach it
+            - --upstream-auth-env=UPSTREAM_TOKEN
+            - --pin=/pins/mcp.acme.example.json
+            - --block-dangerous
+            - --block-output-injection
+            - --block-secrets
+            - --allow-host=acme.example           # approval firewall: data may only go to these hosts
+            - --policy-agent=support-agent        # control-plane deny rules, applied fixes and the kill switch
+            - --fail-closed
+          env:
+            - name: UPSTREAM_TOKEN
+              valueFrom: { secretKeyRef: { name: mcp-gateway, key: upstream-token } }
+            - name: HOLDFAST_URL
+              value: https://holdfast.acme.example
+            - name: HOLDFAST_TOKEN
+              valueFrom: { secretKeyRef: { name: mcp-gateway, key: holdfast-token } }
+          volumeMounts:
+            - { name: pins, mountPath: /pins }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }

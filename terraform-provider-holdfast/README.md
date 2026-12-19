@@ -9,6 +9,8 @@ Manage a self-hosted Holdfast control plane as code, and stop a deploy when the 
 | `holdfast_tripwire` | Decoy URL / API key / document / MCP server; exposes the text to plant |
 | `holdfast_connector` | Jira, Slack, PagerDuty, SIEM, ... delivery connector |
 | `holdfast_notifier` | Webhook notifier (no update API: changes replace it) |
+| `holdfast_canary` | Canary credential (fake cloud/API key, ...); `value`/`plant` captured once at create |
+| `holdfast_canary_placement` | Plants a canary in a secret store via a runner (vault, AWS, Azure, GCP, Kubernetes, ...) |
 | `data.holdfast_scenarios` | Scenario library, optionally by severity |
 | `data.holdfast_gate` | `allowed` / `reasons` / `blocking` for an agent, for a `precondition` |
 

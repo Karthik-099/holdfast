@@ -9,6 +9,10 @@ LOAD_WORKERS ?= 16
 .PHONY: build ui site test test-unit cover lint scan up down e2e e2e-down e2e-policy load
 build: ui
 	go build -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
+FIPS140 ?= v1.0.0
+.PHONY: build-fips
+build-fips: ui     ## FIPS 140-3 variant: Go Cryptographic Module $(FIPS140), fips140=on by default -> bin/fips/
+	GOFIPS140=$(FIPS140) go build -ldflags "$(LDFLAGS)" -o bin/fips/ ./cmd/...
 ui:
 	cd web && npm ci && npm run build
 site:            ## marketing site (Next.js static export) -> site/out
@@ -44,5 +48,8 @@ e2e-down:
 	kind delete cluster --name holdfast-e2e
 e2e-policy:      ## offline Kyverno policy test (needs the kyverno CLI)
 	kyverno test test/e2e/kyverno
+.PHONY: airgap-bundle
+airgap-bundle:   ## offline install bundle -> dist/holdfast-airgap-<version>.tar.gz (flags: scripts/airgap-bundle.sh --help)
+	scripts/airgap-bundle.sh
 load:            ## load test a running control plane (same budgets as CI); needs HOLDFAST_LOAD_PASSWORD or HOLDFAST_LOAD_TOKEN
 	mkdir -p bin && go run ./test/load -url $(LOAD_URL) -duration $(LOAD_DURATION) -workers $(LOAD_WORKERS) -p95-ms 250 -max-error-rate 0.01 -out bin/load-summary.json

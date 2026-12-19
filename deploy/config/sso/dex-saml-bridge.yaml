@@ -1,0 +1,34 @@
+# Dex as a lightweight SAML -> OIDC bridge (https://dexidp.io/docs/connectors/saml/).
+# Holdfast config to match:
+#   auth.oidc: { enabled: true, issuer: https://dex.acme.example, client_id: holdfast, scopes: [openid, email, profile, groups] }
+#   identity:  { groups_claim: groups, role_map: { holdfast-admins: admin } }
+issuer: https://dex.acme.example
+storage:
+  type: kubernetes
+  config: { inCluster: true }
+web:
+  https: 0.0.0.0:5556
+  tlsCert: /etc/dex/tls/tls.crt
+  tlsKey: /etc/dex/tls/tls.key
+oauth2:
+  skipApprovalScreen: true
+connectors:
+  - type: saml
+    id: acme-saml
+    name: Acme SSO
+    config:
+      ssoURL: https://idp.acme.example/saml/sso
+      ca: /etc/dex/saml-ca.pem                 # the IdP's signing certificate: assertions are rejected unless signed by it
+      redirectURI: https://dex.acme.example/callback
+      entityIssuer: https://dex.acme.example/callback
+      ssoIssuer: https://idp.acme.example/saml/metadata
+      usernameAttr: name
+      emailAttr: email
+      groupsAttr: groups
+      nameIDPolicyFormat: emailAddress
+staticClients:
+  - id: holdfast
+    name: Holdfast
+    secretEnv: HOLDFAST_DEX_CLIENT_SECRET
+    redirectURIs:
+      - https://holdfast.acme.example/api/v1/auth/oidc/callback

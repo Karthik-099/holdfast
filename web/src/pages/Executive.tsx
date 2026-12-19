@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Agent, type AttackPath, type Control, type Org, type Overview, type PostureData, type Remediation, type Scenario } from '../api'
 import { Term } from '../components/Term'
@@ -73,6 +74,7 @@ export default function Executive() {
         <Link className="btn" to="/">Engineer view</Link>
         <button className="primary" onClick={() => window.print()}>Download PDF</button>
       </PageHead>
+      {!import.meta.env.VITE_DEMO && <ReportLink />}
 
       <div className="grid k4" style={{ marginBottom: 16 }}>
         <div className="card kpi">
@@ -141,6 +143,21 @@ export default function Executive() {
         })}
       </div>
       <p className="muted" style={{ fontSize: 12, marginTop: 16 }}>Verdicts come from a deterministic judge watching fake <Term k="canary">canary</Term> secrets during approved attacks; each result is a signed <Term k="attestation" /> an auditor can verify independently.</p>
+    </div>
+  )
+}
+
+// ReportLink opens the server-rendered executive report (self-contained HTML, any date range) in a new tab.
+function ReportLink() {
+  const iso = (t: number) => new Date(t).toISOString().slice(0, 10)
+  const [from, setFrom] = useState(iso(Date.now() - 30 * DAY))
+  const [to, setTo] = useState(iso(Date.now()))
+  const href = `/api/v1/reports/executive?${new URLSearchParams({ from, to })}`
+  return (
+    <div className="row no-print" style={{ alignItems: 'flex-end', marginBottom: 16 }}>
+      <label className="field">From<input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
+      <label className="field">To<input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} /></label>
+      <a className="btn" href={href} target="_blank" rel="noopener noreferrer">Executive report (HTML)</a>
     </div>
   )
 }

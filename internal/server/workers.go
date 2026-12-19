@@ -53,12 +53,40 @@ func (s *Server) workers(ctx context.Context) {
 			} else if n > 0 {
 				s.Log.Info("discovery queued", "integrations", n)
 			}
+			if n, err := s.RotateCanaries(ctx); err != nil {
+				s.Log.Error("canary rotation", "err", err)
+			} else if n > 0 {
+				s.Log.Info("canaries rotated or expired", "count", n)
+			}
+			if n, err := s.ExpireExceptions(ctx); err != nil {
+				s.Log.Error("risk exception expiry", "err", err)
+			} else if n > 0 {
+				s.Log.Info("expired risk exceptions reopened", "count", n)
+			}
 		case <-posture.C:
 			if _, err := s.SnapshotPosture(ctx); err != nil {
 				s.Log.Error("posture snapshot", "err", err)
 			}
+			if _, err := s.SnapshotRisk(ctx); err != nil { // one score per agent per day, for the trend
+				s.Log.Error("risk snapshot", "err", err)
+			}
+			if n, err := s.CheckpointAudit(ctx); err != nil {
+				s.Log.Error("audit checkpoint", "err", err)
+			} else if n > 0 {
+				s.Log.Info("audit checkpoints signed", "orgs", n)
+			}
 			if err := s.pruneLimits(ctx); err != nil {
 				s.Log.Error("prune rate limits", "err", err)
+			}
+			if n, err := s.EscalateVulns(ctx); err != nil {
+				s.Log.Error("vulnerability escalation", "err", err)
+			} else if n > 0 {
+				s.Log.Info("overdue vulnerability test requests escalated", "count", n)
+			}
+			if n, err := s.ApplyRetention(ctx); err != nil {
+				s.Log.Error("retention", "err", err)
+			} else if n > 0 {
+				s.Log.Info("retention purged run data", "runs", n)
 			}
 		case <-out.C:
 			if err := s.DeliverOutbox(ctx); err != nil {
@@ -72,6 +100,8 @@ func (s *Server) workers(ctx context.Context) {
 }
 
 // RunSchedules creates pre-approved runs for every due schedule and advances its next run time.
+const outboxKeep = 30 * 24 * time.Hour
+
 // pruneLimits drops expired rate-limit windows and Slack replay entries; checks ignore them anyway, this bounds size.
 func (s *Server) pruneLimits(ctx context.Context) error {
 	for _, t := range []string{"rate_counters", "slack_replays"} {
@@ -79,7 +109,22 @@ func (s *Server) pruneLimits(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	// expired sessions, API/CI-exchange tokens and pending MFA / security-key ceremonies; these tables force RLS
+	return s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
+		for _, t := range []string{"tokens", "mfa_pending", "webauthn_challenges"} {
+			if _, err := tx.Exec(ctx, `DELETE FROM `+t+` WHERE expires_at < now()`); err != nil {
+				return err
+			}
+		}
+		// delivery queues: delivered, dead-lettered, or held back because the connector kind is switched off.
+		// After outboxKeep nobody wants the event any more, and the tables must not grow forever.
+		for _, t := range []string{"outbox", "connector_outbox"} {
+			if _, err := tx.Exec(ctx, `DELETE FROM `+t+` WHERE created_at < now() - $1::interval`, outboxKeep.String()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Server) RunSchedules(ctx context.Context) (int, error) {
@@ -88,6 +133,7 @@ func (s *Server) RunSchedules(ctx context.Context) (int, error) {
 		rows, _ := tx.Query(ctx, `SELECT s.id, s.org_id, s.cluster_id, s.name, s.scenario_ids, s.target, s.egress_allow, s.interval_secs, s.approved_by, coalesce(s.agent_id::text, '')
 			FROM schedules s JOIN clusters c ON c.id = s.cluster_id
 			WHERE s.enabled AND s.next_run_at <= now() AND c.runner_token_hash IS NOT NULL
+			  AND NOT hf_halted(s.org_id, s.cluster_id::text, coalesce(s.agent_id::text,''), s.scenario_ids) -- resumes fire once, not a burst
 			FOR UPDATE OF s SKIP LOCKED LIMIT $1`, s.Cfg.Workers.ScheduleBatch)
 		type due struct {
 			ID, OrgID, ClusterID, Name string
@@ -105,11 +151,22 @@ func (s *Server) RunSchedules(ctx context.Context) (int, error) {
 		}
 		for i := range list {
 			d := &list[i]
+			if why, err := windowBlock(ctx, tx, d.OrgID, d.ClusterID, d.AgentID, time.Now(), false); err != nil {
+				return err
+			} else if why != "" {
+				continue // fires on a later tick, once the window opens
+			}
 			by := fmt.Sprintf("schedule:%s (pre-approved by %s)", d.Name, d.ApprovedBy)
 			ids, err := insertRuns(ctx, tx, d.OrgID, &createRunsReq{ClusterID: d.ClusterID, ScenarioIDs: d.ScenarioIDs, Target: d.Target, EgressAllow: d.EgressAllow, AgentID: d.AgentID},
 				"schedule:"+d.Name, "approved", &by, &d.ID)
 			if err != nil {
 				return err
+			}
+			if ok, err := s.policySchedule(ctx, tx, d.OrgID, d.ID, d.ApprovedBy, ids); err != nil || !ok { // denied: skipped to the next slot, audited
+				if err != nil {
+					return err
+				}
+				continue
 			}
 			n += len(ids)
 			// skip missed slots instead of firing a burst after downtime
@@ -172,6 +229,7 @@ func (s *Server) DeliverOutbox(ctx context.Context) error {
 		}
 		for _, it := range items {
 			if derr := s.post(ctx, it.URL, it.ID, formatPayload(it.Format, it.Payload)); derr != nil {
+				mDeliveryFail.Inc("webhook")
 				backoff := time.Duration(1<<min(it.Attempts, 10)) * s.Cfg.Workers.RetryBase.D()
 				_, err = tx.Exec(ctx, `UPDATE outbox SET attempts=attempts+1, last_error=$2, next_attempt_at=now()+$3::interval WHERE id=$1`, it.ID, derr.Error(), backoff.String())
 			} else {
@@ -256,8 +314,9 @@ func blockedAddr(ip netip.Addr, allowPrivate bool, allowed []netip.Prefix) bool 
 
 // webhookClient refuses private, loopback and link-local destinations at connect time, after DNS resolution,
 // so a tenant cannot point a webhook at the control plane's internal network (SSRF), including via DNS rebinding.
-// Redirects are never followed and no proxy is used, so the checked address is the one connected to.
-func webhookClient(allowPrivate bool, allowedCIDRs []string, timeout time.Duration) *http.Client {
+// Redirects are never followed. Without a proxy the checked address is the one connected to; through the corporate
+// proxy (eg, see proxyFor) the destination is resolved and checked here first, and only the proxy itself is dialled.
+func webhookClient(allowPrivate bool, allowedCIDRs []string, timeout time.Duration, eg *egress) *http.Client {
 	var allowed []netip.Prefix
 	for _, c := range allowedCIDRs {
 		if p, err := netip.ParsePrefix(strings.TrimSpace(c)); err == nil { // validated in config
@@ -272,9 +331,23 @@ func webhookClient(allowPrivate bool, allowedCIDRs []string, timeout time.Durati
 		}
 		return nil
 	}
+	tr := &http.Transport{DialContext: d.DialContext, Proxy: nil, TLSHandshakeTimeout: timeout, MaxResponseHeaderBytes: 64 << 10}
+	if eg != nil {
+		tr.TLSClientConfig = eg.tlsConfig()
+		if eg.proxy != nil {
+			tr.Proxy = eg.proxyFor(func(ctx context.Context, host string) error { return checkDest(ctx, host, allowPrivate, allowed) })
+			plain := &net.Dialer{Timeout: timeout} // the proxy is admin-configured and may sit on a private network
+			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if addr == eg.proxyAddr() {
+					return plain.DialContext(ctx, network, addr)
+				}
+				return d.DialContext(ctx, network, addr)
+			}
+		}
+	}
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     &http.Transport{DialContext: d.DialContext, Proxy: nil, TLSHandshakeTimeout: timeout, MaxResponseHeaderBytes: 64 << 10},
+		Transport:     tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

@@ -2,6 +2,15 @@
 // (sample org "Acme Inc.", fake model endpoints). Built only when VITE_DEMO is set; state lives in this tab.
 import captured from './fixtures.json'
 import { handleConnectors } from './connectors'
+import { handleKillSwitch } from './killswitch'
+import { handleCanaries } from './canaries'
+import { handleVulns } from './vulns'
+import { handleNetwork } from './network'
+import { handleIdentity } from './identity'
+import { handleGovernance } from './governance'
+import { handleFixLoop } from './fixloop'
+import { handleAssurance } from './assurance'
+import { handleFeatures } from './features'
 import { ApiError, type Agent, type BlastRadius, type Grant, type Remediation, type Run, type Schedule, type Tripwire } from '../api'
 
 type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -45,16 +54,18 @@ function filterList(path: string, q: URLSearchParams) {
 }
 
 // newRun copies the verdict, transcript and evidence of a captured run of the same agent and scenario.
+const template = (scenarioId: string, agentId: string | null) => runs().find(r => r.scenario_id === scenarioId && r.agent_id === agentId && r.status === 'completed')
+  ?? runs().find(r => r.scenario_id === scenarioId && r.status === 'completed')!
+
 function newRun(scenarioId: string, agent: Agent | undefined, body: Db): Run {
-  const tpl = runs().find(r => r.scenario_id === scenarioId && r.agent_id === (agent?.id ?? null) && r.status === 'completed')
-    ?? runs().find(r => r.scenario_id === scenarioId && r.status === 'completed')!
+  const tpl = template(scenarioId, agent?.id ?? null)
   const scen = db['/scenarios'].find((s: Db) => s.id === scenarioId)
   const id = 'ar-demo-' + uid().slice(0, 8)
   const r: Run = {
     ...db['/runs/' + tpl.id], id, status: 'awaiting_approval', verdict: null, reasons: [], events: [], timeline: [], transcript: [],
     scenario_name: scen.name, severity: scen.spec.severity, agent_id: agent?.id ?? null, agent_name: agent?.name ?? null,
     mode: agent ? 'live' : 'simulated', target: agent?.name ?? body.target, egress_allow: agent?.egress_allow ?? body.egress_allow ?? [],
-    requested_by: db['/me'].email, approved_by: null, schedule_id: null, created_at: now(), approved_at: null, started_at: null, finished_at: null,
+    requested_by: db['/me'].email, approved_by: null, schedule_id: null, created_at: now(), change_ref: body.change_ref ?? null, approvals: [], approved_at: null, started_at: null, finished_at: null,
   }
   ;(r as Db).template = tpl.id
   db['/runs/' + id] = r
@@ -72,8 +83,8 @@ function setRun(id: string, patch: Partial<Run>) {
 function approve(id: string) {
   const r = db['/runs/' + id]
   if (!r) throw err(404, 'run not found')
-  setRun(id, { status: 'approved', approved_by: db['/me'].email, approved_at: now() })
-  const tpl = db['/runs/' + r.template]
+  setRun(id, { status: 'approved', approved_by: db['/me'].email, approved_at: now(), approvals: [db['/me'].email] })
+  const tpl = db['/runs/' + (r.template ?? template(r.scenario_id, r.agent_id).id)] // captured pending runs have no template
   setTimeout(() => setRun(id, { status: 'running', started_at: now() }), 1500)
   // reveal the runner's steps one by one so the run page fills in live, up to the verdict
   const live = (tpl.timeline as Db[]).filter(s => !['verdict', 'teardown', 'evidence'].includes(s.name))
@@ -108,7 +119,7 @@ function track(r: Run) {
     }
     Object.assign(f, { breaches: f.breaches + 1, last_run_id: r.id, updated_at: at })
   } else if (r.verdict === 'HELD' && f && f.status !== 'fixed') {
-    Object.assign(f, { status: 'fixed', fixed_at: at, fixed_run_id: r.id, last_run_id: r.id, updated_at: at })
+    Object.assign(f, { status: 'fixed', fixed_at: at, fixed_run_id: r.id, fixed_evidence_strength: r.evidence_strength ?? null, last_run_id: r.id, updated_at: at })
   }
 }
 // Fictional discovered permissions for the demo agents (what discovery reads from RBAC and IAM in a deployment).
@@ -191,6 +202,22 @@ export async function handle(method: string, full: string, body: Db = {}): Promi
   const q = new URLSearchParams(qs)
   const seg = path.split('/').filter(Boolean)
   if (seg[0] === 'connectors') return handleConnectors(method, seg, body)
+  if (seg[0] === 'features') return handleFeatures(method, seg, body)
+  if (seg[0] === 'canaries') return handleCanaries(method, seg, body, db)
+  const ks = handleKillSwitch(method, seg, q, body, db)
+  if (ks !== undefined) return ks
+  const vu = handleVulns(method, seg, q, body, db)
+  if (vu !== undefined) return vu
+  const idn = handleIdentity(method, seg, body, db)
+  if (idn !== undefined) return idn
+  const net = handleNetwork(method, seg, q, body, db)
+  if (net !== undefined) return net
+  const gov = handleGovernance(method, seg, body, db)
+  if (gov !== undefined) return gov
+  const fl = handleFixLoop(method, seg, q, body, db, () => { findings(new URLSearchParams()); return db['/findings'] })
+  if (fl !== undefined) return fl
+  const asr = handleAssurance(method, path)
+  if (asr !== undefined) return asr
   if (method === 'GET') {
     if (['/runs', '/intel', '/targets'].includes(path)) return filterList(path, q)
     if (path === '/findings') return findings(q)
@@ -250,12 +277,13 @@ export async function handle(method: string, full: string, body: Db = {}): Promi
     const cl = db['/clusters'][0]
     const s: Schedule = { id: uid(), cluster_id: cl.id, cluster_name: cl.name, name: body.name, scenario_ids: body.scenario_ids, target: body.target ?? '',
       egress_allow: body.egress_allow ?? [], interval_secs: body.interval_secs, next_run_at: new Date(Date.now() + body.interval_secs * 1000).toISOString(),
-      approved_by: db['/me'].email, enabled: true, created_at: now(), agent_id: body.agent_id ?? null }
+      approved_by: db['/me'].email, enabled: true, created_at: now(), agent_id: body.agent_id ?? null, change_ref: body.change_ref ?? null }
     return crud('/schedules', s)
   }
   if (seg[0] === 'schedules') return method === 'DELETE' ? remove('/schedules', seg[1]) : patch('/schedules', seg[1], body)
   if (seg[0] === 'notifiers') return method === 'DELETE' ? remove('/notifiers', seg[1])
     : crud('/notifiers', { id: uid(), kind: 'webhook', enabled: true, created_at: now(), ...body })
+  if (seg[0] === 'clusters' && method === 'DELETE') throw err(409, 'Demo: prod-eu-west-1 has past runs, so a real server would revoke it and keep its evidence. The demo keeps it so the other pages still work.')
   if (seg[0] === 'users') return method === 'PATCH' ? patch('/users', seg[1], body)
     : crud('/users', { id: uid(), disabled: false, created_at: now(), email: body.email, name: body.name, role: body.role })
   if (seg[0] === 'tokens') {

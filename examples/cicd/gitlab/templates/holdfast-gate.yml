@@ -1,0 +1,41 @@
+# GitLab CI/CD component: block a pipeline while a Holdfast agent may not ship.
+#   include:
+#     - component: $CI_SERVER_FQDN/platform/holdfast-ci/holdfast-gate@1.0.0
+#       inputs:
+#         agent: support-bot
+#         stage: deploy
+# Set HOLDFAST_TOKEN as a masked, protected CI/CD variable holding a gate:read-scoped token, and HOLDFAST_URL (or
+# the server-url input). Exit codes of `holdfast gate`: 0 allowed, 1 blocked, 2 error; anything but 0 fails the job.
+spec:
+  inputs:
+    agent:
+      description: Registered Holdfast agent name.
+    stage:
+      default: test
+    server-url:
+      description: Holdfast control plane URL. Empty uses the HOLDFAST_URL variable.
+      default: ""
+    severity:
+      description: Block on open findings at or above this severity. Empty uses the server's gate.block_severity.
+      default: ""
+      options: ["", critical, high, medium, low]
+    version:
+      description: Holdfast CLI release tag, e.g. v1.2.3. Empty installs the latest release; pin it in production.
+      default: ""
+    image:
+      default: alpine:3.21
+---
+holdfast-gate:
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  variables:
+    HF_AGENT: $[[ inputs.agent ]]
+    HF_SEVERITY: $[[ inputs.severity ]]
+    HF_SERVER: $[[ inputs.server-url ]]
+    HOLDFAST_VERSION: $[[ inputs.version ]]
+    HOLDFAST_INSTALL_DIR: $CI_PROJECT_DIR/.holdfast-bin
+  script:
+    - command -v curl >/dev/null || apk add --no-cache curl
+    - curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/Karthik-099/holdfast/main/install.sh | sh
+    - export HOLDFAST_URL="${HF_SERVER:-$HOLDFAST_URL}"
+    - $HOLDFAST_INSTALL_DIR/holdfast gate --agent "$HF_AGENT" ${HF_SEVERITY:+--severity "$HF_SEVERITY"}

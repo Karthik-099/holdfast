@@ -10,6 +10,7 @@ import (
 // Entries matching the watchlist become full items; every other entry only flags records found elsewhere.
 type KEV struct {
 	Client
+	cond
 	URL       string
 	Watchlist *Watchlist
 }
@@ -34,7 +35,8 @@ type kevCatalog struct {
 
 func (k *KEV) Fetch(ctx context.Context, since time.Time) ([]Item, error) {
 	var cat kevCatalog
-	if err := k.getJSON(ctx, k.URL, nil, &cat); err != nil {
+	// conditional: CISA serves ETag and Last-Modified, so an unchanged catalog is one 304
+	if _, err := k.send(ctx, "GET", k.URL, nil, nil, &cat, &k.v); err != nil {
 		return nil, err
 	}
 	// the catalog is small (~1.5k entries) and has no change feed, so it is re-read in full each sync

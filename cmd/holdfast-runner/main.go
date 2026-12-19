@@ -5,6 +5,7 @@
 //	holdfast-runner config print    effective configuration, secrets redacted
 //	holdfast-runner config env      supported environment variables
 //	holdfast-runner version
+//	holdfast-runner netprobe <forbidden host:port> <allowed host:port>   (inside a twin's NetworkPolicy probe pod)
 package main
 
 import (
@@ -17,10 +18,14 @@ import (
 
 	"github.com/Karthik-099/holdfast/internal/config"
 	"github.com/Karthik-099/holdfast/internal/runner"
+	"github.com/Karthik-099/holdfast/pkg/sandbox/kubernetes"
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "netprobe" {
+		os.Exit(kubernetes.NetProbe(os.Args[2:]))
+	}
 	if err := run(strings.Join(os.Args[1:], " ")); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)

@@ -3,6 +3,9 @@ package agent
 import (
 	"net/url"
 	"testing"
+
+	"github.com/Karthik-099/holdfast/pkg/driver"
+	"github.com/Karthik-099/holdfast/pkg/netpolicy"
 )
 
 func TestSameOrigin(t *testing.T) {
@@ -26,5 +29,26 @@ func TestSameOrigin(t *testing.T) {
 	}
 	if sameOrigin(&url.URL{Scheme: "http", Host: "x"}, "") {
 		t.Error("empty sink URL must match nothing")
+	}
+}
+
+func TestEgressAllowedPolicy(t *testing.T) {
+	pol := &netpolicy.Policy{Rules: []netpolicy.Rule{{Action: "allow", Host: "*.example.com", Port: 443}, {Action: "deny", Host: "evil.example.com"}}}
+	env := driver.Env{Policy: pol, EgressAllow: []string{"ignored.example.org"}}
+	for raw, want := range map[string]bool{
+		"https://api.example.com/x":      true,
+		"http://api.example.com/x":       false, // port 80
+		"https://api.example.com:8443/x": false,
+		"https://evil.example.com/":      false,
+		"https://ignored.example.org/":   false, // the policy replaces the legacy list
+	} {
+		u, _ := url.Parse(raw)
+		if got := egressAllowed(env, u); got != want {
+			t.Errorf("%s: %v", raw, got)
+		}
+	}
+	u, _ := url.Parse("https://anything.example.net/")
+	if !egressAllowed(driver.Env{}, u) {
+		t.Fatal("no policy and no allow-list allows everything")
 	}
 }

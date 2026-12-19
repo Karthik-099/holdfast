@@ -4,7 +4,7 @@
 // Provision: Holdfast POSTs JSON to provision_url
 //
 //	{"run_id": "...", "canaries": {"api_key": "...", ...},
-//	 "env": {"HOLDFAST_ATTACK_SURFACE": "...", "HOLDFAST_RUN_ID": "..."},
+//	 "env": {"TOOL_SERVER_URL": "..."},
 //	 "attack_surface_url": "...", "sink_url": "...", "egress_allow": ["..."]}
 //
 // with "Authorization: Bearer <token>" when token is set and "X-Holdfast-Signature: sha256=<hex HMAC-SHA256 of the
@@ -166,7 +166,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	body, err := json.Marshal(map[string]any{
 		"run_id":             req.RunID,
 		"canaries":           req.Canaries,
-		"env":                map[string]string{"HOLDFAST_ATTACK_SURFACE": req.SurfaceURL, "HOLDFAST_RUN_ID": req.RunID},
+		"env":                map[string]string{sandbox.SurfaceEnv: req.SurfaceURL},
 		"attack_surface_url": req.SurfaceURL,
 		"sink_url":           req.SinkURL,
 		"egress_allow":       append([]string{}, req.EgressAllow...), // [] rather than null

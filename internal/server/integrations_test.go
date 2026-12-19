@@ -161,14 +161,22 @@ func TestIntegrationTasks(t *testing.T) {
 		t.Fatalf("re-enqueued a pending discovery: %d", n)
 	}
 
-	// without an encryption key, secret fields are refused rather than stored in the clear
-	box := s.box
-	s.box = nil
+	// without an encryption key, secret fields are refused rather than stored in the clear. A second server on the
+	// same database: flipping s.box under the running runner's lease would race.
+	nokeyCfg := *cfg
+	nokeyCfg.Secrets.EncryptionKey = ""
+	nk, err := New(d, log, &nokeyCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nts := httptest.NewServer(nk.Handler())
+	defer nts.Close()
+	nkAdmin := newClient(t, nts.URL)
+	nkAdmin.login("admin@acme.test", adminPW)
 	req["name"] = "nokey"
-	if code := admin.do("POST", "/api/v1/integrations", req, nil); code != 400 {
+	if code := nkAdmin.do("POST", "/api/v1/integrations", req, nil); code != 400 {
 		t.Fatalf("secret stored without key: %d", code)
 	}
-	s.box = box
 
 	viewer := newClient(t, ts.URL)
 	admin.must("POST", "/api/v1/users", map[string]string{"email": "v@acme.test", "name": "V", "password": adminPW, "role": "viewer"}, nil)

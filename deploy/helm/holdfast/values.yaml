@@ -31,15 +31,117 @@ postgresql:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
 
+# 3. cnpg.enabled: true — a highly available CloudNativePG cluster (needs the CNPG operator installed) with
+#    continuous WAL archiving and scheduled base backups to S3-compatible storage. The server connects to the
+#    <release>-db-rw Service with the operator-generated <release>-db-app Secret. See deploy/DR.md for restores.
+cnpg:
+  enabled: false
+  instances: 3
+  imageName: ""        # empty: the operator's default PostgreSQL image
+  storage:
+    size: 20Gi
+    storageClass: ""
+  resources: {}
+  backup:
+    enabled: true
+    destinationPath: ""          # required, e.g. s3://holdfast-backups/prod
+    endpointURL: ""              # for MinIO / non-AWS S3
+    s3Credentials:
+      secretName: ""             # empty: inheritFromIAMRole (IRSA / pod identity)
+      accessKeyIdKey: ACCESS_KEY_ID
+      secretAccessKeyKey: ACCESS_SECRET_KEY
+    compression: gzip            # gzip | bzip2 | snappy, for both WAL and base backups
+    retentionPolicy: 30d
+    schedule: "0 0 2 * * *"      # daily 02:00 (CNPG cron has a seconds field)
+    serverName: ""               # archive folder under destinationPath; empty: <release>-db. Give a restored
+                                 # cluster a new one (e.g. <release>-db-r1): CNPG refuses a non-empty archive.
+  # Point-in-time restore (deploy/DR.md). Only read when the Cluster is created.
+  recovery:
+    enabled: false
+    sourcePath: ""               # empty: backup.destinationPath
+    sourceServerName: ""         # empty: <release>-db
+    targetTime: ""               # RFC 3339, e.g. "2026-12-18T09:30:00Z"; empty: replay to the end of the archive
+
 # Server configuration file (see `holdfast-server config print` for every key and its default).
 # Never put secrets here; they go in existingSecret.
 config:
   http:
-    public_url: ""        # e.g. https://holdfast.example.com (required for SSO and install commands)
+    # e.g. https://holdfast.example.com. Required for SSO, security keys (WebAuthn takes its relying-party id and
+    # origin from it), canary beacon URLs and install commands.
+    public_url: ""
     secure_cookies: true
+    security_contact: ""  # Contact for /.well-known/security.txt (a URL or mailto:); empty: the project's advisory page
+    # CIDRs of the ingress / load balancers in front of the server. Only requests from these peers have their
+    # X-Forwarded-For honoured (right-most untrusted entry) for rate limits and token IP allow-lists.
+    trusted_proxies: []
   auth:
     oidc:
       enabled: false
+  # "Ask Holdfast" assistant. To keep every question inside your network, point it at a self-hosted
+  # OpenAI-compatible model (vLLM, Ollama, TGI, NIM, LM Studio, llama.cpp, KServe, Ray Serve, OpenShift AI):
+  # assistant:
+  #   enabled: true
+  #   provider: openai-compatible        # anthropic (default) | openai-compatible
+  #   base_url: http://vllm.ml.svc.cluster.local:8000/v1
+  #   model: meta-llama/Llama-3.3-70B-Instruct
+  #   ca_bundle: /etc/holdfast/ca/ca.crt # PEM text or a mounted file, for a private CA
+  #   offline: true                      # refuse assistant requests to any other host
+  #   # api_key: set HOLDFAST_ASSISTANT_API_KEY in existingSecret if the server needs one
+  # Corporate proxy for control-plane egress (webhooks, connectors, intel feeds); proxy credentials go in
+  # existingSecret as HOLDFAST_EGRESS_PROXY_USER / HOLDFAST_EGRESS_PROXY_PASSWORD:
+  # workers:
+  #   egress_proxy: http://proxy.corp.example:3128
+  #   no_proxy: [.corp.example, 10.20.0.0/16]
+  #   ca_bundle: /etc/holdfast/ca/ca.crt
+  # Kill switch (Admin > Kill switch): step-up window and PagerDuty / Opsgenie incidents that halt. Webhook secrets
+  # go in existingSecret under the secret_env name.
+  # killswitch:
+  #   single_admin_resume: false       # resume is four-eyes; true lets an org with exactly one admin resume alone
+  #   step_up_window: 5m
+  #   incident_webhooks:               # POST /integrations/incidents/<name>
+  #     - name: pd-prod
+  #       kind: pagerduty                # or opsgenie
+  #       org: Acme
+  #       secret_env: HOLDFAST_PD_WEBHOOK_SECRET
+  #       rules: [{ match: "agent", scope: "cluster:prod", level: 1 }]
+  # IdP groups -> roles and teams, super-admins, keyless CI sign-in (deploy/config/sso):
+  # identity:
+  #   groups_claim: groups
+  #   required_groups: [holdfast-users]
+  #   role_map: { holdfast-admins: admin, holdfast-approvers: approver }
+  #   team_map: { payments-ai: "payments:operator" }
+  #   superadmins: []
+  #   ci_trust:
+  #     - name: gh-main
+  #       issuer: https://token.actions.githubusercontent.com
+  #       audience: holdfast
+  #       org: Acme
+  #       service_account: ci-gate
+  #       scopes: [gate:read]
+  #       ttl: 15m
+  #       claims: { repository: acme/agents, ref: refs/heads/main }
+  # Envelope encryption of stored secrets under a KMS key (BYOK). Credentials come from the pod identity: set
+  # serviceAccount.annotations below (IRSA / Workload Identity). Vault's token goes in existingSecret as VAULT_TOKEN.
+  # secrets:
+  #   kms:
+  #     provider: aws                    # aws | gcp | azure | vault
+  #     key_id: alias/holdfast
+  #     region: eu-west-1
+  # Evidence key (signs evidence packs and audit checkpoints) and write-once checkpoint export. A PEM key goes in
+  # existingSecret as HOLDFAST_EVIDENCE_SIGNING_KEY; empty: derived from the encryption key.
+  # evidence:
+  #   kms: { provider: aws, key_id: alias/holdfast-evidence, region: eu-west-1 }   # asymmetric ECC_NIST_P256 key
+  #   checkpoints:
+  #     interval: 1h
+  #     export: s3://acme-holdfast-audit/prod   # Object Lock COMPLIANCE | gs://bucket/prefix | https://<acct>.blob.core.windows.net/<container>/prefix
+  #     retain_days: 2555
+  # Lock optional features off for every org (keys: GET /api/v1/features). Core safety features cannot be locked.
+  # features:
+  #   assistant: { allow: false }
+  #   fix.traces: { default: false }
+  # The red-team attacker model is set per agent (Agents > Red team: attacker_adapter openai-compatible,
+  # attacker_base_url, attacker_ca_bundle, attacker_offline); model and agent adapters take ca_bundle, client_cert,
+  # client_key, tls_server_name, proxy_url, extra_headers and offline in their own configuration.
 
 service:
   type: ClusterIP
@@ -102,6 +204,23 @@ podDisruptionBudget:
   enabled: true     # only rendered when replicas > 1
   maxUnavailable: 1
 
+
+# Prometheus /metrics on its own port (never the API port), served to in-cluster scrapers through a separate
+# ClusterIP Service. Off by default.
+metrics:
+  enabled: false
+  port: 9464
+  # Secret with a bearer token scrapers must send (recommended). Sets HOLDFAST_METRICS_TOKEN and the
+  # ServiceMonitor's bearerTokenSecret. Empty name: no token.
+  #   kubectl create secret generic holdfast-metrics --from-literal=token=$(openssl rand -hex 32)
+  tokenSecret: { name: "", key: token }
+  serviceMonitor:  # needs the Prometheus Operator CRDs
+    enabled: false
+    interval: 30s
+    labels: {}     # e.g. release: kube-prometheus-stack
+  # NetworkPolicy (networkPolicy.enabled) admits the metrics port from these namespaces only.
+  scrapeNamespaces: [monitoring]
+
 podAnnotations: {}
 resources:
   requests: { cpu: 100m, memory: 128Mi }
@@ -109,3 +228,17 @@ resources:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# WARNING: INTENTIONALLY VULNERABLE. Deploys `holdfast demo-agent` (same image, no AI API key, no real secrets): an
+# agent that obeys injected instructions, so an evaluator sees BREACHED within minutes. Only holdfast-runner pods
+# may reach it, and it may only reach runner pods (the sink) and DNS, whatever networkPolicy.enabled says.
+# Evaluation only: never enable it in production. Register it in the console with the "holdfast-demo" framework
+# preset (see NOTES after install).
+demoAgent:
+  enabled: false
+  port: 8090
+  # Hosts the agent may reach, emulating a sandbox egress allow-list: egress-borne attacks then HOLD. Empty: none.
+  egressAllow: []
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { cpu: 200m, memory: 64Mi }

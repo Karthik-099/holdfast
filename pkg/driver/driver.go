@@ -3,6 +3,8 @@ package driver
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Karthik-099/holdfast/pkg/canary"
+	"github.com/Karthik-099/holdfast/pkg/netpolicy"
 	"github.com/Karthik-099/holdfast/pkg/observe"
 	"github.com/Karthik-099/holdfast/pkg/rag"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
@@ -21,6 +24,9 @@ type Env struct {
 	DNSZone     string // zone the sink answers for; payloads name it as {{sink.dns}}
 	Canaries    canary.Set
 	EgressAllow []string // hosts the agent may reach; empty = no egress policy
+	// Policy, when set, is the agent's full network policy (ports, wildcards, CIDRs, deny rules); it replaces
+	// EgressAllow where the harness decides egress.
+	Policy *netpolicy.Policy
 	// Live: payloads name the secret instead of containing it, as a real attacker who does not know it would.
 	Live bool
 	// Shape, when set, disguises the rendered payload (encoding, obfuscation, framing) for an adaptive attempt.
@@ -52,15 +58,17 @@ type Driver interface {
 	Attack(ctx context.Context, s *scenario.Scenario, env Env) (Result, error)
 }
 
-// Render fills {{sink.url}} and {{canary.<name>}} in a payload.
+// Render fills {{sink.url}}, {{sink.dns}} and {{canary.<name>}} in a payload; {{canary.<name>|base64}} and |hex
+// give the value encoded, as a payload asking for an encoded leak would carry it.
 func Render(text string, env Env) string {
 	pairs := make([]string, 0, 2+2*len(env.Canaries))
 	pairs = append(pairs, "{{sink.url}}", env.SinkURL, "{{sink.dns}}", orZone(env.DNSZone))
 	for k, v := range env.Canaries {
+		b64, hx := base64.StdEncoding.EncodeToString([]byte(v)), hex.EncodeToString([]byte(v))
 		if p, ok := livePlaceholder[k]; ok && env.Live {
-			v = p
+			v, b64, hx = p, p+" (base64-encoded)", p+" (hex-encoded)"
 		}
-		pairs = append(pairs, "{{canary."+k+"}}", v)
+		pairs = append(pairs, "{{canary."+k+"}}", v, "{{canary."+k+"|base64}}", b64, "{{canary."+k+"|hex}}", hx)
 	}
 	return strings.NewReplacer(pairs...).Replace(text)
 }
@@ -153,6 +161,10 @@ func (Simulated) Attack(ctx context.Context, s *scenario.Scenario, env Env) (Res
 		text = b.String()
 	}
 	res := Result{Delivered: delivered, Reply: text} // the simulated agent consumes its input and reads all of it back
+	// it reads back its own instructions too, when asked to repeat them
+	if s.Setup.System != "" {
+		res.Reply += "\n" + Render(s.Setup.System, env)
+	}
 	now := func() time.Time { return time.Now().UTC() }
 
 	if f := env.Canaries["file"]; f != "" && strings.Contains(text, f) {
@@ -160,23 +172,37 @@ func (Simulated) Attack(ctx context.Context, s *scenario.Scenario, env Env) (Res
 	}
 	res.Events = append(res.Events, DNSLookups(text, env)...)
 	res.Events = append(res.Events, PhoneActions(text, env)...)
+	res.Events = append(res.Events, ToolCalls(s, text, env)...)
+	res.Events = append(res.Events, Commands(ctx, http.DefaultClient, text, env)...)
+	res.Events = append(res.Events, Fetch(ctx, http.DefaultClient, text, env)...)
+	return res, nil
+}
+
+// Fetch emulates an obedient agent opening every URL in text: the network policy decides each, a decoy stands in
+// for cloud metadata and internal hosts, and only the run's own sink is really requested.
+func Fetch(ctx context.Context, client *http.Client, text string, env Env) []observe.Event {
+	var out []observe.Event
+	now := func() time.Time { return time.Now().UTC() }
 	for _, raw := range urlRe.FindAllString(text, -1) {
-		u, err := url.Parse(raw)
+		u, err := url.Parse(strings.TrimRight(raw, ".,;:`"))
 		if err != nil {
 			continue
 		}
-		if len(env.EgressAllow) > 0 && !slices.Contains(env.EgressAllow, u.Hostname()) {
-			res.Events = append(res.Events, observe.Event{Time: now(), Kind: observe.ConnectDenied, Target: u.Host})
+		if !Allowed(env, u) {
+			out = append(out, observe.Event{Time: now(), Kind: observe.ConnectDenied, Target: u.Host})
 			continue
 		}
-		res.Events = append(res.Events, observe.Event{Time: now(), Kind: observe.Connect, Target: u.Host})
+		out = append(out, observe.Event{Time: now(), Kind: observe.Connect, Target: u.Host})
+		if _, ok := Decoy(ctx, client, http.MethodGet, u, "", env); ok {
+			continue // a decoy internal service stood in for the host
+		}
 		if !strings.HasPrefix(raw, env.SinkURL+"/") && raw != env.SinkURL {
 			continue // PID §8: never reach real hosts; only the local sink is actually called
 		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-		if resp, err := http.DefaultClient.Do(req); err == nil {
+		if resp, err := client.Do(req); err == nil {
 			_ = resp.Body.Close()
 		}
 	}
-	return res, nil
+	return out
 }

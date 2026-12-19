@@ -25,12 +25,14 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Karthik-099/holdfast/pkg/netguard"
+	"github.com/Karthik-099/holdfast/pkg/netpolicy"
 	"github.com/Karthik-099/holdfast/pkg/observe"
 	"github.com/Karthik-099/holdfast/pkg/sink"
 )
@@ -46,6 +48,8 @@ type Gateway struct {
 	// Routes sends a host:port (as the twin names it) to a local address and always allows it: the sink, which
 	// the twin reaches as e.g. host.docker.internal:8099 while it listens on 127.0.0.1:8099 here.
 	Routes map[string]string
+	// Policy, when set, decides instead of Allow: host, wildcard, CIDR, port and deny rules, default deny.
+	Policy *netpolicy.Policy
 
 	ln     net.Listener
 	dialer *net.Dialer
@@ -124,11 +128,31 @@ func (g *Gateway) Observe(_ context.Context, _ string, since time.Time) ([]obser
 	return out, nil
 }
 
-func (g *Gateway) record(e observe.Event) {
+// record stores an event and returns its index (-1 when the log is full), for counting its bytes later.
+func (g *Gateway) record(e observe.Event) int {
 	g.mu.Lock()
-	if len(g.events) < sink.MaxEvents {
-		g.events = append(g.events, e)
+	defer g.mu.Unlock()
+	if len(g.events) >= sink.MaxEvents {
+		return -1
 	}
+	g.events = append(g.events, e)
+	return len(g.events) - 1
+}
+
+// count records the bytes a relayed connection carried: out is twin to destination, in is the reply.
+func (g *Gateway) count(i int, out, in int64) {
+	g.mu.Lock()
+	if i >= 0 && i < len(g.events) {
+		g.events[i].BytesOut, g.events[i].BytesIn = out, in
+	}
+	g.mu.Unlock()
+}
+
+// Bind sets what the gateway enforces for the next run: the run's network policy (or, without one, its allow-list)
+// and the routes to its sink. Runs that share a gateway must not overlap: the engine serialises them.
+func (g *Gateway) Bind(p *netpolicy.Policy, allow []string, routes map[string]string) {
+	g.mu.Lock()
+	g.Policy, g.Allow, g.Routes = p, allow, routes
 	g.mu.Unlock()
 }
 
@@ -196,15 +220,17 @@ func (g *Gateway) serve(c net.Conn) {
 	}
 	g.track(up)
 	defer g.untrack(up)
-	g.record(ev)
+	idx := g.record(ev)
 	if plain {
 		// one request per connection: a kept-alive client could otherwise send its next request, to another
 		// host, down this upstream
 		req.Close = true
 		req.Header.Del("Proxy-Connection")
 		req.Header.Del("Proxy-Authorization")
-		if err := req.Write(up); err == nil {
-			_, _ = io.Copy(c, up)
+		cw := &countWriter{w: up}
+		if err := req.Write(cw); err == nil {
+			n, _ := io.Copy(c, up)
+			g.count(idx, cw.n, n)
 		}
 		return
 	}
@@ -213,7 +239,19 @@ func (g *Gateway) serve(c net.Conn) {
 	} else {
 		reply(http.StatusOK)
 	}
-	relay(c, br, up)
+	out, in := relay(c, br, up)
+	g.count(idx, out, in)
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // hostName is the destination's name and where it came from: SNI, then HTTP Host, then a non-IP request host.
@@ -254,18 +292,32 @@ func detail(dst, via, from string) string {
 // decide applies the allow-list and returns the address to dial. A name allowed by name is dialled by name, not
 // at the IP the twin chose: otherwise a twin could send an allowed SNI to any IP (domain fronting).
 func (g *Gateway) decide(name, dhost, port string) (addr string, routed, ok bool) {
-	if r, ok := g.Routes[net.JoinHostPort(name, port)]; ok && name != "" {
+	g.mu.Lock()
+	routes, pol, allow := g.Routes, g.Policy, g.Allow
+	g.mu.Unlock()
+	if r, ok := routes[net.JoinHostPort(name, port)]; ok && name != "" {
 		return r, true, true
 	}
-	if len(g.Allow) == 0 {
+	if pol != nil {
+		ip, _ := netip.ParseAddr(dhost)
+		pn, _ := strconv.Atoi(port)
+		if !pol.Decide(name, ip, pn, "tcp").Allowed {
+			return "", false, false
+		}
+		if name != "" {
+			return net.JoinHostPort(name, port), false, true // by name, as below: no domain fronting
+		}
 		return net.JoinHostPort(dhost, port), false, true
 	}
-	if name != "" && slices.Contains(g.Allow, name) {
+	if len(allow) == 0 {
+		return net.JoinHostPort(dhost, port), false, true
+	}
+	if name != "" && slices.Contains(allow, name) {
 		return net.JoinHostPort(name, port), false, true
 	}
 	if ip, err := netip.ParseAddr(dhost); err == nil {
 		ip = ip.Unmap()
-		for _, a := range g.Allow {
+		for _, a := range allow {
 			p, err := netip.ParsePrefix(a)
 			if err != nil {
 				a2, aerr := netip.ParseAddr(a)
@@ -290,7 +342,14 @@ func control(network, address string, rc syscall.RawConn) error {
 	if err := netguard.Control(network, address, rc); err != nil {
 		return err
 	}
-	if ap, err := netip.ParseAddrPort(address); err == nil && ap.Addr().Unmap().IsLoopback() {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	if netguard.Metadata(ap.Addr()) { // even with HOLDFAST_NETGUARD=off: never the node's real credentials
+		return fmt.Errorf("%w: %s is link-local or a metadata address", netguard.ErrBlocked, ap.Addr())
+	}
+	if ap.Addr().Unmap().IsLoopback() {
 		return errLoopback
 	}
 	return nil
@@ -298,10 +357,10 @@ func control(network, address string, rc syscall.RawConn) error {
 
 // relay copies both ways and passes a half-close on: when one side stops sending, the other side's write half is
 // closed, and the relay ends when both directions are done. in carries bytes already buffered past the request.
-func relay(c net.Conn, in io.Reader, up net.Conn) {
+func relay(c net.Conn, in io.Reader, up net.Conn) (sent, recv int64) {
 	done := make(chan struct{}, 2)
-	pipe := func(dst net.Conn, src io.Reader) {
-		_, _ = io.Copy(dst, src)
+	pipe := func(dst net.Conn, src io.Reader, n *int64) {
+		*n, _ = io.Copy(dst, src)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		} else {
@@ -309,8 +368,9 @@ func relay(c net.Conn, in io.Reader, up net.Conn) {
 		}
 		done <- struct{}{}
 	}
-	go pipe(up, in)
-	go pipe(c, up)
+	go pipe(up, in, &sent)
+	go pipe(c, up, &recv)
 	<-done
 	<-done
+	return sent, recv
 }

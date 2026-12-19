@@ -12,6 +12,7 @@ var sealedColumns = []struct{ table, column, adPrefix string }{
 	{"agents", "secrets", ""},
 	{"connectors", "secrets", "connector:"},
 	{"live_canaries", "sealed", ""},
+	{"run_canaries", "sealed", runCanaryAD},
 }
 
 // RewrapSecrets re-encrypts every stored secret not yet sealed under the primary key (after a key rotation, or

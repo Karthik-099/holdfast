@@ -284,8 +284,8 @@ func (s *Server) verifyEvidence(_ context.Context, raw json.RawMessage) (string,
 		return "", err
 	}
 	var env evidence.Envelope
-	if err := json.Unmarshal(b, &env); err != nil {
-		return "", err
+	if json.Unmarshal(b, &env) != nil {
+		return "", errors.New("not a DSSE envelope") // the parser's message would quote the file's bytes back to the model
 	}
 	st, err := evidence.Verify(&env, pub)
 	if err != nil {

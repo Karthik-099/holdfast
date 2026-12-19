@@ -14,6 +14,7 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
   const [egress, setEgress] = useState('')
   const agents = useApi(() => api.get<Agent[]>('/agents'))
   const [agentId, setAgentId] = useState('')
+  const [changeRef, setChangeRef] = useState('')
   const { busy, error, run } = useAction()
   const enrolled = clusters.data?.filter(c => c.enrolled) ?? []
   const clusterId = cluster || enrolled[0]?.id || ''
@@ -21,9 +22,10 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
   const toggle = (id: string) => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const res = await run(() => api.post<{ run_ids: string[] }>('/runs', agentId ? { agent_id: agentId, scenario_ids: picked } : {
+    const cr = changeRef.trim() ? { change_ref: changeRef.trim() } : {}
+    const res = await run(() => api.post<{ run_ids: string[] }>('/runs', agentId ? { agent_id: agentId, scenario_ids: picked, ...cr } : {
       cluster_id: clusterId, scenario_ids: picked, target,
-      egress_allow: egress.split(',').map(s => s.trim()).filter(Boolean),
+      egress_allow: egress.split(',').map(s => s.trim()).filter(Boolean), ...cr,
     }))
     if (res) nav(res.run_ids.length === 1 ? `/runs/${res.run_ids[0]}` : '/approvals')
   }
@@ -70,6 +72,10 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
             ))}
           </div>
         </fieldset>
+        <label className="field">Change reference (optional)
+          <input value={changeRef} onChange={e => setChangeRef(e.target.value)} maxLength={100} placeholder="CHG0031337" />
+          <span className="help">A ServiceNow change or ticket number. Required by your org for some environments; checked at approval.</span>
+        </label>
         <div className="alert info">Runs only target a twin of the agent with canary secrets, and start only after an approver signs off.</div>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" onClick={onClose}>Cancel</button>

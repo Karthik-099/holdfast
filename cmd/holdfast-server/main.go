@@ -2,6 +2,7 @@
 //
 //	holdfast-server [serve]          run migrations, then serve the API, UI and background workers
 //	holdfast-server migrate          apply database migrations and exit (Kubernetes Job / init container)
+//	holdfast-server migrate --dry-run  list pending migrations (name + SHA-256) without applying them
 //	holdfast-server intel sync       fetch every threat intel source now and exit
 //	holdfast-server config print     show the effective configuration, secrets redacted
 //	holdfast-server config env       list every supported environment variable
@@ -57,7 +58,7 @@ func run(args []string) error {
 	case "config print":
 		fmt.Print(config.Redacted(cfg))
 		return nil
-	case "migrate", "serve", "intel sync":
+	case "migrate", "migrate --dry-run", "serve", "intel sync":
 	default:
 		return fmt.Errorf("unknown command %q (try: serve, migrate, config print|env|validate, version)", strings.Join(args, " "))
 	}
@@ -70,6 +71,17 @@ func run(args []string) error {
 		return err
 	}
 	defer d.Close()
+	if len(args) == 2 && args[1] == "--dry-run" {
+		pending, err := d.Pending(ctx)
+		if err != nil {
+			return err
+		}
+		for _, m := range pending {
+			fmt.Printf("%s  %s\n", m.Checksum, m.Name)
+		}
+		fmt.Printf("%d pending migration(s); nothing applied\n", len(pending))
+		return nil
+	}
 	if err := d.Migrate(ctx); err != nil {
 		return err
 	}

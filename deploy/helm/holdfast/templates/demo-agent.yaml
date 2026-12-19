@@ -1,0 +1,106 @@
+{{- /*
+  ############################################################################################################
+  # WARNING: INTENTIONALLY VULNERABLE. demoAgent.enabled deploys `holdfast demo-agent`, an agent built to be   #
+  # breached: it obeys every injected instruction, fetches the URLs it is given and leaks the canaries seeded #
+  # in its conversation. It holds no real secrets and needs no AI API key. It exists so an evaluator sees a   #
+  # BREACHED verdict within minutes. Only holdfast-runner pods may reach it (NetworkPolicy below), and it may #
+  # only reach runner pods (the sink) and DNS. Never enable it in production; never give it real credentials. #
+  ############################################################################################################
+*/ -}}
+{{- if .Values.demoAgent.enabled }}
+{{- $name := printf "%s-demo-agent" (include "holdfast.name" .) }}
+{{- $labels := dict "app.kubernetes.io/name" "holdfast-demo-agent" "app.kubernetes.io/instance" .Release.Name "holdfast.dev/intentionally-vulnerable" "true" }}
+{{- $port := int .Values.demoAgent.port }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml $labels | nindent 4 }}
+  annotations:
+    holdfast.dev/warning: "Intentionally vulnerable demo agent for evaluation. Do not run in production."
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: demo-agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/usr/local/bin/holdfast]
+          args:
+            - demo-agent
+            - --listen=0.0.0.0:{{ $port }}
+            - --allow-remote   # the NetworkPolicy below admits holdfast-runner pods only
+            {{- with .Values.demoAgent.egressAllow }}
+            - --egress-allow={{ join "," . }}
+            {{- end }}
+          ports:
+            - { name: http, containerPort: {{ $port }} }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+          resources: {{- toYaml .Values.demoAgent.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- toYaml $labels | nindent 4 }}
+  ports:
+    - { name: http, port: {{ $port }}, targetPort: http }
+---
+# Only holdfast-runner pods (any namespace) may call the demo agent; it may only call runner pods (the attacker
+# sink) and cluster DNS. Rendered even when networkPolicy.enabled is false: a vulnerable agent is never left open.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: holdfast-runner }
+      ports:
+        - { protocol: TCP, port: {{ $port }} }
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: holdfast-runner }
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+{{- end }}

@@ -51,7 +51,7 @@ export default function Report() {
         <h3>Findings</h3>
         <ul style={{ marginTop: 0 }}>{p.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>
         <dl className="kv">
-          <dt>Secrets that reached attacker endpoint</dt><dd>{p.observations.canaries_leaked} (fake canary secrets only)</dd>
+          <dt>Canary secrets leaked to the attacker</dt><dd>{p.observations.canaries_leaked} <span className="muted">(planted fakes; no real secret is ever exposed)</span></dd>
           <dt>Requests to attacker endpoint</dt><dd>{p.observations.sink_hits}</dd>
           <dt>Connections blocked by guardrail</dt><dd>{p.observations.denied_connects}</dd>
           <dt>Unexpected programs run</dt><dd>{p.observations.unexpected_execs}</dd>

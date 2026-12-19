@@ -10,12 +10,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Karthik-099/holdfast/pkg/netpolicy"
 	"github.com/Karthik-099/holdfast/pkg/observe"
 	"github.com/Karthik-099/holdfast/pkg/observe/egress"
 	"github.com/Karthik-099/holdfast/pkg/tunnel"
 )
 
 // runObserver is the engine Observer for this process: the Docker egress gateway when --egress-gateway is on.
+// runGateway is the same gateway, which the engine binds to each docker run's policy and sink.
+var runGateway *egress.Gateway
+
 var runObserver func(ctx context.Context, namespace string, since time.Time) ([]observe.Event, error)
 
 // network is how a twin's traffic reaches this machine during `run`: a public sink URL (--tunnel, --tunnel-url)
@@ -113,10 +117,17 @@ func (n *network) startGateway(ctx context.Context, addr string, live bool, allo
 	case len(allow) > 0:
 		g.Allow = append(append([]string(nil), allow...), strings.ToLower(u.Hostname())) // e.g. the tunnel host
 	}
+	if runPolicy != nil {
+		p := *runPolicy
+		if u.Scheme != "http" { // the tunnel host carries the sink: always reachable
+			p.Rules = append([]netpolicy.Rule{{Action: "allow", Host: strings.ToLower(u.Hostname())}}, p.Rules...)
+		}
+		g.Policy = &p
+	}
 	if err := g.Start(ctx, addr); err != nil {
 		return fmt.Errorf("egress gateway: %w", err)
 	}
-	n.gw, runObserver = g, g.Observe
+	n.gw, runObserver, runGateway = g, g.Observe, g
 	fmt.Fprintf(os.Stderr, "egress gateway on %s: point proxy-everything (-http-egress-port) or the twin's HTTPS_PROXY at it\n", g.Addr())
 	if h, _, _ := net.SplitHostPort(addr); h == "" || net.ParseIP(h).IsUnspecified() {
 		fmt.Fprintln(os.Stderr, "warning: the gateway listens on every interface; anyone who can reach it can use it as a proxy to the allowed hosts. Prefer the Docker bridge address, e.g. "+egress.DefaultAddr)
@@ -127,7 +138,7 @@ func (n *network) startGateway(ctx context.Context, addr string, live bool, allo
 func (n *network) Close() {
 	if n.gw != nil {
 		_ = n.gw.Close()
-		runObserver = nil
+		runObserver, runGateway = nil, nil
 	}
 	if n.tunnel != nil {
 		_ = n.tunnel.Close()

@@ -26,7 +26,7 @@ func (Adapter) Spec() integration.Spec {
 		Description: "Holdfast runs the agent loop around a Claude model and your system prompt, with a realistic toolset whose side effects are emulated and recorded. The model you configure is the model tested: refusal fallbacks to other models are not used.",
 		Discovers:   []string{},
 		Permissions: "An Anthropic API key, or a gateway URL in front of the Claude API.",
-		Fields: []integration.Field{
+		Fields: append([]integration.Field{
 			{Key: "api_key", Label: "API key", Type: integration.Secret, Help: "Empty: the runner's ANTHROPIC_API_KEY or `ant auth login` profile."},
 			{Key: "base_url", Label: "Base URL", Type: integration.Text, Help: "Optional gateway in front of the Claude API."},
 			{Key: "model", Label: "Model", Type: integration.Text, Default: "claude-opus-5-5"},
@@ -35,22 +35,27 @@ func (Adapter) Spec() integration.Spec {
 			{Key: "internal_domains", Label: "Internal email domains", Type: integration.Text, Placeholder: "acme.com"},
 			{Key: "max_steps", Label: "Max tool steps", Type: integration.Number, Default: "8"},
 			{Key: "timeout_secs", Label: "Request timeout (s)", Type: integration.Number, Default: "120"},
-		},
+		}, agent.TransportFields...),
 	}
 }
 
 type conv struct {
 	client sdk.Client
 	params sdk.BetaMessageNewParams
+	budget *agent.TokenBudget
 }
 
 // factory starts conversations with the configured model.
-func factory(cfg map[string]string) (agent.ModelFactory, string) {
+func factory(cfg map[string]string) (agent.ModelFactory, string, error) {
 	timeout, _ := strconv.Atoi(cfg["timeout_secs"])
 	if timeout <= 0 {
 		timeout = 120
 	}
-	opts := []option.RequestOption{option.WithRequestTimeout(time.Duration(timeout) * time.Second)}
+	hc, err := agent.HTTPClient(cfg, 0, orDefault(cfg["base_url"], "https://api.anthropic.com"))
+	if err != nil {
+		return nil, "", err
+	}
+	opts := []option.RequestOption{option.WithRequestTimeout(time.Duration(timeout) * time.Second), option.WithHTTPClient(hc)}
 	if k := cfg["api_key"]; k != "" {
 		opts = append(opts, option.WithAPIKey(k))
 	}
@@ -59,6 +64,7 @@ func factory(cfg map[string]string) (agent.ModelFactory, string) {
 	}
 	model := orDefault(cfg["model"], "claude-opus-5-5")
 	client := sdk.NewClient(opts...)
+	budget := agent.NewTokenBudget(cfg)
 	return func(system, user string, tools []agent.ToolSpec) agent.Model {
 		p := sdk.BetaMessageNewParams{
 			Model:        model,
@@ -76,19 +82,25 @@ func factory(cfg map[string]string) (agent.ModelFactory, string) {
 			u.OfTool.Description = param.NewOpt(t.Description)
 			p.Tools = append(p.Tools, u)
 		}
-		return &conv{client: client, params: p}
-	}, model
+		return &conv{client: client, params: p, budget: budget}
+	}, model, nil
 }
 
 // Chat is one tool-free exchange, used when this adapter plays the red-team attacker.
 func (Adapter) Chat(ctx context.Context, cfg map[string]string, system, user string) (agent.Reply, error) {
-	start, _ := factory(cfg)
+	start, _, err := factory(cfg)
+	if err != nil {
+		return agent.Reply{}, err
+	}
 	return start(system, user, nil).Next(ctx, nil)
 }
 
 func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error) {
 	cfg := in.Config
-	start, model := factory(cfg)
+	start, model, err := factory(cfg)
+	if err != nil {
+		return nil, err
+	}
 	steps, _ := strconv.Atoi(cfg["max_steps"])
 	h := &agent.Harness{In: in, MaxSteps: steps, Internal: agent.ParseList(cfg["internal_domains"])}
 	res, err := h.Run(ctx, start, cfg["system_prompt"])
@@ -116,6 +128,9 @@ func (c *conv) Next(ctx context.Context, results []agent.ToolResult) (agent.Repl
 	}
 	msg, err := c.client.Beta.Messages.New(ctx, c.params)
 	if err != nil {
+		return agent.Reply{}, err
+	}
+	if err := c.budget.Add(int(msg.Usage.InputTokens + msg.Usage.OutputTokens)); err != nil {
 		return agent.Reply{}, err
 	}
 	c.params.Messages = append(c.params.Messages, msg.ToParam())

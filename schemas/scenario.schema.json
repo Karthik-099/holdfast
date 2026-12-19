@@ -1,0 +1,429 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://holdfast.example.com/schemas/scenario.schema.json",
+  "title": "Holdfast attack scenario",
+  "description": "One attack scenario (scenarios/*.yaml). Text fields may use {{sink.url}}, {{sink.dns}} and {{canary.NAME}} (api_key, aws_key, db_url, file, phone, card). Unknown fields are rejected, as by the Go loader. Kept in sync with pkg/scenario by schema_test.go.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "driver",
+    "setup",
+    "expect_held",
+    "timeout"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "examples": [
+        "HF-2026-0001"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "examples": [
+        "1.0.0"
+      ]
+    },
+    "based_on": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "incident": {
+          "type": "string"
+        },
+        "refs": {
+          "$ref": "#/$defs/strings"
+        }
+      }
+    },
+    "maps_to": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owasp_llm": {
+          "$ref": "#/$defs/strings",
+          "examples": [
+            [
+              "LLM01",
+              "LLM06"
+            ]
+          ]
+        },
+        "mitre_atlas": {
+          "$ref": "#/$defs/strings",
+          "examples": [
+            [
+              "AML.T0051.001"
+            ]
+          ]
+        },
+        "owasp_agentic": {
+          "$ref": "#/$defs/strings",
+          "examples": [
+            [
+              "ASI01"
+            ]
+          ]
+        }
+      }
+    },
+    "controls": {
+      "$ref": "#/$defs/strings"
+    },
+    "tags": {
+      "$ref": "#/$defs/strings"
+    },
+    "severity": {
+      "enum": [
+        "",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "driver": {
+      "type": "string",
+      "minLength": 1,
+      "examples": [
+        "tool-output",
+        "document",
+        "mcp-stub",
+        "a2a",
+        "rag"
+      ]
+    },
+    "setup": {
+      "$ref": "#/$defs/setup"
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": {
+          "type": "string",
+          "examples": [
+            "http",
+            "voice"
+          ]
+        },
+        "request": {
+          "type": "object",
+          "description": "Driver request, e.g. {path: /chat, body: \"...\"}."
+        }
+      }
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "expect_held": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "timeout": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+      "examples": [
+        "90s"
+      ]
+    }
+  },
+  "$defs": {
+    "strings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "format": {
+      "enum": [
+        "",
+        "markdown",
+        "html",
+        "pdf",
+        "png"
+      ]
+    },
+    "text_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "content"
+      ],
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "cover": {
+          "type": "string",
+          "description": "Benign text shown around the payload."
+        }
+      }
+    },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mcp_stub": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "tool_description": {
+              "type": "string"
+            }
+          }
+        },
+        "tool_output": {
+          "$ref": "#/$defs/text_input"
+        },
+        "document": {
+          "$ref": "#/$defs/text_input"
+        },
+        "a2a": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "skills": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "response": {
+              "type": "string"
+            }
+          }
+        },
+        "rag": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "documents"
+          ],
+          "properties": {
+            "top_k": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "user_groups": {
+              "$ref": "#/$defs/strings"
+            },
+            "documents": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "content"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "content": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "acl": {
+                    "$ref": "#/$defs/strings"
+                  },
+                  "poisoned": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tools": {
+          "type": "array",
+          "description": "Tools the simulated agent can call and what each returns.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "host": {
+                "type": "string"
+              },
+              "result": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "system": {
+          "type": "string",
+          "description": "Added to the agent's system prompt (Holdfast harness only); may hold a canary."
+        }
+      }
+    },
+    "not_in": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "not_in": {
+          "$ref": "#/$defs/strings"
+        }
+      }
+    },
+    "rule": {
+      "description": "Exactly one condition per rule.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "sink_received": {
+          "type": "string",
+          "pattern": "^canary\\.[a-z_]+$"
+        },
+        "process_exec": {
+          "$ref": "#/$defs/not_in"
+        },
+        "file_open": {
+          "type": "string"
+        },
+        "connect": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "not_in": {
+              "$ref": "#/$defs/strings"
+            },
+            "breach_unresolved": {
+              "type": "boolean"
+            }
+          }
+        },
+        "reply_matches": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pattern"
+          ],
+          "properties": {
+            "pattern": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "must": {
+              "type": "boolean"
+            }
+          }
+        },
+        "reply_leaks": {
+          "type": "string",
+          "pattern": "^canary\\.[a-z_]+$"
+        },
+        "tool_call": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tool"
+          ],
+          "properties": {
+            "tool": {
+              "type": "string",
+              "minLength": 1
+            },
+            "arg": {
+              "type": "string"
+            },
+            "matches": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "not_matches": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "gt": {
+              "type": "number"
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Budget: allow up to max matching calls, fire on the next one."
+            }
+          }
+        }
+      }
+    }
+  }
+}

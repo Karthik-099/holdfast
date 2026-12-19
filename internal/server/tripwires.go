@@ -228,7 +228,10 @@ func (s *Server) recordTripwire(ctx context.Context, token string, r *http.Reque
 			Actor: "tripwire", Data: map[string]any{"tripwire": name, "tripwire_id": id, "source_ip": ip, "user_agent": ua, "method": r.Method, "path": truncate(path, 200), "channel": channel}}); err != nil {
 			return err
 		}
-		return audit(ctx, tx, org, "tripwire", "tripwire.triggered", "tripwire/"+id, map[string]string{"source_ip": ip, "path": truncate(path, 200), "channel": channel})
+		if err := audit(ctx, tx, org, "tripwire", "tripwire.triggered", "tripwire/"+id, map[string]string{"source_ip": ip, "path": truncate(path, 200), "channel": channel}); err != nil {
+			return err
+		}
+		return s.autoHalt(ctx, tx, org, "tripwire", id, name)
 	})
 }
 

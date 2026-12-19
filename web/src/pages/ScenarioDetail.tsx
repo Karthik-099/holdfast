@@ -68,7 +68,7 @@ export default function ScenarioDetail() {
               {runs.data?.slice(0, 10).map(r => (
                 <Link key={r.id} to={`/runs/${r.id}`} className="spread" style={{ color: 'inherit' }}>
                   <span className="mono">{r.target} <span className="muted">· {ago(r.created_at)}</span></span>
-                  <VerdictBadge v={r.verdict} />
+                  <VerdictBadge v={r.verdict} strength={r.evidence_strength} why={r.evidence_strength_reasons} />
                 </Link>
               ))}
             </div>

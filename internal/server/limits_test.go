@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -194,5 +195,91 @@ func TestBootstrapConcurrentReplicas(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("orgs = %d, want 1", n)
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	s := &Server{proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::/8")}}
+	none := &Server{}
+	ip := func(s *Server, peer string, xff ...string) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = peer
+		for _, v := range xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		return s.clientIP(r)
+	}
+	for _, c := range []struct {
+		s    *Server
+		peer string
+		xff  []string
+		want string
+	}{
+		{none, "10.0.0.5:1234", []string{"198.51.100.7"}, "10.0.0.5"},                     // no trusted proxies: the peer, always
+		{s, "203.0.113.9:1234", []string{"198.51.100.7"}, "203.0.113.9"},                  // spoofed header from an untrusted peer
+		{s, "10.0.0.5:1234", []string{"198.51.100.7"}, "198.51.100.7"},                    // behind the load balancer
+		{s, "10.0.0.5:1234", []string{"1.2.3.4, 198.51.100.7, 10.1.1.1"}, "198.51.100.7"}, // client-forged left entry, proxy chain right
+		{s, "10.0.0.5:1234", []string{"1.2.3.4", "198.51.100.7"}, "198.51.100.7"},         // repeated headers join in order
+		{s, "10.0.0.5:1234", nil, "10.0.0.5"},                                             // no header
+		{s, "10.0.0.5:1234", []string{"10.2.2.2"}, "10.0.0.5"},                            // only trusted hops
+		{s, "10.0.0.5:1234", []string{"evil, 198.51.100.7"}, "198.51.100.7"},              // junk left of the real hop is ignored
+		{s, "10.0.0.5:1234", []string{"198.51.100.7, junk"}, "10.0.0.5"},                  // a malformed hop: the peer
+		{s, "[fd00::1]:443", []string{"2001:db8::7"}, "2001:db8::7"},                      // IPv6
+		{s, "[::ffff:10.0.0.5]:443", []string{"::ffff:198.51.100.7"}, "198.51.100.7"},     // v4-mapped
+	} {
+		if got := ip(c.s, c.peer, c.xff...); got != c.want {
+			t.Errorf("peer %s xff %q: %s, want %s", c.peer, c.xff, got, c.want)
+		}
+	}
+}
+
+// Behind a trusted proxy each client gets its own login bucket; from an untrusted peer X-Forwarded-For changes nothing.
+func TestLoginRateLimitTrustedProxy(t *testing.T) {
+	d := testDB(t)
+	try := func(base, xff string) int {
+		req, _ := http.NewRequest("POST", base+"/api/v1/auth/login", strings.NewReader(`{"email":"nobody@acme.test","password":"wrong-password!"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", xff)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	start := func(proxies ...string) string {
+		cfg := testConfig()
+		cfg.Auth.LoginRateLimit, cfg.Auth.LockoutThreshold = 2, 1000
+		cfg.HTTP.TrustedProxies = proxies
+		s, err := New(d, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(s.Handler())
+		t.Cleanup(ts.Close)
+		return ts.URL
+	}
+	untrusted := start()
+	for i, want := range []int{401, 401, 429} { // a new forged address each time still shares the peer's bucket
+		if code := try(untrusted, fmt.Sprintf("198.51.100.%d", i)); code != want {
+			t.Fatalf("untrusted attempt %d: %d, want %d", i, code, want)
+		}
+	}
+	if _, err := d.Pool.Exec(context.Background(), `DELETE FROM rate_counters`); err != nil {
+		t.Fatal(err)
+	}
+	trusted := start("127.0.0.0/8", "::1/128")
+	for i, want := range []int{401, 401, 429} {
+		if code := try(trusted, "198.51.100.1"); code != want {
+			t.Fatalf("trusted attempt %d: %d, want %d", i, code, want)
+		}
+	}
+	if code := try(trusted, "198.51.100.2"); code != 401 {
+		t.Fatalf("another client behind the proxy was limited: %d", code)
+	}
+	cfg := testConfig()
+	cfg.HTTP.TrustedProxies = []string{"nope"}
+	if _, err := New(d, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg); err == nil {
+		t.Fatal("a bad CIDR in http.trusted_proxies was accepted")
 	}
 }

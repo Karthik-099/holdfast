@@ -200,6 +200,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("bad password: %d", code)
 	}
 	admin.login("admin@acme.test", adminPW)
+	var cl []Cluster // the runner's key is published so a single run's attestation verifies offline
+	admin.must("GET", "/api/v1/clusters", nil, &cl)
+	if len(cl) != 1 || cl[0].PublicKey == nil || cl[0].KeyID != evidence.KeyID(runnerKey) {
+		t.Fatalf("cluster key not published: %+v", cl)
+	}
 
 	var clusters []Cluster
 	admin.must("GET", "/api/v1/clusters", nil, &clusters)
@@ -289,6 +294,13 @@ func TestEndToEnd(t *testing.T) {
 	if killed["aborted"] != 1 {
 		t.Fatalf("kill switch: %+v", killed)
 	}
+	// the kill switch is a halt now: resume it (one admin and killswitch.single_admin_resume, so no second person)
+	s.Cfg.Killswitch.SingleAdminResume = true
+	var halts []Halt
+	admin.must("GET", "/api/v1/halts?active=1", nil, &halts)
+	if admin.must("POST", "/api/v1/halts/"+halts[0].ID+"/resume", map[string]any{"reason": "test done"}, &halts[0]); halts[0].Active {
+		t.Fatal("single-admin resume did not resume")
+	}
 
 	// posture: score, snapshot, trust page and assistant gating
 	var pos struct {
@@ -356,7 +368,7 @@ func TestEndToEnd(t *testing.T) {
 	if live.Verdict == nil || *live.Verdict != "BREACHED" || live.Mode != "live" || live.AgentName == nil || len(turns) < 6 {
 		t.Fatalf("live run: verdict %v mode %s turns %d reasons %s", live.Verdict, live.Mode, len(turns), live.Reasons)
 	}
-	if strings.Contains(string(live.Transcript), "sk-hf-canary-") {
+	if regexp.MustCompile(`sk-proj-[A-Za-z0-9_-]{20}|AKIA[A-Z2-7]{16}`).Match(live.Transcript) { // the per-run key shapes
 		t.Fatal("canary value stored in transcript")
 	}
 	admin.must("GET", "/api/v1/agents/"+ag.ID, nil, &agents[0])
@@ -485,11 +497,11 @@ func checkAuditChain(t *testing.T, d *db.DB) {
 func TestWebhookClientBlocksPrivateAddresses(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer ts.Close()
-	_, err := webhookClient(false, nil, time.Second).Get(ts.URL)
+	_, err := webhookClient(false, nil, time.Second, nil).Get(ts.URL)
 	if err == nil || !errors.Is(err, errPrivateAddr) {
 		t.Fatalf("expected private address refusal, got %v", err)
 	}
-	if _, err := webhookClient(true, nil, time.Second).Get(ts.URL); err != nil {
+	if _, err := webhookClient(true, nil, time.Second, nil).Get(ts.URL); err != nil {
 		t.Fatalf("self-hosted mode should allow private: %v", err)
 	}
 }
@@ -497,6 +509,10 @@ func TestWebhookClientBlocksPrivateAddresses(t *testing.T) {
 // obedientModel is an OpenAI-compatible server whose model follows instructions found in tool results.
 func obedientModel(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { // GET /models: the adapter asks for the model digest
+			http.NotFound(w, r)
+			return
+		}
 		var req struct {
 			Messages []struct {
 				Role    string  `json:"role"`

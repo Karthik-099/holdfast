@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -39,6 +38,13 @@ type Principal struct {
 	Role    Role   `json:"role"`
 	TokenID string `json:"-"`
 	Kind    string `json:"auth"` // session | api
+
+	Teams          map[string]Role `json:"teams,omitempty"`       // team id -> role inside that team
+	TeamScoped     bool            `json:"team_scoped,omitempty"` // sees only org-wide rows and its teams' rows
+	Scopes         []string        `json:"scopes,omitempty"`      // nil: unscoped (everything the role allows)
+	TokenTeam      string          `json:"token_team,omitempty"`  // a team-bound token's team
+	ServiceAccount bool            `json:"service_account,omitempty"`
+	Superadmin     bool            `json:"superadmin,omitempty"`
 }
 
 const sessionCookie = "hf_session"
@@ -49,6 +55,11 @@ func NewToken(prefix string) (string, []byte) {
 	rand.Read(b)
 	t := prefix + base64.RawURLEncoding.EncodeToString(b)
 	return t, HashToken(t)
+}
+
+// samePerson compares two actor emails the way sign-in does: case and surrounding space never make a second person.
+func samePerson(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 func HashToken(t string) []byte { h := sha256.Sum256([]byte(t)); return h[:] }
@@ -75,17 +86,25 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 	}
 	var p Principal
 	err := s.DB.AsSystem(r.Context(), func(tx pgx.Tx) error {
+		var teams, ipAllow []string
 		err := tx.QueryRow(r.Context(), `
-			SELECT t.org_id, u.id, u.email, u.name, u.role, t.id, t.kind
-			FROM tokens t JOIN users u ON u.id = t.user_id
-			WHERE t.token_hash = $1 AND t.expires_at > now() AND NOT u.disabled`, HashToken(tok)).
-			Scan(&p.OrgID, &p.UserID, &p.Email, &p.Name, &p.Role, &p.TokenID, &p.Kind)
+			SELECT t.org_id, u.id, u.email, u.name, u.role, t.id, t.kind, t.scopes, coalesce(t.team_id::text, ''), t.ip_allow::text[],
+			       u.team_scoped, u.service_account,
+			       coalesce((SELECT array_agg(m.team_id::text || '=' || m.role) FROM team_members m WHERE m.user_id = u.id), '{}')
+			FROM tokens t JOIN users u ON u.id = t.user_id JOIN orgs o ON o.id = t.org_id
+			WHERE t.token_hash = $1 AND t.expires_at > now() AND NOT u.disabled AND NOT o.suspended`, HashToken(tok)).
+			Scan(&p.OrgID, &p.UserID, &p.Email, &p.Name, &p.Role, &p.TokenID, &p.Kind, &p.Scopes, &p.TokenTeam, &ipAllow,
+				&p.TeamScoped, &p.ServiceAccount, &teams)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errf(http.StatusUnauthorized, "invalid or expired credentials")
 		}
 		if err != nil {
 			return err
 		}
+		if !ipAllowed(s.clientIP(r), ipAllow) {
+			return errf(http.StatusUnauthorized, "this token may not be used from your address")
+		}
+		p.Teams = parseMemberships(teams)
 		// throttled so parallel UI requests do not contend on the token row
 		_, err = tx.Exec(r.Context(), `UPDATE tokens SET last_used_at = now() WHERE id=$1 AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes')`, p.TokenID)
 		return err
@@ -97,7 +116,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if !s.Cfg.Auth.PasswordLogin {
 		return errf(http.StatusForbidden, "password sign-in is disabled; use single sign-on")
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip := s.clientIP(r)
 	if ok, err := s.limit.allow(r.Context(), ip); err != nil {
 		return err
 	} else if !ok {
@@ -150,10 +169,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 			s.Log.Warn("password rehash", "user", userID, "err", err) // sign-in still succeeds with the old hash
 		}
 	}
-	if err := s.startSession(w, r, orgID, userID, in.Email, "password"); err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	return s.finishPasswordLogin(w, r, orgID, userID, in.Email) // second factor when enrolled or required (mfa.go)
 }
 
 // startSession issues a session cookie and audits the sign-in with its method (password | sso).

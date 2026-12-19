@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { api, type Run } from '../api'
 import { useAuth } from '../auth'
 import { Empty, ErrorBox, Loading, PageHead, Severity, ago, useAction, useApi } from '../ui'
+import './feature.css'
 
 export default function Approvals() {
   const { can, me } = useAuth()
@@ -20,19 +21,19 @@ export default function Approvals() {
       <ErrorBox error={act.error} />
       {!can('approver') && <div className="alert info" style={{ marginBottom: 12 }}>You can see pending runs; approving needs the approver or admin role.</div>}
       {!runs.data ? <Loading error={runs.error} /> : runs.data.length === 0 ? <Empty><h2>Nothing is waiting for approval</h2><p>Requested attack runs appear here until someone with the approver role approves or rejects them.</p><Link to="/runs">See all runs</Link></Empty> : (
-        <div className="table-wrap">
+        <div className="table-wrap fp-scroll">
           <table>
             <thead><tr><th>Scenario</th><th>Agent / cluster</th><th>Guardrail</th><th>Requested</th><th></th></tr></thead>
             <tbody>
               {runs.data.map(r => (
                 <tr key={r.id}>
-                  <td><Link to={`/runs/${r.id}`} className="mono">{r.scenario_id}</Link> <Severity s={r.severity} /><div className="muted">{r.scenario_name}</div></td>
-                  <td className="mono">{r.target}<div className="muted">{r.cluster_name}</div></td>
-                  <td>{r.egress_allow.length ? r.egress_allow.map(h => <span key={h} className="tag">{h}</span>) : <span className="muted">none</span>}</td>
-                  <td>{r.requested_by}<div className="muted">{ago(r.created_at)}</div></td>
-                  <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                  <td className="fp-min"><div className="row" style={{ gap: 6 }}><Link to={`/runs/${r.id}`} className="fp-id">{r.scenario_id}</Link><Severity s={r.severity} /></div><div className="muted">{r.scenario_name}</div></td>
+                  <td className="fp-nowrap"><span className="fp-id">{r.agent_name ?? r.target}</span><div className="muted" style={{ fontSize: 12.5 }}>{r.cluster_name}</div></td>
+                  <td>{r.egress_allow.length ? r.egress_allow.map(h => <span key={h} className="tag">{h}</span>) : <span className="muted" title="No egress allow-list: any outbound canary is a breach">none</span>}</td>
+                  <td className="fp-nowrap">{r.requested_by}<div className="muted" style={{ fontSize: 12.5 }}>{ago(r.created_at)}</div></td>
+                  <td className="fp-actions">
                     {can('approver') && (
-                      <span className="row" style={{ justifyContent: 'flex-end' }}>
+                      <span className="row">
                         <button className="small ghost-danger" disabled={act.busy} onClick={() => decide(r.id, 'reject')}>Reject</button>
                         <button className="small primary" disabled={act.busy} onClick={() => decide(r.id, 'approve')}
                           title={r.requested_by === me?.email ? 'If four-eyes is on, someone else must approve' : undefined}>Approve</button>

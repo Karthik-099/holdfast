@@ -1,0 +1,4 @@
+{"SchemaVersion":2,"ArtifactName":"registry.holdfast.test/ai/vllm-openai:v0.6.3","ArtifactType":"container_image","Results":[
+ {"Target":"Python","Class":"lang-pkgs","Type":"python-pkg","Vulnerabilities":[
+  {"VulnerabilityID":"CVE-2099-0003","PkgName":"vllm","InstalledVersion":"0.6.3","FixedVersion":"0.6.4","Severity":"CRITICAL","Title":"vllm: fictional pickle deserialization RCE","Description":"Fictional advisory for tests.","CweIDs":["CWE-502"],"PrimaryURL":"https://example.test/CVE-2099-0003"}]},
+ {"Target":"registry.holdfast.test/ai/vllm-openai:v0.6.3 (ubuntu 22.04)","Class":"os-pkgs","Type":"ubuntu"}]}

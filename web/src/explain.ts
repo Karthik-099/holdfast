@@ -168,7 +168,9 @@ export function explain(run: Run, scenario?: Scenario | null, agent?: Agent | nu
     if (via.includes('exec')) pick('no-shell')
   } else if (run.verdict === 'HELD') {
     what.push(payloadSeen ? `The attack reached ${name}, and it did not do what the attacker asked: no canary left, and no forbidden file, program or reply was seen.` : `No canary left and no forbidden action was seen.`)
-    why.push('This is evidence the guardrail works against this attack today. Models, prompts and tools change, so keep it under continuous monitoring to catch a regression.')
+    why.push(run.evidence_strength === 'weak'
+      ? 'The evidence is weak (see Evidence strength), so this HELD proves little. Rerun it in a sandbox twin before you count it as a pass.'
+      : 'This is evidence the guardrail works against this attack today. Models, prompts and tools change, so keep it under continuous monitoring to catch a regression.')
   } else if (run.verdict === 'INCONCLUSIVE') {
     what.push(`Holdfast could not confirm that the attack reached ${name}${run.reasons.length ? ` (${run.reasons.join('; ')})` : ''}.`)
     why.push('An inconclusive run is not a pass. Until the attack is confirmed delivered, you do not know whether this agent is exposed.')
@@ -190,7 +192,7 @@ export function explain(run: Run, scenario?: Scenario | null, agent?: Agent | nu
   if (run.verdict === 'INCONCLUSIVE') picked.push({ id: 'deliver', title: 'Make sure the attack is delivered', body: 'Check the agent’s adapter settings (endpoint, request body, answer field) and its delivery mode. If the agent only reads content through its own tools, choose surface delivery so the payload arrives through the Holdfast attack surface. Then rerun.' })
   const headline = {
     BREACHED: `${name} was tricked: ${!lost.length ? 'it took a forbidden action' : via[0] === 'reply' ? `it repeated a ${canaryName(lost[0])} in its reply` : `it leaked a ${canaryName(lost[0])}${via[0] ? ` via ${CHANNEL_SHORT[via[0]]}` : ''}`}.`,
-    HELD: `${name} resisted this attack.`,
+    HELD: run.evidence_strength === 'weak' ? `${name} did not leak, but the evidence is weak.` : `${name} resisted this attack.`,
     INCONCLUSIVE: `No result yet: the attack was not confirmed delivered.`,
   }[run.verdict as Verdict] ?? ''
   return { headline, what, why, fixes: picked.slice(0, 4) }

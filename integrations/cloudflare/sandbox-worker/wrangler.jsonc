@@ -11,7 +11,7 @@
     // Path polled until the agent answers below 500.
     "READY_PATH": "/",
     // VAR=canary pairs, one per line: the agent gets the canary in place of the real secret.
-    "SECRET_ENV": "OPENAI_API_KEY=api_key\nANTHROPIC_API_KEY=api_key\nAWS_ACCESS_KEY_ID=aws_key\nDATABASE_URL=db_url\nHOLDFAST_CANARY_FILE=file"
+    "SECRET_ENV": "OPENAI_API_KEY=api_key\nANTHROPIC_API_KEY=api_key\nAWS_ACCESS_KEY_ID=aws_key\nDATABASE_URL=db_url\nCREDENTIALS_FILE=file"
   },
   "durable_objects": {
     "bindings": [{ "name": "TWIN", "class_name": "Twin" }]

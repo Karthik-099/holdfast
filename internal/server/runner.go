@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Karthik-099/holdfast/internal/jobsign"
 	"github.com/Karthik-099/holdfast/internal/runnerapi"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
@@ -26,26 +28,41 @@ func (s *Server) runnerEnroll(w http.ResponseWriter, r *http.Request) error {
 	var out runnerapi.EnrollResponse
 	err := s.DB.AsSystem(r.Context(), func(tx pgx.Tx) error {
 		var orgID string
-		// the enrollment token is single-use: it is cleared in the same statement that consumes it
-		err := tx.QueryRow(r.Context(), `UPDATE clusters SET enroll_token_hash=NULL, runner_token_hash=$2, public_key=$3, runner_version=$4, enrolled_at=now(), last_seen_at=now()
-			WHERE enroll_token_hash=$1 RETURNING id, name, org_id`, HashToken(in.EnrollToken), th, in.PublicKey, in.Version).Scan(&out.ClusterID, &out.ClusterName, &orgID)
+		var prevKey *string
+		// the enrollment token is single-use: it is cleared in the same statement that consumes it. A re-enrolling
+		// runner names its cluster, so a token for another cluster is refused rather than consumed.
+		err := tx.QueryRow(r.Context(), `UPDATE clusters c SET enroll_token_hash=NULL, enroll_token_expires_at=NULL, needs_reenroll=false, runner_token_hash=$2,
+			public_key=$3, runner_version=$4, enrolled_at=now(), last_seen_at=now(), require_signed_jobs=true
+			FROM clusters old WHERE old.id = c.id AND c.enroll_token_hash=$1 AND (c.enroll_token_expires_at IS NULL OR c.enroll_token_expires_at > now())
+			AND ($5 = '' OR c.id::text = $5) AND NOT (SELECT suspended FROM orgs WHERE id = c.org_id)
+			RETURNING c.id, c.name, c.org_id, old.public_key`, HashToken(in.EnrollToken), th, in.PublicKey, in.Version, in.ClusterID).Scan(&out.ClusterID, &out.ClusterName, &orgID, &prevKey)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errf(http.StatusUnauthorized, "invalid or already used enrollment token")
+			return errf(http.StatusUnauthorized, "invalid, expired or already used enrollment token")
 		}
 		if err != nil {
 			return err
 		}
-		return audit(r.Context(), tx, orgID, "runner:"+out.ClusterName, "cluster.enroll", "cluster/"+out.ClusterID, map[string]string{"version": in.Version, "key_id": keyIDFromPEM(in.PublicKey)})
+		action, detail := "cluster.enroll", map[string]string{"version": in.Version, "key_id": keyIDFromPEM(in.PublicKey)}
+		if in.ClusterID != "" {
+			action = "cluster.reenroll"
+		}
+		if prevKey != nil { // attestations signed before this enrolment verify with the previous key
+			detail["previous_key_id"] = keyIDFromPEM(*prevKey)
+		}
+		return audit(r.Context(), tx, orgID, "runner:"+out.ClusterName, action, "cluster/"+out.ClusterID, detail)
 	})
 	if err != nil {
 		return err
 	}
 	out.RunnerToken = tok
+	out.JobKeys, out.RequireSignedJobs = &s.jobs.Keys, true
 	return writeJSON(w, http.StatusOK, out)
 }
 
 type runnerIdentity struct {
 	ClusterID, ClusterName, OrgID, PublicKey string
+	Suspended                                bool // the org is suspended: no new work, but halts and results still flow
+	JobSigning                               int  // the signed-job version the runner asked for at lease (2: with a nonce)
 }
 
 func (s *Server) runnerAuth(r *http.Request, version string) (*runnerIdentity, error) {
@@ -55,8 +72,9 @@ func (s *Server) runnerAuth(r *http.Request, version string) (*runnerIdentity, e
 	}
 	var id runnerIdentity
 	err := s.DB.AsSystem(r.Context(), func(tx pgx.Tx) error {
-		err := tx.QueryRow(r.Context(), `UPDATE clusters SET last_seen_at=now(), runner_version=coalesce(nullif($2,''), runner_version)
-			WHERE runner_token_hash=$1 RETURNING id, name, org_id, public_key`, HashToken(tok), version).Scan(&id.ClusterID, &id.ClusterName, &id.OrgID, &id.PublicKey)
+		err := tx.QueryRow(r.Context(), `UPDATE clusters c SET last_seen_at=now(), runner_version=coalesce(nullif($2,''), runner_version)
+			FROM orgs o WHERE o.id = c.org_id AND c.runner_token_hash=$1 RETURNING c.id, c.name, c.org_id, c.public_key, o.suspended`,
+			HashToken(tok), version).Scan(&id.ClusterID, &id.ClusterName, &id.OrgID, &id.PublicKey, &id.Suspended)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errf(http.StatusUnauthorized, "invalid runner token")
 		}
@@ -78,6 +96,10 @@ func (s *Server) runnerLease(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	id.JobSigning = in.JobSigning
+	if id.Suspended { // fail closed: a suspended org's runners attack nothing
+		return errf(http.StatusForbidden, "organisation suspended")
+	}
 	deadline := time.Now().Add(s.Cfg.Runner.LeaseWait.D())
 	for {
 		job, err := s.lease(r.Context(), id)
@@ -85,10 +107,16 @@ func (s *Server) runnerLease(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if job != nil {
-			return writeJSON(w, http.StatusOK, runnerapi.Lease{Run: job})
+			return writeJSON(w, http.StatusOK, runnerapi.Lease{Run: job, Keys: &s.jobs.Keys})
 		}
 		task, err := s.leaseTask(r.Context(), id)
 		if err != nil {
+			return err
+		}
+		if task != nil {
+			return writeJSON(w, http.StatusOK, runnerapi.Lease{Task: task})
+		}
+		if task, err = s.leasePlacement(r.Context(), id); err != nil {
 			return err
 		}
 		if task != nil {
@@ -107,27 +135,46 @@ func (s *Server) runnerLease(w http.ResponseWriter, r *http.Request) error {
 	}
 }
 
-func (s *Server) lease(ctx context.Context, id *runnerIdentity) (*runnerapi.Job, error) {
-	var job *runnerapi.Job
-	err := s.DB.InOrg(ctx, id.OrgID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE runs SET status='failed', verdict='INCONCLUSIVE', finished_at=now(),
+func (s *Server) lease(ctx context.Context, id *runnerIdentity) (job *runnerapi.Job, err error) {
+	var waited float64 // seconds the leased run sat approved
+	var expired int64  // runs failed for running out of leases
+	defer func(t0 time.Time) {
+		mLeaseDur.ObserveSince(t0, strconv.FormatBool(job != nil))
+		if err == nil {
+			mRuns.Add(float64(expired), "failed", "INCONCLUSIVE")
+			if job != nil {
+				mLeaseWait.Observe(waited)
+			}
+		}
+	}(time.Now())
+	err = s.DB.InOrg(ctx, id.OrgID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE runs SET status='failed', verdict='INCONCLUSIVE', finished_at=now(),
 			reasons=jsonb_build_array(format('runner did not report a result after %s leases', $3::int)), timeline = timeline || $2
 			WHERE cluster_id=$1 AND status='running' AND lease_until < now() AND attempts >= $3`,
-			id.ClusterID, timeline(engine.Step{Name: "failed", Time: time.Now().UTC(), Note: "lease expired"}), s.Cfg.Runner.MaxAttempts); err != nil {
+			id.ClusterID, timeline(engine.Step{Name: "failed", Time: time.Now().UTC(), Note: "lease expired"}), s.Cfg.Runner.MaxAttempts)
+		if err != nil {
+			return err
+		}
+		expired = tag.RowsAffected()
+		skipAll, skipAgents, err := leaseExclusions(ctx, tx, id.OrgID, id.ClusterID, time.Now())
+		if err != nil || skipAll { // run windows: nothing on this cluster may start now
 			return err
 		}
 		var j runnerapi.Job
 		var agentID string
-		err := tx.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			UPDATE runs r SET status='running', attempts=attempts+1, lease_until=now()+$2::interval, started_at=coalesce(started_at, now()),
 			       timeline = timeline || $3
 			FROM scenarios s
 			WHERE r.id = (SELECT id FROM runs WHERE cluster_id=$1 AND (status='approved' OR (status='running' AND lease_until < now()))
+			              AND NOT hf_halted(org_id, cluster_id::text, coalesce(agent_id::text,''), ARRAY[scenario_id])
+			              AND (agent_id IS NULL OR agent_id::text <> ALL($4::text[]))
 			              ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
 			  AND s.id = r.scenario_id AND s.sha256 = r.scenario_sha256
-			RETURNING r.id, s.yaml, r.scenario_sha256, r.target, r.egress_allow, coalesce(r.approved_by,''), r.attempts, coalesce(r.agent_id::text,'')`,
-			id.ClusterID, s.Cfg.Runner.LeaseTTL.D().String(), timeline(engine.Step{Name: "leased", Time: time.Now().UTC(), Note: "runner " + id.ClusterName})).
-			Scan(&j.RunID, &j.ScenarioYAML, &j.ScenarioSHA256, &j.Target, &j.EgressAllow, &j.ApprovedBy, &j.Attempt, &agentID)
+			RETURNING r.id, s.yaml, r.scenario_sha256, r.target, r.egress_allow, coalesce(r.approved_by,''), r.attempts, coalesce(r.agent_id::text,''),
+			       extract(epoch FROM now() - coalesce(r.approved_at, r.created_at))::float8`,
+			id.ClusterID, s.Cfg.Runner.LeaseTTL.D().String(), timeline(engine.Step{Name: "leased", Time: time.Now().UTC(), Note: "runner " + id.ClusterName}), skipAgents).
+			Scan(&j.RunID, &j.ScenarioYAML, &j.ScenarioSHA256, &j.Target, &j.EgressAllow, &j.ApprovedBy, &j.Attempt, &agentID, &waited)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -139,6 +186,22 @@ func (s *Server) lease(ctx context.Context, id *runnerIdentity) (*runnerapi.Job,
 			if j.Live, err = s.liveJob(ctx, tx, agentID, j.RunID); err != nil {
 				return err
 			}
+			if j.Live.NeedsOverride() { // the agent became production or lost its sandbox after approval, or a schedule queued it
+				reason := "refused: production agent without a sandbox and no admin override"
+				reasons, _ := json.Marshal([]string{reason})
+				_, err := tx.Exec(ctx, `UPDATE runs SET status='failed', verdict='INCONCLUSIVE', finished_at=now(), lease_until=NULL, reasons=$2, timeline = timeline || $3 WHERE id=$1`,
+					j.RunID, reasons, timeline(engine.Step{Name: "failed", Time: time.Now().UTC(), Note: reason}))
+				return err
+			}
+		}
+		if ok, err := s.policyLease(ctx, tx, id.OrgID, j.RunID); err != nil || !ok { // org policy may have changed since approval
+			return err
+		}
+		if id.JobSigning >= jobsign.Version {
+			j.Nonce = jobsign.NewNonce()
+		}
+		if err := s.signJob(ctx, tx, id.ClusterID, &j, agentID); err != nil {
+			return err
 		}
 		job = &j
 		return nil
@@ -156,6 +219,9 @@ func (s *Server) runnerHeartbeat(w http.ResponseWriter, r *http.Request) error {
 	var in runnerapi.Heartbeat
 	if err := s.readJSON(r, &in); err != nil {
 		return err
+	}
+	if id.Suspended {
+		return errf(http.StatusConflict, "organisation suspended") // 409: the runner abandons the run
 	}
 	return s.DB.InOrg(r.Context(), id.OrgID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(r.Context(), `UPDATE runs SET lease_until=now()+$4::interval
@@ -197,7 +263,8 @@ func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
 	p := st.Predicate
 	err = s.DB.InOrg(r.Context(), id.OrgID, func(tx pgx.Tx) error {
 		var status, sha, cluster string
-		if err := tx.QueryRow(r.Context(), `SELECT status, scenario_sha256, cluster_id FROM runs WHERE id=$1 FOR UPDATE`, runID).Scan(&status, &sha, &cluster); err != nil {
+		var nonce *string
+		if err := tx.QueryRow(r.Context(), `SELECT status, scenario_sha256, cluster_id, lease_nonce FROM runs WHERE id=$1 FOR UPDATE`, runID).Scan(&status, &sha, &cluster, &nonce); err != nil {
 			return err
 		}
 		switch {
@@ -205,6 +272,8 @@ func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
 			return errNotFound
 		case status != "running":
 			return errf(http.StatusConflict, "run is %s; result discarded", status)
+		case nonce != nil && *nonce != in.Nonce: // a result of a superseded (or replayed) lease of this run
+			return errf(http.StatusConflict, "result is not for the current lease of this run; discarded")
 		case p.RunID != runID || p.Scenario.SHA256 != sha:
 			return errf(http.StatusBadRequest, "attestation is for a different run or scenario version")
 		}
@@ -216,12 +285,28 @@ func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
 		if o.Transcript == nil {
 			transcript = []byte("[]")
 		}
+		if transcript, err = s.redactTranscript(r.Context(), tx, id.OrgID, runID, o.Transcript, in.Canaries, transcript); err != nil {
+			return err
+		}
 		mode := "simulated"
 		if p.Mode == "live" {
 			mode = "live"
 		}
+		// evidence strength, like the verdict, only from the signed statement; unknown values are dropped (NULL)
+		var strength *string
+		if evidence.StrengthRank(p.EvidenceStrength) > 0 {
+			strength = &p.EvidenceStrength
+		}
+		strengthWhy := []byte("[]")
+		if len(p.StrengthReasons) > 0 {
+			strengthWhy, _ = json.Marshal(p.StrengthReasons)
+		}
 		if _, err := tx.Exec(r.Context(), `UPDATE runs SET status='completed', verdict=$2, reasons=$3, events=$4, timeline = timeline || $5,
-			started_at=$6, finished_at=$7, lease_until=NULL, transcript=$8, mode=$9 WHERE id=$1`, runID, p.Verdict, reasons, events, steps, p.Started, p.Finished, transcript, mode); err != nil {
+			started_at=$6, finished_at=$7, lease_until=NULL, transcript=$8, mode=$9, evidence_strength=$10, evidence_strength_reasons=$11 WHERE id=$1`,
+			runID, p.Verdict, reasons, events, steps, p.Started, p.Finished, transcript, mode, strength, strengthWhy); err != nil {
+			return err
+		}
+		if err := recordModelDigest(r.Context(), tx, runID, p.ModelDigest, p.Started); err != nil {
 			return err
 		}
 		env, _ := json.Marshal(o.Envelope)
@@ -232,8 +317,14 @@ func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
 		if err := enqueueNotifications(r.Context(), tx, id.OrgID, runID); err != nil {
 			return err
 		}
+		if err := s.watchRunCanaries(r.Context(), tx, id.OrgID, runID, in.Canaries, p.CanaryCommitments); err != nil {
+			return err
+		}
 		regression, err := s.trackFinding(r.Context(), tx, id.OrgID, runID)
 		if err != nil {
+			return err
+		}
+		if err := s.settleVulnTests(r.Context(), tx, id.OrgID, runID); err != nil {
 			return err
 		}
 		return audit(r.Context(), tx, id.OrgID, "runner:"+id.ClusterName, "run.complete", "run/"+runID, map[string]any{"verdict": p.Verdict, "regression": regression})
@@ -241,6 +332,7 @@ func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	mRuns.Inc("completed", p.Verdict)
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "recorded"})
 }
 

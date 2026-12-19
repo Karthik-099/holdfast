@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -30,8 +31,13 @@ func (s *Server) checkApprovals(w http.ResponseWriter, r *http.Request, p *Princ
 	body, _ := json.Marshal(in)
 	sum := sha256.Sum256(body)
 	var cs []approvals.Canary
+	var denyHosts []string
+	var block []*regexp.Regexp
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) (err error) {
-		cs, err = s.liveCanaryValues(r.Context(), tx, p.OrgID)
+		if cs, err = s.liveCanaryValues(r.Context(), tx, p.OrgID); err != nil {
+			return err
+		}
+		denyHosts, block, err = approvalRules(r.Context(), tx) // applied as fixes for breaches (fixes.go)
 		return err
 	})
 	if err != nil {
@@ -39,7 +45,7 @@ func (s *Server) checkApprovals(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	// checked outside any transaction: a large queue is seconds of CPU and must not hold a pooled connection
 	allow := append(append([]string{}, s.Cfg.Approvals.AllowHosts...), in.AllowHosts...)
-	rep := approvals.Check(in.Actions, approvals.Policy{AllowHosts: allow, Canaries: cs})
+	rep := approvals.Check(in.Actions, approvals.Policy{AllowHosts: allow, Canaries: cs, DenyHosts: denyHosts, Block: block})
 	var blocked, carriers []string
 	for i, a := range rep.Actions {
 		if a.Decision == approvals.Block {

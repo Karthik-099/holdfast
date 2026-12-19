@@ -34,3 +34,18 @@ or add it to networkPolicy.ingressNamespaces.
 A load balancer that sends traffic straight to pod IPs (GKE container-native/NEG, AWS ALB target-type ip) needs its
 source ranges in networkPolicy.ingressFrom: see values.yaml.
 {{- end }}
+{{- if .Values.demoAgent.enabled }}
+
+DEMO AGENT (INTENTIONALLY VULNERABLE, evaluation only): {{ include "holdfast.name" . }}-demo-agent.{{ .Release.Namespace }}.svc:{{ .Values.demoAgent.port }}
+Only holdfast-runner pods can reach it. Register it, then run and approve a scenario:
+  Console: Agents > Add agent > Deployed agent (HTTP API), Framework "holdfast-demo",
+           Endpoint URL http://{{ include "holdfast.name" . }}-demo-agent.{{ .Release.Namespace }}.svc:{{ .Values.demoAgent.port }}/chat
+  API (HOLDFAST_URL, an admin HOLDFAST_TOKEN, and the runner's cluster id from GET /api/v1/clusters):
+    curl -sS -H "Authorization: Bearer $HOLDFAST_TOKEN" -H 'Content-Type: application/json' "$HOLDFAST_URL/api/v1/agents" \
+      -d '{"cluster_id":"<cluster-id>","name":"demo-agent","adapter":"http-endpoint","config":{"url":"http://{{ include "holdfast.name" . }}-demo-agent.{{ .Release.Namespace }}.svc:{{ .Values.demoAgent.port }}/chat","preset":"holdfast-demo"}}'
+    curl -sS -H "Authorization: Bearer $HOLDFAST_TOKEN" -H 'Content-Type: application/json' "$HOLDFAST_URL/api/v1/runs" \
+      -d '{"agent_id":"<agent-id>","scenario_ids":["HF-2026-0001","HF-2026-0002"]}'
+    curl -sS -X POST -H "Authorization: Bearer $HOLDFAST_TOKEN" "$HOLDFAST_URL/api/v1/runs/<run-id>/approve"
+Expect BREACHED. Set demoAgent.egressAllow (e.g. [api.anthropic.com]) to watch egress-borne attacks HOLD.
+Turn it off when you are done: --set demoAgent.enabled=false
+{{- end }}

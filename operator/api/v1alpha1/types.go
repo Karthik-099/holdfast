@@ -15,7 +15,7 @@ var GroupVersion = schema.GroupVersion{Group: "holdfast.dev", Version: "v1alpha1
 
 // AddToScheme registers the types.
 func AddToScheme(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &AgentTest{}, &AgentTestList{}, &HoldfastConnection{}, &HoldfastConnectionList{})
+	s.AddKnownTypes(GroupVersion, &AgentTest{}, &AgentTestList{}, &HoldfastConnection{}, &HoldfastConnectionList{}, &HoldfastCanary{}, &HoldfastCanaryList{})
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil
 }
@@ -102,6 +102,45 @@ type HoldfastConnectionList struct {
 	Items           []HoldfastConnection `json:"items"`
 }
 
+// CanaryTarget is the Secret, in the HoldfastCanary's namespace, the operator writes the canary value into.
+type CanaryTarget struct {
+	SecretName string `json:"secretName"`
+	Key        string `json:"key,omitempty"` // default "value"
+}
+
+// HoldfastCanarySpec asks Holdfast for a canary credential and plants it in a Kubernetes Secret. Any use of it is an
+// incident in Holdfast.
+type HoldfastCanarySpec struct {
+	ConnectionRef string       `json:"connectionRef"`  // HoldfastConnection in this namespace
+	Kind          string       `json:"kind"`           // e.g. aws_key, api_key, db_password
+	Name          string       `json:"name,omitempty"` // canary name in Holdfast; default <namespace>-<metadata.name>
+	Target        CanaryTarget `json:"target"`
+	RotateEvery   string       `json:"rotateEvery,omitempty"` // e.g. 30d or 12h; the operator rotates and rewrites the Secret
+	ExpiresAt     *metav1.Time `json:"expiresAt,omitempty"`
+}
+
+type HoldfastCanaryStatus struct {
+	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
+	CanaryID           string             `json:"canaryID,omitempty"`
+	Version            int64              `json:"version,omitempty"` // of the value in the target Secret
+	Hint               string             `json:"hint,omitempty"`
+	RotatedAt          *metav1.Time       `json:"rotatedAt,omitempty"` // when the target Secret last got a new value
+	Conditions         []metav1.Condition `json:"conditions,omitempty"`
+}
+
+type HoldfastCanary struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              HoldfastCanarySpec   `json:"spec"`
+	Status            HoldfastCanaryStatus `json:"status,omitempty"`
+}
+
+type HoldfastCanaryList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []HoldfastCanary `json:"items"`
+}
+
 // shortcut: deep copies round-trip through JSON instead of generated DeepCopyInto; run controller-gen if these
 // objects ever get hot enough for it to matter.
 func deepCopy[T any](in *T) *T {
@@ -123,3 +162,5 @@ func (in *AgentTest) DeepCopyObject() runtime.Object              { return deepC
 func (in *AgentTestList) DeepCopyObject() runtime.Object          { return deepCopy(in) }
 func (in *HoldfastConnection) DeepCopyObject() runtime.Object     { return deepCopy(in) }
 func (in *HoldfastConnectionList) DeepCopyObject() runtime.Object { return deepCopy(in) }
+func (in *HoldfastCanary) DeepCopyObject() runtime.Object         { return deepCopy(in) }
+func (in *HoldfastCanaryList) DeepCopyObject() runtime.Object     { return deepCopy(in) }

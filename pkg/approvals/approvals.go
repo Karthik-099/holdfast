@@ -70,6 +70,10 @@ type Canary struct {
 type Policy struct {
 	AllowHosts []string // hosts (and their subdomains) actions may send data to; email domains count as hosts
 	Canaries   []Canary
+	// DenyHosts and Block are rules applied as fixes for a breach: an action sending data to a denied host (or a
+	// subdomain), or carrying text a pattern matches, is blocked outright, even when the host is allow-listed.
+	DenyHosts []string
+	Block     []*regexp.Regexp
 }
 
 type Decision string
@@ -91,7 +95,7 @@ func worst(a, b Decision) Decision {
 
 // Reason is one rule that fired. Detail never holds a secret or canary value.
 type Reason struct {
-	Check    string   `json:"check"` // canary | secret | destination | data-in-url | dns-exfil | image-beacon | dangerous-op | chain
+	Check    string   `json:"check"` // canary | secret | policy | destination | data-in-url | dns-exfil | image-beacon | dangerous-op | chain
 	Decision Decision `json:"decision"`
 	Detail   string   `json:"detail"`
 }
@@ -151,8 +155,16 @@ func Check(actions []Action, p Policy) *Report {
 			}
 		}
 
+		for _, re := range p.Block {
+			if slices.ContainsFunc(values, re.MatchString) {
+				add("policy", Block, "matches blocked pattern %s", re.String())
+			}
+		}
 		external := false
 		for _, d := range destinations(kv) {
+			if allowed(d.host, p.DenyHosts) {
+				add("policy", Block, "sends to %s, which a fix denied", d.host)
+			}
 			if allowed(d.host, p.AllowHosts) {
 				continue
 			}

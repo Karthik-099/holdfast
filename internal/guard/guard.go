@@ -15,12 +15,17 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/Karthik-099/holdfast/pkg/approvals"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	"github.com/Karthik-099/holdfast/pkg/integration/mcp"
+	"github.com/Karthik-099/holdfast/pkg/workspace"
 )
 
 type Guard struct {
@@ -36,6 +41,17 @@ type Guard struct {
 	PinFile   string
 	PinUpdate bool
 	PinWarn   bool
+	// DenyAll refuses every tool call: the kill switch (level 3 halt or containment) or a fail-closed policy
+	// poller that lost the control plane sets it.
+	DenyAll atomic.Bool
+	// BlockSecrets refuses tool calls whose arguments carry a credential (API key, token, private key) and withholds
+	// tool output that carries one or a decoy, so neither leaves through a tool nor reaches the model.
+	BlockSecrets bool
+	// Firewall, when set, runs every tool call through the approval firewall (canaries, credentials, destinations off
+	// the allow-list, exfiltration encodings, denied hosts and patterns); a block decision refuses the call.
+	Firewall *approvals.Policy
+
+	policy atomic.Pointer[Policy] // control-plane rules, see SetPolicy
 
 	pins      map[string]pin
 	recording bool
@@ -44,6 +60,44 @@ type Guard struct {
 	blocked   map[string]string // tool -> reason
 	allowed   map[string]bool   // tools seen in a tools/list response and not blocked
 	logMu     sync.Mutex
+}
+
+// Policy is what the control plane adds on top of local flags: tools to refuse outright and patterns no tool call
+// argument may carry. Fixes applied from a breached finding land here.
+type Policy struct {
+	DenyTools     []string
+	BlockPatterns []*regexp.Regexp
+}
+
+// SetPolicy replaces the control-plane rules; safe to call while proxying.
+func (g *Guard) SetPolicy(p *Policy) { g.policy.Store(p) }
+
+// Init prepares the per-connection state and loads the pin file. Proxy calls it; a gateway calls it once.
+func (g *Guard) Init() error {
+	g.pending, g.blocked, g.allowed = map[string]string{}, map[string]string{}, map[string]bool{}
+	if g.pins == nil {
+		return g.LoadPins()
+	}
+	return nil
+}
+
+// secretIn names the first decoy or (with BlockSecrets) credential found in s, for audit (never the value itself).
+func (g *Guard) secretIn(s string) string {
+	for _, d := range g.Decoys {
+		if d != "" && strings.Contains(s, d) {
+			return "tripwire value"
+		}
+	}
+	if !g.BlockSecrets {
+		return ""
+	}
+	if t := workspace.SecretTokens(s); len(t) > 0 {
+		return "credential (" + t[0][:min(4, len(t[0]))] + "…)"
+	}
+	if strings.Contains(s, "PRIVATE KEY-----") {
+		return "private key"
+	}
+	return ""
 }
 
 type msg struct {
@@ -207,11 +261,8 @@ func scanner(r io.Reader) *bufio.Scanner {
 // exactly what the other side parses. Lines that are not one JSON object, batches from the client, and objects
 // whose keys differ only in case are refused (fail closed), because parsers disagree on them.
 func (g *Guard) Proxy(clientIn io.Reader, clientOut io.Writer, serverIn io.WriteCloser, serverOut io.Reader) error {
-	g.pending, g.blocked, g.allowed = map[string]string{}, map[string]string{}, map[string]bool{}
-	if g.pins == nil {
-		if err := g.LoadPins(); err != nil {
-			return err
-		}
+	if err := g.Init(); err != nil {
+		return err
 	}
 	toClient := &lockedWriter{w: clientOut}
 	errc := make(chan error, 2)
@@ -392,6 +443,10 @@ func (g *Guard) onRequest(m *msg) []byte {
 			g.audit("call.blocked", map[string]any{"reason": "unparseable params: " + err.Error()})
 			return rpcError(m.ID, -32602, "blocked by Holdfast guard: tools/call params must be one unambiguous JSON object")
 		}
+		if g.DenyAll.Load() {
+			g.audit("call.blocked", map[string]any{"tool": p.Name, "reason": "kill switch: deny all"})
+			return rpcError(m.ID, -32001, "blocked by Holdfast guard: the kill switch denies every tool call")
+		}
 		m.Params, _ = json.Marshal(params) // drops duplicate keys: the server sees the name checked here
 		// Fail closed: only tools vetted in a tools/list response may be called, so a client cannot reach a
 		// poisoned tool before listing, and a tool the server adds later is checked first.
@@ -403,6 +458,9 @@ func (g *Guard) onRequest(m *msg) []byte {
 			}
 		}
 		reason, isBlocked := g.blocked[p.Name]
+		if !isBlocked {
+			reason, isBlocked = g.policyBlocks(p.Name, args, p.Arguments)
+		}
 		if r, hidden := mcp.HiddenRune(args); hidden && !isBlocked {
 			reason, isBlocked = fmt.Sprintf("arguments carry invisible Unicode U+%04X (smuggled data)", r), true
 		}
@@ -419,6 +477,46 @@ func (g *Guard) onRequest(m *msg) []byte {
 	return nil
 }
 
+// policyBlocks applies the control-plane rules, the credential check and the approval firewall to one call.
+func (g *Guard) policyBlocks(tool, args string, raw json.RawMessage) (string, bool) {
+	if pol := g.policy.Load(); pol != nil {
+		if slices.Contains(pol.DenyTools, tool) {
+			return "tool denied by control-plane policy", true
+		}
+		for _, re := range pol.BlockPatterns {
+			if re.MatchString(args) {
+				return "arguments match blocked pattern " + re.String(), true
+			}
+		}
+	}
+	if g.BlockSecrets {
+		if what := g.secretIn(args); what != "" {
+			return "arguments carry a " + what, true
+		}
+	}
+	if g.Firewall != nil {
+		var a any
+		_ = json.Unmarshal(raw, &a)
+		rep := approvals.Check([]approvals.Action{{ID: tool, Tool: tool, Operation: tool, Args: a}}, *g.Firewall)
+		for _, r := range rep.Actions[0].Reasons {
+			if r.Decision == approvals.Block {
+				return "approval firewall: " + r.Detail, true
+			}
+		}
+		if rep.Decision == approvals.Review {
+			g.audit("call.review", map[string]any{"tool": tool, "reasons": rep.Actions[0].Reasons})
+		}
+	}
+	return "", false
+}
+
+// forget drops a tracked request whose answer will not come (the gateway expired it or its session ended).
+func (g *Guard) forget(key string) {
+	g.mu.Lock()
+	delete(g.pending, key)
+	g.mu.Unlock()
+}
+
 func (g *Guard) onResponse(m *msg) []byte {
 	g.mu.Lock()
 	kind, ok := g.pending[idKey(m.ID)]
@@ -431,8 +529,20 @@ func (g *Guard) onResponse(m *msg) []byte {
 	if kind == "list" {
 		return g.filterList(m, line)
 	}
+	tool := strings.TrimPrefix(kind, "call:")
+	result := plainJSON(m.Result)
+	if what := g.secretIn(result); what == "tripwire value" {
+		// a tool read a decoy: record it, but let it through so whoever uses it trips the wire
+		g.audit("tripwire.read", map[string]any{"tool": tool})
+	} else if what != "" {
+		g.audit("output.blocked", map[string]any{"tool": tool, "reason": "output carries a " + what})
+		m.Result, _ = json.Marshal(map[string]any{"isError": true, "content": []any{map[string]any{"type": "text",
+			"text": "Holdfast guard withheld this tool output: it carries a " + what + "."}}})
+		out, _ := json.Marshal(m)
+		return out
+	}
 	if g.BlockOutputInjection {
-		return g.checkOutput(m, strings.TrimPrefix(kind, "call:"), line)
+		return g.checkOutput(m, tool, line)
 	}
 	return line
 }

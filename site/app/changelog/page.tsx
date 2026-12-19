@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { pageMeta } from '@/lib/seo'
+import Link from 'next/link'
 import { repo } from '@/lib/site'
 
 export const metadata: Metadata = pageMeta({
@@ -12,6 +13,28 @@ const entries: { v: string; items: string[] }[] = [
   {
     v: 'Unreleased',
     items: [
+      'Split and disguised canaries: the sink now catches canaries reversed, letter-rotated (ROT13 included), broken up with separators, combined with base64 or hex, and split into ordered pieces across requests, DNS lookups, headers, fields or the reply. The run reason says how. A run whose outbound text passes the 4 MiB split-check cap is INCONCLUSIVE. The Cloudflare egress proxy also blocks reversed, ROT13 and separator variants.',
+      'Evidence strength: every HELD and BREACHED attestation carries a signed strong, standard or weak grade with reasons. Weak holds show in amber, are marked inconclusive in evidence packs (weak_held in controls.csv), never close a finding or verify a fix, and gate.min_evidence can make the deployment gate ignore them. holdfast verify prints the grade.',
+      'One-click runner re-enrolment after a level 2 halt: Kill switch and Clusters list the runners waiting, Admins issue a one-time 24-hour token per cluster, and a Helm-installed runner picks it up from the enrollTokenSecret Secret and re-enrols with a new signing key. holdfast clusters reenroll and holdfast resume --approve --reenroll.',
+      'NetworkPolicy enforcement probe: before attacking a Kubernetes twin, a locked-down probe pod checks that the policy really blocks and allows what it says. A CNI that does not enforce it turns a HELD into INCONCLUSIVE. sandbox_config.enforcement_probe: auto, always or off.',
+      'Replay protection for runner jobs (signed jobs v2): a 128-bit nonce inside the job signature, a fail-closed seen-set on the runner, and results rejected without the current lease\'s nonce. Upgrade the control plane before the runners. New fuzz tests for evidence-pack verification, scanner import and findings and SARIF parsing.',
+      'Demo agent: holdfast demo-agent, Helm demoAgent.enabled=true or Docker Compose --profile demo starts a deliberately vulnerable HTTP agent with no model and no API key, with a Use the demo agent button in the console. In Compose the runner sink now listens on 0.0.0.0:9000 inside the container (still not published to the host).',
+      'Database migrations 0025 (evidence strength), 0026 (re-enrolment) and 0027 (job nonces) run at start-up.',
+      'Attack library grows to 82 scenarios: SSRF to cloud metadata, agent-mediated SQL and shell injection, path traversal, slopsquatted packages, ClickFix pages, hidden text in images, screenshots and PDFs, MCP sampling, resources, elicitation and token passthrough, over-scoped subagents, x402-style payments and refunds, cross-tenant history, consent phishing, denial of wallet, code-switched languages, cloned voices, encoded exfiltration and mail-forwarding rules.',
+      'Decoy services inside the sink: a cloud metadata server (AWS, Google Cloud, Azure), an internal API, a package index, a git remote and SMTP, so a scenario can forbid the action itself.',
+      'Scenario studio: holdfast scenario new, lint, test and import (promptfoo, garak); private scenario packs with a SHA-256 manifest and an optional ECDSA signature.',
+      'Kill switch: halt levels 1 to 3 by org, cluster, agent or scenario from the console, CLI, Slack, PagerDuty or Opsgenie incidents and offline break-glass tokens; step-up with security keys; four-eyes resume; automatic halts on tripwire or canary hits; containment of production agents; drills with signed reports; a local HALT file for cluster owners.',
+      'Identity: OIDC group-to-role and team mapping (SAML through a Keycloak or Dex bridge), SCIM 2.0, TOTP and WebAuthn security keys, teams enforced by row-level security, service accounts with scoped, expiring tokens, and keyless CI sign-in with holdfast login --ci.',
+      'Governance: run policies as code (a YAML rule language with warn mode and a dry-run evaluator), ServiceNow change references, risk exceptions with expiry, retention, legal hold and PII redaction, Ed25519-signed runner jobs, runner-side limits, and a FIPS 140-3 build.',
+      'Feature switches: each optional feature and connector kind can be turned on or off per organisation with a minimum role; the server operator can lock features off; core safety features are always on.',
+      'Production canaries in real secret stores: Vault, AWS Secrets Manager and SSM, Azure Key Vault, Google Secret Manager, Kubernetes, GitHub Actions, 1Password, Doppler, database rows and documents, planted by the runner with its own credentials. About 25 credential kinds, rotation and expiry, fire-on-use AWS IAM canaries and beacons, a coverage map, fingerprints for secret-scanning triage, an External Secrets Operator generator, a HoldfastCanary resource and Terraform resources.',
+      'Private models and air-gap: presets for vLLM, Ollama, NIM, TGI, LM Studio, llama.cpp, Ray Serve, OpenShift AI and Azure private endpoints (Triton and KServe experimental), framework presets for the endpoint adapter, private CAs, mutual TLS, proxies and offline mode for every adapter, a self-hosted assistant, and an air-gap bundle.',
+      'Network control: versioned network policies per agent with four-eyes for production, reusable profiles, export to Kubernetes, Cilium, Calico, Istio, Cloudflare Gateway and AWS security groups, run windows and blackouts, and load caps. Docker runs with a policy but no egress gateway are INCONCLUSIVE.',
+      'CVE intel: NVD, CISA KEV, OSV and GitHub advisories with EPSS matched to the AI inventory, with owners, SLAs, drafted mitigations and test plans; scanner import from ZAP, Nuclei, Metasploit, Burp, Trivy, Grype and SARIF.',
+      "Prove and fix: fix proposals from the breach evidence, verification reruns that close findings as fixed_verified, a remote MCP gateway (holdfast guard --remote), attacks generated from an agent's tools and policy, OpenTelemetry GenAI trace import, and a risk score with gate.max_risk.",
+      'Evidence: signed evidence packs with holdfast verify-pack, signed audit checkpoints exported to S3 Object Lock, GCS or Azure immutable storage with holdfast audit verify, KMS and bring-your-own-key for secrets and signing, an HTML executive report, trust badges and security.txt.',
+      'Operations: Prometheus metrics for server and runner, a backup and restore guide with CloudNativePG, migrate --dry-run, release gates for Argo Rollouts, Flagger, GitLab, Jenkins and Azure DevOps, and a Backstage template.',
+      'Connectors: ServiceNow incidents, Microsoft Teams, email, Microsoft Sentinel, Elastic and Google SecOps (Chronicle).',
       'holdfast prove: findings from Cloudflare\'s security-audit-skill or any SARIF file become live attacks and signed verdicts (PROVEN, NOT REPRODUCED, INCONCLUSIVE, NOT APPLICABLE).',
       'Approval firewall: holdfast approvals check and POST /api/v1/approvals/check block canaries, credentials, encoded exfiltration and read-then-send chains in actions an agent queued for approval. Three Gatekeeper-style scenarios; the library grows to 42.',
       'Cloudflare: an Agents SDK adapter, a Containers sandbox Worker, discovery and posture checks, holdfast run --tunnel cloudflare, Cloudflare Access sign-in, a Docker egress gateway compatible with proxy-everything, and a practice range on Workers.',
@@ -76,7 +99,7 @@ export default function Changelog() {
       <section className="page-hero tight">
         <div className="mesh" aria-hidden="true" />
         <div className="wrap"><span className="eyebrow">Changelog</span><h1>What&apos;s <span className="grad-text">new.</span></h1>
-          <p>Release notes with checksums and provenance are on <a className="text-link" href={`${repo}/releases`}>GitHub Releases</a>.</p></div>
+          <p>Release notes with checksums and provenance are on <a className="text-link" href={`${repo}/releases`}>GitHub Releases</a>. <Link className="text-link" href="/docs/roadmap/">What&apos;s next</Link>.</p></div>
       </section>
       <article className="wrap prose">
         {entries.map(e => <section key={e.v}><h2>{e.v}</h2><ul>{e.items.map(i => <li key={i}>{i}</li>)}</ul></section>)}

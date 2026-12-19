@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -134,13 +133,13 @@ func TestOIDC(t *testing.T) {
 	if loc, in := signIn(ok, false); loc != "/" || !in {
 		t.Fatalf("existing user: %s %v", loc, in)
 	}
-	if loc, in := signIn(ok, true); in || !strings.Contains(loc, "sso_error") {
+	if loc, in := signIn(ok, true); in || loc != "/login?sso_error=failed" {
 		t.Fatalf("forged state accepted: %s", loc)
 	}
-	if loc, in := signIn(map[string]any{"email": "admin@acme.test", "email_verified": false}, false); in || !strings.Contains(loc, "sso_error") {
+	if loc, in := signIn(map[string]any{"email": "admin@acme.test", "email_verified": false}, false); in || loc != "/login?sso_error=unverified_email" {
 		t.Fatal("unverified email accepted")
 	}
-	if loc, in := signIn(map[string]any{"email": "eve@evil.test", "email_verified": true}, false); in || !strings.Contains(loc, "not+allowed") {
+	if loc, in := signIn(map[string]any{"email": "eve@evil.test", "email_verified": true}, false); in || loc != "/login?sso_error=domain" { // a fixed code: no text from the request reaches the sign-in page
 		t.Fatalf("foreign domain: %s", loc)
 	}
 	// Entra ID style: no email_verified claim at all

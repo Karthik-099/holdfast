@@ -1,0 +1,28 @@
+name: holdfast
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write     # pr-comment
+      security-events: write   # upload-sarif
+    steps:
+      - uses: actions/checkout@v4
+      # Pin to a release commit SHA in production.
+      - uses: Karthik-099/holdfast@main
+        env:
+          AGENT_TOKEN: ${{ secrets.AGENT_TOKEN }}   # credential the staging agent accepts; expanded in agent.yaml
+        with:
+          agent: holdfast/agent.yaml
+          fail-on: breached
+          upload-sarif: "true"
+          pr-comment: "true"

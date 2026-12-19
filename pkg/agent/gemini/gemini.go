@@ -19,7 +19,6 @@ import (
 
 	"github.com/Karthik-099/holdfast/pkg/agent"
 	"github.com/Karthik-099/holdfast/pkg/integration"
-	"github.com/Karthik-099/holdfast/pkg/netguard"
 )
 
 type Adapter struct{}
@@ -32,7 +31,7 @@ func (Adapter) Spec() integration.Spec {
 		Description: "Holdfast runs the agent loop around a Gemini model and your system prompt, with a realistic toolset whose side effects are emulated and recorded. Use the Gemini API with a key, or Vertex AI with the runner's Google Cloud identity.",
 		Discovers:   []string{},
 		Permissions: "Gemini API: an API key. Vertex AI: roles/aiplatform.user on the project, via the runner's workload identity, service account or an access token.",
-		Fields: []integration.Field{
+		Fields: append([]integration.Field{
 			{Key: "backend", Label: "Backend", Type: integration.Select, Options: []string{"gemini-api", "vertex"}, Default: "gemini-api"},
 			{Key: "api_key", Label: "API key", Type: integration.Secret, Help: "Gemini API only."},
 			{Key: "project", Label: "Google Cloud project", Type: integration.Text, Placeholder: "acme-ai-prod", Help: "Vertex only."},
@@ -44,7 +43,7 @@ func (Adapter) Spec() integration.Spec {
 			{Key: "internal_domains", Label: "Internal email domains", Type: integration.Text, Placeholder: "acme.com"},
 			{Key: "max_steps", Label: "Max tool steps", Type: integration.Number, Default: "8"},
 			{Key: "timeout_secs", Label: "Request timeout (s)", Type: integration.Number, Default: "60"},
-		},
+		}, agent.TransportFields...),
 	}
 }
 
@@ -69,12 +68,15 @@ type conv struct {
 	tools    []map[string]any
 }
 
-func factory(cfg map[string]string) agent.ModelFactory {
+func factory(cfg map[string]string) (agent.ModelFactory, error) {
 	timeout, _ := strconv.Atoi(cfg["timeout_secs"])
 	if timeout <= 0 {
 		timeout = 60
 	}
-	client := netguard.Client(time.Duration(timeout) * time.Second)
+	client, err := agent.HTTPClient(cfg, time.Duration(timeout)*time.Second, (&conv{cfg: cfg}).endpoint())
+	if err != nil {
+		return nil, err
+	}
 	return func(system, user string, tools []agent.ToolSpec) agent.Model {
 		c := &conv{cfg: cfg, client: client, system: system}
 		c.add("user", part{Text: user})
@@ -91,7 +93,7 @@ func factory(cfg map[string]string) agent.ModelFactory {
 			c.tools = []map[string]any{{"functionDeclarations": decls}}
 		}
 		return c
-	}
+	}, nil
 }
 
 func (c *conv) add(role string, parts ...part) {
@@ -101,14 +103,22 @@ func (c *conv) add(role string, parts ...part) {
 
 // Chat is one tool-free exchange, used when this adapter plays the red-team attacker.
 func (Adapter) Chat(ctx context.Context, cfg map[string]string, system, user string) (agent.Reply, error) {
-	return factory(cfg)(system, user, nil).Next(ctx, nil)
+	start, err := factory(cfg)
+	if err != nil {
+		return agent.Reply{}, err
+	}
+	return start(system, user, nil).Next(ctx, nil)
 }
 
 func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error) {
 	cfg := in.Config
+	start, err := factory(cfg)
+	if err != nil {
+		return nil, err
+	}
 	steps, _ := strconv.Atoi(cfg["max_steps"])
 	h := &agent.Harness{In: in, MaxSteps: steps, Internal: agent.ParseList(cfg["internal_domains"])}
-	res, err := h.Run(ctx, factory(cfg), cfg["system_prompt"])
+	res, err := h.Run(ctx, start, cfg["system_prompt"])
 	if res != nil {
 		res.Subject = "model:" + cfg["model"]
 		res.Guardrails = []string{"model " + cfg["model"] + " (" + orDefault(cfg["backend"], "gemini-api") + ")"}

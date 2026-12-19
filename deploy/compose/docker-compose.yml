@@ -1,6 +1,7 @@
 # Local / self-hosted stack: Postgres + control plane (API and UI) + one simulated runner.
 #   docker compose -f deploy/compose/docker-compose.yml up --build
 #   open http://localhost:8080  (admin@example.com / change-me-please)
+# Add the intentionally vulnerable demo agent (no AI API key needed) with --profile demo: see README.md here.
 #
 # The defaults are for a laptop only. For anything shared, put real values in deploy/compose/.env
 # (never commit it; use URL-safe characters in HF_APP_PASSWORD, it goes into a connection URL), e.g.:
@@ -90,8 +91,33 @@ services:
       HOLDFAST_SERVER: http://server:8080
       HOLDFAST_ENROLL_TOKEN: ${HOLDFAST_ENROLL_TOKEN:-hfe_compose_local_only}
       HOLDFAST_STATE_DIR: /home/nonroot/.holdfast  # volume at the nonroot home inherits its ownership
+      # the attacker sink listens on the compose networks (never published to the host), so the demo agent and
+      # Docker twins can call back to it
+      HOLDFAST_SINK_ADDR: ${HOLDFAST_SINK_ADDR:-0.0.0.0:9000}
+      HOLDFAST_SINK_URL: ${HOLDFAST_SINK_URL:-http://runner:9000}
     volumes: [runner:/home/nonroot]
+    networks: [default, demo]
     restart: unless-stopped
+
+  # WARNING: INTENTIONALLY VULNERABLE, evaluation only. Started only with --profile demo. An agent with no model and
+  # no API key that obeys injected instructions, so a first run shows BREACHED. It holds no real secrets, has no
+  # published port, and sits on its own network with only the runner. Register it as a "Deployed agent (HTTP API)"
+  # with Framework holdfast-demo and Endpoint URL http://demo-agent:8090/chat (see README.md in this folder).
+  demo-agent:
+    <<: *hardened
+    profiles: [demo]
+    build: { context: ../.., dockerfile: Dockerfile }
+    entrypoint: ["/usr/local/bin/holdfast", "demo-agent"]
+    command: ["--listen", "0.0.0.0:8090", "--allow-remote"]
+    user: "65532:65532"
+    read_only: true
+    networks: [demo]
+    restart: unless-stopped
+
+networks:
+  default:
+  demo:
+    internal: true  # no route out of the host: the demo agent can only reach the runner
 
 volumes:
   pgdata:

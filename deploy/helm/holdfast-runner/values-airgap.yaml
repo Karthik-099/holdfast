@@ -1,0 +1,9 @@
+# Air-gapped runner: helm install holdfast-runner <chart> -f values-airgap.yaml --set server=... --set enrollToken=...
+# scripts/airgap-bundle.sh --registry HOST rewrites registry.internal.example below to HOST.
+image:
+  repository: registry.internal.example/karthik-099/holdfast
+  tag: ""                 # empty = the chart appVersion (the bundle's version)
+  pullPolicy: IfNotPresent
+imagePullSecrets: []      # e.g. [{name: internal-registry}]
+# A control plane behind a private CA: ConfigMap with key ca.crt.
+caConfigMap: ""

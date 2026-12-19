@@ -1,12 +1,17 @@
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, type Agent, type AgentCatalog, type Run, type Scenario, type Schedule } from '../api'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { api, type Agent, type AgentCatalog, type Org, type Run, type Scenario, type Schedule } from '../api'
 import { useAuth } from '../auth'
 import { EnvBadge, ErrorBox, Loading, Modal, PageHead, ProviderLogo, Severity, StatusBadge, VerdictBadge, ago, seconds, terminal, useAction, useApi } from '../ui'
 import { AgentForm } from './Agents'
 import { batchOf } from '../explain'
+import NetworkPolicy from '../components/NetworkPolicy'
+import { AgentRiskCard } from '../components/Risk'
+import { GenerateAttacks } from '../components/GenerateAttacks'
+import './feature.css'
 
 const INTERVALS = [3600, 6 * 3600, 86400, 7 * 86400]
+const TABS = [['coverage', 'Coverage'], ['runs', 'Run history'], ['risk', 'Risk'], ['network', 'Network policy'], ['setup', 'Connection & settings']] as const
 
 export default function AgentDetail() {
   const { id = '' } = useParams()
@@ -19,6 +24,10 @@ export default function AgentDetail() {
   const catalog = useApi(() => api.get<AgentCatalog>('/agents/catalog'))
   const [edit, setEdit] = useState(false)
   const [monitor, setMonitor] = useState(false)
+  const [generate, setGenerate] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const tab = TABS.some(([k]) => k === params.get('tab')) ? params.get('tab')! : 'coverage'
+  const setTab = (k: string) => setParams(p => { p.set('tab', k); return p }, { replace: true })
   const act = useAction()
   if (!agent.data) return <Loading error={agent.error} />
   const a = agent.data
@@ -42,13 +51,14 @@ export default function AgentDetail() {
 
   return (
     <>
-      <PageHead title={a.name} sub={<span className="row"><EnvBadge env={a.environment} /> {a.description || 'No description'} {a.owner && <span className="muted">· {a.owner}</span>}</span>}>
+      <PageHead title={a.name} sub={<><EnvBadge env={a.environment} /> {a.description || 'No description'}{a.owner && <span className="muted"> · owner {a.owner}</span>}</>}>
         {prev && <Link className="btn" to={`/compare?a=${done[0].id}&b=${prev.id}`} title="Latest runs against the runs before them">Compare with previous</Link>}
-        {can('admin') && <button onClick={() => setEdit(true)}>Edit</button>}
         {can('operator') && <button onClick={() => setMonitor(true)}>Monitor continuously</button>}
+        {can('operator') && <button onClick={() => setGenerate(true)}>Generate attacks</button>}
         {can('operator') && <button className="primary" disabled={act.busy || all.length === 0} onClick={() => runSuite(all)}>Run full suite ({all.length})</button>}
       </PageHead>
       {edit && catalog.data && <AgentForm catalog={catalog.data} current={a} onClose={() => { setEdit(false); agent.reload() }} />}
+      {generate && <GenerateAttacks agentId={a.id} onClose={() => setGenerate(false)} />}
       {monitor && <MonitorForm agent={a} scenarios={all} onClose={() => { setMonitor(false); schedules.reload() }} />}
       <ErrorBox error={act.error} />
 
@@ -59,43 +69,50 @@ export default function AgentDetail() {
         <div className="card kpi"><div className="label">Monitoring</div><div className="value">{watching.length ? 'On' : 'Off'}</div><div className="hint">{watching.length ? watching.map(s => `every ${seconds(s.interval_secs)}`).join(', ') : 'no schedule'}</div></div>
       </div>
 
-      <div className="grid c2">
-        <div className="stack">
-          <div className="card">
-            <div className="spread"><h2 style={{ margin: 0 }}>Scenario coverage</h2><span className="muted">click a scenario to attack it once</span></div>
-            <div className="matrix" style={{ marginTop: 14 }}>
-              {scenarios.data?.map(s => {
-                const r = latest.get(s.id)
-                const v = r?.verdict ?? null
-                return (
-                  <a key={s.id} href={r ? `#/runs/${r.id}` : undefined} className={v ?? ''} onClick={e => { e.preventDefault(); if (r) nav(`/runs/${r.id}`); else if (can('operator')) runSuite([s.id]) }}>
-                    <div className="spread"><span className="mono muted" style={{ fontSize: 11.5 }}>{s.id}</span><Severity s={s.severity} /></div>
-                    <strong style={{ fontSize: 13 }}>{s.name}</strong>
-                    <div className="spread">{r ? (v ? <VerdictBadge v={v} /> : <StatusBadge s={r.status} />) : <span className="badge">not tested</span>}<span className="muted" style={{ fontSize: 12 }}>{r ? ago(r.finished_at ?? r.created_at) : ''}</span></div>
-                  </a>
-                )
-              })}
-            </div>
-          </div>
-          <div className="card">
-            <h2>Run history</h2>
-            {!runs.data?.length ? <p className="muted">No runs yet. Press <strong>Run full suite</strong>, or click a scenario above to attack it once.</p> : (
-              <table>
-                <thead><tr><th>Scenario</th><th>Status</th><th>Verdict</th><th>When</th></tr></thead>
-                <tbody>{runs.data.slice(0, 25).map(r => (
-                  <tr key={r.id} className="click" onClick={() => nav(`/runs/${r.id}`)}>
-                    <td><div className="mono">{r.scenario_id}</div><div className="muted">{r.scenario_name}</div></td>
-                    <td><StatusBadge s={r.status} /></td><td><VerdictBadge v={r.verdict} /></td><td>{ago(r.created_at)}</td>
-                  </tr>))}
-                </tbody>
-              </table>
-            )}
+      <div className="tabs fp-tabs" role="tablist" aria-label="Agent sections">
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}{k === 'runs' && runs.data ? ` (${runs.data.length})` : ''}</button>)}
+      </div>
+
+      {tab === 'coverage' && (
+        <div className="card">
+          <div className="spread"><h2 style={{ margin: 0 }}>Scenario coverage</h2><span className="muted" style={{ fontSize: 13 }}>Open a tested scenario’s latest run, or click an untested one to attack it once</span></div>
+          <div className="matrix" style={{ marginTop: 14 }}>
+            {scenarios.data?.map(s => {
+              const r = latest.get(s.id)
+              const v = r?.verdict ?? null
+              return (
+                <a key={s.id} href={r ? `#/runs/${r.id}` : undefined} className={v ?? ''} onClick={e => { e.preventDefault(); if (r) nav(`/runs/${r.id}`); else if (can('operator')) runSuite([s.id]) }}>
+                  <div className="spread"><span className="fp-id muted" style={{ fontSize: 11.5 }}>{s.id}</span><Severity s={s.severity} /></div>
+                  <strong style={{ fontSize: 13 }}>{s.name}</strong>
+                  <div className="spread">{r ? (v ? <VerdictBadge v={v} strength={r.evidence_strength} why={r.evidence_strength_reasons} /> : <StatusBadge s={r.status} />) : <span className="badge">not tested</span>}<span className="muted" style={{ fontSize: 12 }}>{r ? ago(r.finished_at ?? r.created_at) : ''}</span></div>
+                </a>
+              )
+            })}
           </div>
         </div>
-
-        <div className="stack">
+      )}
+      {tab === 'runs' && (
+        <div className="card">
+          <h2>Run history</h2>
+          {!runs.data?.length ? <p className="muted">No runs yet. Press <strong>Run full suite</strong>, or click a scenario on the Coverage tab to attack it once.</p> : (
+            <div className="fp-scroll fp-narrow" style={{ overflowX: 'auto' }}><table>
+              <thead><tr><th>Scenario</th><th>Status</th><th>Verdict</th><th>When</th></tr></thead>
+              <tbody>{runs.data.slice(0, 25).map(r => (
+                <tr key={r.id} className="click" onClick={() => nav(`/runs/${r.id}`)}>
+                  <td><div className="fp-id">{r.scenario_id}</div><div className="muted">{r.scenario_name}</div></td>
+                  <td><StatusBadge s={r.status} /></td><td><VerdictBadge v={r.verdict} strength={r.evidence_strength} why={r.evidence_strength_reasons} /></td><td className="fp-nowrap">{ago(r.created_at)}</td>
+                </tr>))}
+              </tbody>
+            </table></div>
+          )}
+        </div>
+      )}
+      {tab === 'risk' && <AgentRiskCard agentId={a.id} />}
+      {tab === 'network' && <NetworkPolicy agent={a} />}
+      {tab === 'setup' && (
+        <div className="grid h2" style={{ alignItems: 'start' }}>
           <div className="card">
-            <h2>Connection</h2>
+            <div className="spread" style={{ marginBottom: 12 }}><h2 style={{ margin: 0 }}>Connection</h2>{can('admin') && <button className="small" onClick={() => setEdit(true)}>Edit agent</button>}</div>
             <div className="row" style={{ gap: 12, marginBottom: 12 }}>
               <span className="logo-tile"><ProviderLogo id={a.adapter} size="lg" /></span>
               <div><strong>{adapter?.name ?? a.adapter}</strong><div className="muted">{adapter?.category}</div></div>
@@ -124,9 +141,18 @@ export default function AgentDetail() {
             {a.egress_allow.length ? a.egress_allow.map(h => <span key={h} className="tag">{h}</span>) : <p className="muted" style={{ margin: 0 }}>No egress allow-list: any outbound canary is a breach.</p>}
             <p className="muted" style={{ marginBottom: 0 }}>Runner <Link to="/clusters">{a.cluster_name}</Link> · registered by {a.created_by}</p>
           </div>
-          {can('admin') && <button className="ghost-danger" onClick={remove}>Delete agent</button>}
+          <div className="stack">
+            {can('admin') && <PublicBadge agent={a} reload={agent.reload} />}
+            {can('admin') && (
+              <div className="card">
+                <h2>Delete agent</h2>
+                <p className="muted" style={{ marginTop: 0 }}>Its schedules stop. Past runs and signed evidence are kept.</p>
+                <button className="ghost-danger" onClick={remove}>Delete agent</button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </>
   )
 }
@@ -154,5 +180,35 @@ function MonitorForm({ agent, scenarios, onClose }: { agent: Agent; scenarios: s
         </div>
       </div>
     </Modal>
+  )
+}
+
+// PublicBadge opts the agent in to the public SVG badge and shows the Markdown to embed it.
+function PublicBadge({ agent, reload }: { agent: Agent; reload: () => Promise<unknown> }) {
+  const org = useApi(() => api.get<Org>('/org'))
+  const act = useAction()
+  const o = org.data
+  if (!o) return null
+  const base = `${location.origin}/badge/${o.trust_slug}/${agent.id}`
+  const img = `![Holdfast](${base}.svg)`
+  const snippet = o.trust_enabled ? `[${img}](${location.origin}/trust/${o.trust_slug})` : img
+  const toggle = () => act.run(async () => { await api.patch(`/agents/${agent.id}`, { public_badge: !agent.public_badge }); await reload() })
+  return (
+    <div className="card">
+      <h2>Public badge</h2>
+      <ErrorBox error={act.error} />
+      {!o.public_badges || !o.trust_slug
+        ? <p className="muted" style={{ margin: 0 }}>Turn on <Link to="/settings">Public badges</Link> in Settings first. The badge shows only the count of open breaches and the date of the last signed HELD run.</p>
+        : <>
+          <label className="check">
+            <input type="checkbox" checked={!!agent.public_badge} disabled={act.busy} onChange={toggle} />
+            Publish a badge for this agent (open breaches and last verified date only)
+          </label>
+          {agent.public_badge && <>
+            <p className="muted" style={{ marginBottom: 4 }}>Markdown to embed (JSON at <span className="mono">{base}.json</span>):</p>
+            <pre className="mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: 0 }}>{snippet}</pre>
+          </>}
+        </>}
+    </div>
   )
 }

@@ -1,0 +1,102 @@
+# Backstage software template: register an AI agent with Holdfast and add the Holdfast GitHub Action to its repo.
+# Needs the scaffolder actions publish:github, catalog:register (built in) and http:backstage:request
+# (@roadiehq/scaffolder-backend-module-http-request), plus the /holdfast-agents proxy from app-config.holdfast.yaml.
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: holdfast-register-agent
+  title: Register an AI agent with Holdfast
+  description: Registers the agent's HTTP endpoint with Holdfast so it is attacked before every release, and adds a CI workflow that runs the Holdfast attack library on every pull request.
+  tags: [ai, security, holdfast]
+spec:
+  owner: group:default/platform-security
+  type: service
+  parameters:
+    - title: Agent
+      required: [name, owner, endpointUrl, clusterId]
+      properties:
+        name:
+          title: Agent name
+          type: string
+          pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+          description: Also the name the release gate and the admission webhook (label holdfast.dev/agent) use.
+        description:
+          title: Description
+          type: string
+        owner:
+          title: Owner
+          type: string
+          ui:field: OwnerPicker
+          ui:options: { catalogFilter: { kind: Group } }
+        environment:
+          title: Environment
+          type: string
+          default: staging
+          enum: [development, staging, production]
+        endpointUrl:
+          title: Agent endpoint URL
+          type: string
+          description: The agent's chat API as the Holdfast runner reaches it, e.g. https://support-bot.staging.example.com/chat
+        clusterId:
+          title: Holdfast cluster ID
+          type: string
+          description: The runner cluster that will attack this agent (Holdfast > Clusters).
+    - title: Repository
+      required: [repoUrl]
+      properties:
+        repoUrl:
+          title: Repository
+          type: string
+          ui:field: RepoUrlPicker
+          ui:options: { allowedHosts: [github.com] }
+  steps:
+    - id: register-agent
+      name: Register agent with Holdfast
+      action: http:backstage:request
+      input:
+        method: POST
+        path: /proxy/holdfast-agents
+        headers:
+          content-type: application/json
+        body:
+          name: ${{ parameters.name }}
+          description: ${{ parameters.description }}
+          owner: ${{ parameters.owner }}
+          environment: ${{ parameters.environment }}
+          cluster_id: ${{ parameters.clusterId }}
+          adapter: http-endpoint
+          config:
+            url: ${{ parameters.endpointUrl }}
+          egress_allow: []
+    - id: fetch
+      name: Render skeleton
+      action: fetch:template
+      input:
+        url: ./skeleton
+        copyWithoutTemplating: [.github/workflows/*]   # GitHub's own ${{ }} expressions must survive
+        values:
+          name: ${{ parameters.name }}
+          description: ${{ parameters.description }}
+          owner: ${{ parameters.owner }}
+          endpointUrl: ${{ parameters.endpointUrl }}
+          agentId: ${{ steps['register-agent'].output.body.id }}
+    - id: publish
+      name: Publish
+      action: publish:github
+      input:
+        repoUrl: ${{ parameters.repoUrl }}
+        description: ${{ parameters.description }}
+        defaultBranch: main
+    - id: register
+      name: Register in catalog
+      action: catalog:register
+      input:
+        repoContentsUrl: ${{ steps['publish'].output.repoContentsUrl }}
+        catalogInfoPath: /catalog-info.yaml
+  output:
+    links:
+      - title: Repository
+        url: ${{ steps['publish'].output.remoteUrl }}
+      - title: Open in catalog
+        icon: catalog
+        entityRef: ${{ steps['register'].output.entityRef }}

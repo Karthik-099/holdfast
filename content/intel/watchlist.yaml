@@ -1,7 +1,8 @@
 # What counts as AI-agent relevant in live vulnerability feeds.
 # themes: keywords searched in NVD descriptions and matched against CISA KEV entries.
 #   The tag links matching vulnerabilities to scenarios with the same tag.
-# packages: exact packages queried in OSV (which includes GitHub Security Advisories).
+# packages: exact packages queried in OSV and the GitHub Advisory Database, together with the packages found in each
+#   org's AI inventory (discovery and Trivy or Grype imports).
 #   Ecosystems use OSV names: npm, PyPI, Go, crates.io, Maven, NuGet, RubyGems.
 themes:
   - tag: mcp

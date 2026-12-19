@@ -1,0 +1,92 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: holdfastcanaries.holdfast.dev
+spec:
+  group: holdfast.dev
+  scope: Namespaced
+  names:
+    kind: HoldfastCanary
+    listKind: HoldfastCanaryList
+    plural: holdfastcanaries
+    singular: holdfastcanary
+    shortNames: [hfcanary]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - { name: Kind, type: string, jsonPath: .spec.kind }
+        - { name: Secret, type: string, jsonPath: .spec.target.secretName }
+        - { name: Version, type: integer, jsonPath: .status.version }
+        - { name: Ready, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].status' }
+        - { name: Rotated, type: date, jsonPath: .status.rotatedAt }
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          description: >-
+            A Holdfast canary credential written into a Kubernetes Secret in this namespace. Any use of the value is an
+            incident in Holdfast. Creating needs an Operator-role token; rotateEvery, and refilling a deleted Secret,
+            call /api/v1/canaries/generate, which needs an Approver-role token.
+          properties:
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
+            spec:
+              type: object
+              required: [connectionRef, kind, target]
+              properties:
+                connectionRef:
+                  type: string
+                  description: Name of a HoldfastConnection in this namespace.
+                kind:
+                  type: string
+                  minLength: 1
+                  description: Credential kind, e.g. aws_key, api_key, db_password.
+                  x-kubernetes-validations:
+                    - { rule: self == oldSelf, message: kind is immutable }
+                name:
+                  type: string
+                  description: Canary name in Holdfast. Default <namespace>-<metadata.name>.
+                  x-kubernetes-validations:
+                    - { rule: self == oldSelf, message: name is immutable }
+                target:
+                  type: object
+                  required: [secretName]
+                  description: Secret the operator creates and owns. It refuses to overwrite a Secret it did not create.
+                  properties:
+                    secretName: { type: string, minLength: 1 }
+                    key: { type: string, default: value, pattern: '^[-._a-zA-Z0-9]+$' }
+                rotateEvery:
+                  type: string
+                  pattern: '^[1-9][0-9]*[dh]$'
+                  description: Rotate the value and rewrite the Secret this often, e.g. 30d or 12h. Empty never rotates.
+                expiresAt:
+                  type: string
+                  format: date-time
+                  description: When Holdfast retires the canary.
+            status:
+              type: object
+              properties:
+                observedGeneration: { type: integer, format: int64 }
+                canaryID: { type: string }
+                version: { type: integer, format: int64 }
+                hint: { type: string }
+                rotatedAt: { type: string, format: date-time }
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type: { type: string }
+                      status: { type: string, enum: ["True", "False", "Unknown"] }
+                      observedGeneration: { type: integer, format: int64 }
+                      lastTransitionTime: { type: string, format: date-time }
+                      reason: { type: string }
+                      message: { type: string }

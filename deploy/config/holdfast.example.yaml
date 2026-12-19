@@ -10,6 +10,8 @@ http:
     read_header_timeout: 10s
     shutdown_timeout: 30s
     max_body_bytes: 4194304
+    security_contact: ""
+    trusted_proxies: []   # CIDRs of your load balancers; only then is X-Forwarded-For used for rate limits and token IP allow-lists
 database:
     url: ""   # set HOLDFAST_DATABASE_URL instead
     max_conns: 20
@@ -50,6 +52,8 @@ runner:
     poll_interval: 1s
     online_window: 2m0s
     max_result_bytes: 33554432
+    job_signing_key: ""            # Ed25519 seed (base64) signing leased runs; empty: derived from secrets.encryption_key. Use HOLDFAST_JOB_SIGNING_KEY
+    job_signing_previous_key: ""   # during a rotation: the old key, so pinned runners accept the new one; remove once every runner has leased
 workers:
     scheduler_interval: 15s
     schedule_batch: 50
@@ -63,6 +67,11 @@ workers:
     allowed_private_cidrs: []      # private ranges webhooks and connectors may reach, e.g. [10.20.0.0/16]; metadata stays blocked
     discovery_batch: 50
     task_retention: 720h0m0s
+    # Corporate proxy for webhooks, connectors and intel feeds. Destinations are still resolved and checked against the
+    # private-address rules here first; the proxy resolves again, so also deny private ranges on the proxy itself.
+    egress_proxy: ""               # e.g. http://proxy.corp.example:3128; credentials: HOLDFAST_EGRESS_PROXY_USER / _PASSWORD
+    no_proxy: []                   # reached directly: hosts, .domain suffixes, CIDRs, e.g. [.corp.example, 10.20.0.0/16]
+    ca_bundle: ""                  # extra PEM roots (TLS-inspecting proxy, private CAs)
 intel:
     enabled: true
     interval: 6h0m0s
@@ -83,13 +92,42 @@ intel:
         enabled: true
         base_url: https://api.osv.dev
         concurrency: 4
+    ghsa:                          # GitHub Advisory Database; point base_url at a mirror, or disable, when air-gapped
+        enabled: true
+        base_url: https://api.github.com
+        token: ""                  # optional: raises the limit from 60 to 5,000 requests an hour
+        max_pages: 5
+    epss:                          # FIRST exploit prediction scores for CVEs
+        enabled: true
+        base_url: https://api.first.org/data/v1/epss
 content:
     scenario_dir: scenarios
     compliance_dir: content/compliance
     integration_rules: content/integrations/rules.yaml
+scenarios:                         # private scenario packs, added to the built-in library at start-up
+    extra_dirs: []                 # e.g. [/etc/holdfast/packs/acme]; a pack id may not reuse a built-in id
+    # A pack may hold MANIFEST.sha256 (sha256sum *.yaml > MANIFEST.sha256): then every *.yaml must be listed and match.
+    # With a key set, every pack also needs MANIFEST.sha256.sig, an ECDSA P-256 signature over the manifest:
+    #   openssl dgst -sha256 -sign pack.key -out MANIFEST.sha256.sig MANIFEST.sha256
+    pack_public_key: ""            # PEM public key file
 secrets:
     encryption_key: ""
     old_encryption_keys: ""        # comma-separated retired keys: still decrypt, and secrets are re-encrypted with encryption_key at start-up
+    # Envelope encryption with a KMS-held key (BYOK). When provider is set, encryption_key/old_encryption_keys only
+    # decrypt and stored secrets move under the KMS key at start-up. Credentials come from each provider's default
+    # chain (IRSA/instance role, GCP ADC/workload identity, Azure managed/workload identity).
+    #   aws:   key_id: alias/holdfast (symmetric), region: eu-west-1   needs kms:GenerateDataKey, kms:Decrypt
+    #   gcp:   key_id: projects/P/locations/L/keyRings/R/cryptoKeys/K   needs roles/cloudkms.cryptoKeyEncrypterDecrypter
+    #   azure: key_id: https://<vault>.vault.azure.net/keys/<name>       RSA key; needs wrapKey/unwrapKey
+    #   vault: key_id: <transit key>, vault_addr, vault_token (or VAULT_ADDR/VAULT_TOKEN), vault_mount: transit
+    kms:
+        provider: ""                 # aws | gcp | azure | vault
+        key_id: ""
+        region: ""
+        endpoint: ""                 # optional API base override (aws, gcp)
+        vault_addr: ""
+        vault_token: ""              # prefer the VAULT_TOKEN env var
+        vault_mount: ""
 install:
     image: ghcr.io/karthik-099/holdfast
     helm_chart: oci://ghcr.io/karthik-099/charts/holdfast-runner
@@ -106,6 +144,9 @@ assistant:
     timeout: 2m0s
     rate_limit: 60
     fallbacks: true
+    provider: anthropic            # openai-compatible: a self-hosted model at base_url (e.g. http://vllm.ml.svc:8000/v1)
+    ca_bundle: ""                  # PEM or file path trusted for base_url (private CA)
+    offline: false                 # refuse assistant requests to any host but base_url's
 posture:
     snapshot_interval: 1h0m0s
     retention: 4320h0m0s
@@ -119,8 +160,10 @@ findings:
 gate:
     block_severity: critical   # open findings at or above this block: critical | high | medium | low
     require_tested: false      # also block registered agents that have never completed a run
+    min_evidence: none         # none | weak | standard | strong: a HELD graded below this does not count as tested (and blocks untested agents)
     require_retest_on_change: true # after an agent's adapter/model/prompt/endpoint changes, block it until a new run holds what held before
     mode: enforce              # enforce | warn (allow, with a warning)
+    max_risk: 0                # block agents whose risk score (0-100) is above this; 0 = off
 approvals:                     # approval firewall: POST /api/v1/approvals/check vets queued agent actions before bulk approval
     allow_hosts: []            # hosts (and subdomains) queued actions may send data to, for every org; requests may add more
     max_actions: 500           # actions per check
@@ -130,6 +173,45 @@ connectors:                    # issue trackers, Slack approvals, paging and SIE
     siem_batch: 100            # events per Splunk / Datadog / OTLP request (1-1000)
     max_attempts: 10           # retries (exponential backoff from workers.retry_base) before an event is dropped
     slack_max_skew: 5m         # Slack callbacks older than this are refused (replay protection, 30s-5m)
+killswitch:
+    single_admin_resume: false # resume is four-eyes; true lets an org with exactly one admin resume alone
+    step_up_window: 5m         # a sign-in this recent counts as step-up for destructive kill-switch actions
+    incident_webhooks: []      # PagerDuty / Opsgenie incidents that halt: POST /integrations/incidents/<name>
+    # - name: pd-prod
+    #   kind: pagerduty          # X-PagerDuty-Signature (v3 webhooks); opsgenie: X-Holdfast-Signature: sha256=<hex>
+    #   org: Acme
+    #   secret_env: HOLDFAST_PD_WEBHOOK_SECRET
+    #   rules:
+    #     - { match: "agent", scope: "cluster:prod", level: 1 }
+identity:                      # IdP groups -> roles and teams, super-admins, CI federation
+    groups_claim: ""           # ID-token claim with the user's groups: "groups" (Okta, Keycloak, Dex, Entra ID); HOLDFAST_OIDC_GROUPS_CLAIM
+    role_map: {}               # group -> org role, highest wins; re-evaluated at every SSO sign-in and SCIM change (removal demotes)
+    #   hf-admins: admin
+    #   hf-approvers: approver
+    required_groups: []        # if set, only members of one of these groups may sign in with SSO; HOLDFAST_OIDC_REQUIRED_GROUPS
+    team_map: {}               # group -> "team:role"; teams are created on first use, IdP memberships are synced, manual ones kept
+    #   payments-devs: payments:operator
+    #   payments-leads: payments:approver
+    superadmins: []            # emails that may list, create and suspend orgs; HOLDFAST_SUPERADMINS
+    ci_trust: []               # POST /api/v1/auth/token-exchange: CI OIDC token -> short-lived scoped service-account token
+    # - name: gh-main
+    #   issuer: https://token.actions.githubusercontent.com
+    #   audience: holdfast
+    #   org: Acme
+    #   service_account: ci-gate          # create it first: Settings -> Service accounts, or holdfast sa create ci-gate --role operator
+    #   scopes: [gate:read, runs:create, runs:read]
+    #   ttl: 15m                          # at most 1h
+    #   claims:                           # every entry must match (glob); must pin repository/project
+    #     repository: acme/agents
+    #     ref: refs/heads/main
+    #     environment: production
+    # - name: gitlab-main
+    #   issuer: https://gitlab.com
+    #   audience: holdfast
+    #   org: Acme
+    #   service_account: ci-gate
+    #   scopes: [gate:read]
+    #   claims: { project_path: acme/agents, ref_protected: "true" }
 bootstrap:
     org_name: Default
     admin_email: ""
@@ -139,3 +221,33 @@ bootstrap:
 log:
     level: info
     format: json
+
+# Prometheus /metrics on a separate listener (never the API port). Empty addr: off. The runner takes the same
+# keys (metrics.addr / metrics.token, HOLDFAST_METRICS_ADDR / HOLDFAST_METRICS_TOKEN) and must not reuse sink_addr.
+# Server: holdfast_runs_total{status,verdict}, holdfast_run_lease_wait_seconds, holdfast_lease_handler_duration_seconds,
+#   holdfast_outbox_oldest_undelivered_seconds{queue}, holdfast_connector_delivery_failures_total{kind},
+#   holdfast_halts_active, holdfast_canary_sightings_total, holdfast_intel_feed_sync_age_seconds{feed}, holdfast_build_info.
+#   Counters are per replica (sum them); database-backed gauges refresh every 30s and are cluster-wide (use max).
+# Runner: holdfast_runner_runs_total{verdict}, holdfast_runner_twin_teardown_failures_total, holdfast_runner_halted,
+#   holdfast_runner_build_info.
+metrics:
+    addr: ""                      # e.g. ":9464"
+    token: ""                     # HOLDFAST_METRICS_TOKEN; scrapers send "Authorization: Bearer <token>"; recommended
+
+evidence:                      # the control plane's evidence key: signs evidence packs and audit checkpoints
+  signing_key: ""              # PEM ECDSA P-256 (HOLDFAST_EVIDENCE_SIGNING_KEY); empty: derived from secrets.encryption_key
+  # kms: {provider: aws, key_id: "alias/holdfast-evidence", region: eu-west-1}   # or sign with an asymmetric KMS key (ECDSA_SHA_256)
+  checkpoints:
+    interval: 1h               # sign each org's audit chain head this often (when it grew); negative: off
+    export: ""                 # s3://bucket/prefix (Object Lock COMPLIANCE) | gs://bucket/prefix (bucket retention) |
+                               # https://<acct>.blob.core.windows.net/<container>/prefix (version-level immutability) | file:///dir
+    retain_days: 2555          # S3 retain-until / Azure immutability period
+    region: ""                 # S3 region (default AWS_REGION)
+
+# Feature switches (Settings → Features, `holdfast features`). Org admins turn optional features on or off and set
+# the lowest role that may use each. Here the operator locks features off for every org (allow: false; an org admin
+# cannot turn them back on) or sets the default an org starts with. Env: HOLDFAST_FEATURES_LOCKED and
+# HOLDFAST_FEATURES_OFF, comma-separated keys. Keys: `holdfast features list`. Unknown keys fail startup.
+features: {}
+  # connector.slack: {allow: false}        # e.g. an air-gapped install: no outbound chat
+  # evidence.public_badges: {default: false}

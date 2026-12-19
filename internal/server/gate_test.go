@@ -188,6 +188,16 @@ func TestGateRetestOnConfigChange(t *testing.T) {
 	}
 	run(scen[1], "HELD", after, "2 seconds")
 	run(scen[2], "HELD", after, "2 seconds")
+	if err := s.DB.AsSystem(ctx, func(tx pgx.Tx) error { // a weak HELD proves too little to count as the retest
+		_, err := tx.Exec(ctx, `UPDATE runs SET evidence_strength='weak' WHERE id=$1`, fmt.Sprintf("ar-fp-%d", n))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if g := gate(); g.Allowed || len(g.Retest) != 1 || g.Retest[0] != scen[2] {
+		t.Fatalf("a weak HELD passed the retest: %+v", g)
+	}
+	run(scen[2], "HELD", after, "3 seconds")
 	if g := gate(); !g.Allowed || len(g.Retest) != 0 {
 		t.Fatalf("a full passing rerun must unblock: %+v", g)
 	}

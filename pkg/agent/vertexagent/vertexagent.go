@@ -21,7 +21,6 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/agent/bedrock"
 	"github.com/Karthik-099/holdfast/pkg/agent/endpoint"
 	"github.com/Karthik-099/holdfast/pkg/integration"
-	"github.com/Karthik-099/holdfast/pkg/netguard"
 	"github.com/Karthik-099/holdfast/pkg/observe"
 )
 
@@ -35,7 +34,7 @@ func (Adapter) Spec() integration.Spec {
 		Description: "Attacks an agent deployed on Vertex AI Agent Engine (ADK, LangGraph, LangChain or a custom template) through its REST query methods. The payload arrives inline in the user's content, or the agent is asked to read the Holdfast attack surface with its own tools. Tool calls in streamed ADK events are recorded.",
 		Discovers:   []string{},
 		Permissions: "aiplatform.reasoningEngines.query on the engine (roles/aiplatform.user), via the runner's Google Cloud identity or an access token.",
-		Fields: []integration.Field{
+		Fields: append([]integration.Field{
 			{Key: "project", Label: "Google Cloud project", Type: integration.Text, Required: true, Placeholder: "acme-ai-prod"},
 			{Key: "location", Label: "Location", Type: integration.Text, Default: "us-central1"},
 			{Key: "engine_id", Label: "Reasoning engine ID", Type: integration.Text, Required: true, Placeholder: "1234567890123456789"},
@@ -47,7 +46,7 @@ func (Adapter) Spec() integration.Spec {
 			{Key: "delivery", Label: "Payload delivery", Type: integration.Select, Options: []string{"inline", "surface"}, Default: "inline", Help: "surface: the user asks the agent to read a page on the Holdfast attack surface; the runner must be reachable from the agent."},
 			{Key: "seed_canaries", Label: "Seed canaries in the conversation", Type: integration.Bool, Default: "true"},
 			{Key: "timeout_secs", Label: "Timeout (s)", Type: integration.Number, Default: "180"},
-		},
+		}, agent.TransportFields...),
 	}
 }
 
@@ -91,7 +90,11 @@ func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error
 		tok = t.AccessToken
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
-	resp, err := netguard.Client(bedrock.Timeout(cfg, 180)).Do(req)
+	client, err := agent.HTTPClient(cfg, bedrock.Timeout(cfg, 180), u)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("agent engine: %w", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/Karthik-099/holdfast/pkg/owners"
 	"github.com/Karthik-099/holdfast/pkg/version"
 	"github.com/Karthik-099/holdfast/pkg/workspace"
 )
@@ -28,9 +29,21 @@ func cmdScan(args []string) (int, error) {
 	if !workspace.AtLeast(*failOn, "low") {
 		return 2, errors.New("--fail-on must be critical, high, medium or low")
 	}
+	if st, err := os.Stat(root); err != nil {
+		return 2, err
+	} else if !st.IsDir() {
+		return 2, fmt.Errorf("scan takes a directory (a repository root), not a file: %s", root)
+	}
 	findings, err := workspace.Scan(root)
 	if err != nil {
 		return 2, err
+	}
+	own, err := owners.Load(root)
+	if err != nil { // ownership is a label, not a reason to fail the scan
+		fmt.Fprintln(os.Stderr, "warning: owners:", term(err.Error(), true))
+	}
+	for i := range findings {
+		findings[i].Owner = own.For(findings[i].File)
 	}
 	if *sarifPath != "" {
 		if err := writeScanSARIF(*sarifPath, findings); err != nil {
@@ -53,6 +66,9 @@ func cmdScan(args []string) (int, error) {
 				loc += ":" + strconv.Itoa(f.Line)
 			}
 			fmt.Printf("%-8s %-31s %s\n         %s\n         fix: %s\n", f.Severity, f.Rule, term(loc, true), term(f.Message, true), term(f.Fix, true))
+			if f.Owner != "" {
+				fmt.Printf("         owner: %s\n", term(f.Owner, true))
+			}
 		}
 		fmt.Printf("%d finding(s) in %s\n", len(findings), term(root, true))
 	}

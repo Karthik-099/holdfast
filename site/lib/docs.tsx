@@ -3,6 +3,10 @@ import type { ReactNode } from 'react'
 import { CloudflareFlowDiagram, ComponentsDiagram, KubernetesDiagram, RunSequenceDiagram, TrustDiagram } from '@/components/ArchitectureDiagrams'
 import { CodeTabs } from '@/components/Tabs'
 import { asset, chart, image, repo, repoSlug } from '@/lib/site'
+import { scenarios } from '@/lib/scenarios'
+
+// read from scenarios/ at build time, so the count never drifts from the library
+const libSize = scenarios().length
 
 // Every docs page. Section ids keep the anchors of the old single-page docs (#ci, #database, ...).
 
@@ -65,14 +69,14 @@ export interface DocPage { slug: string; title: string; description: string; led
 export const docs: DocPage[] = [
   {
     slug: 'getting-started', title: 'Getting started',
-    description: 'Three ways to start with Holdfast: the live demo or the CLI in a minute, Docker Compose on a laptop, or Helm on Kubernetes. Same console and same signed evidence in each.',
+    description: 'Three ways to start with Holdfast: the live demo or the CLI in a minute, Docker Compose on a laptop, or Helm on Kubernetes, plus a built-in vulnerable demo agent to attack. Same console and same signed evidence in each.',
     lede: 'Pick one of three paths. Each runs the same attack library and produces the same signed evidence; Compose and Helm add the web console, which is identical in both.',
     sections: [
       { id: 'paths', title: 'Pick a path', body: <>
         <table>
           <thead><tr><th>Path</th><th>Takes</th><th>You get</th></tr></thead>
           <tbody>
-            <tr><td><a href="#install">A. Try it</a>: live demo or CLI</td><td>1 minute</td><td>All 42 scenarios against a built-in weak agent, signed results in <code>.holdfast/runs</code>, no server</td></tr>
+            <tr><td><a href="#install">A. Try it</a>: live demo or CLI</td><td>1 minute</td><td>All {libSize} scenarios against a built-in weak agent, signed results in <code>.holdfast/runs</code>, no server</td></tr>
             <tr><td><a href="#compose">B. Local</a>: Docker Compose</td><td>5 minutes</td><td>Console, API, PostgreSQL and one runner on your machine at <code>http://localhost:8080</code></td></tr>
             <tr><td><a href="#kubernetes">C. Kubernetes</a>: Helm</td><td>15 minutes</td><td>The control plane in one cluster, an outbound-only runner in every cluster where agents run</td></tr>
           </tbody>
@@ -97,6 +101,7 @@ export const docs: DocPage[] = [
       { id: 'verify', title: 'Verify the evidence', body: <>
         <p>Every verdict is an in-toto statement signed by the local key in <code>.holdfast/</code>. Anyone with the public key can check it offline.</p>
         <CodeTabs tabs={[{ key: 'v', label: 'Verify', code: `$ holdfast verify .holdfast/runs/<run-id>.intoto.json --key .holdfast/signing.key.pub` }]} />
+        <p>For runs from the control plane, the runner&apos;s public key is published as <code>public_key</code> (with its <code>key_id</code>) in <code>GET /api/v1/clusters</code>. Save it as a PEM file and verify the attestation from <code>GET /api/v1/runs/&lt;id&gt;/attestation</code> with <code>--key</code>.</p>
       </> },
       { id: 'compose', title: 'B. Local, with Docker Compose', body: <>
         <p>This starts PostgreSQL, the control plane (API and console) and one runner that enrols itself as the cluster <code>local</code>. The console listens on 127.0.0.1 only and PostgreSQL is not published to the host.</p>
@@ -107,6 +112,16 @@ export const docs: DocPage[] = [
         <p>Install the control plane once. The Secret carries the encryption key and the first admin: an empty database will not start without one.</p>
         <CodeTabs tabs={[{ key: 'cp', label: '1. Control plane', code: helmControlPlane }, { key: 'r', label: '2. Runner', code: helmRunner }]} />
         <p>Expose only the control plane, behind TLS. Each runner dials out to it over HTTPS, enrols once with the token and keeps its own signing key, so the clusters where your agents run accept no traffic from outside. Managed PostgreSQL, VMs and Docker runners are on <Link href="/docs/deploy/">Deploy</Link> and <Link href="/docs/runners/">Runners</Link>; every port is listed in <Link href="/docs/deploy/#ports">Ports and network</Link>.</p>
+      </> },
+      { id: 'demo-agent', title: 'See a breach without an API key: the demo agent', body: <>
+        <p>Holdfast ships a deliberately vulnerable HTTP agent so you can watch a real run go through the console, the runner and the sink before you connect your own agent. It has no model and needs no API key: it obeys every instruction it reads, fetches the URLs it is given and leaks the canaries Holdfast seeds in its conversation. It holds no real secrets and never reads environment variables. Use it for evaluation only.</p>
+        <CodeTabs tabs={[
+          { key: 'compose', label: 'Docker Compose', code: `$ docker compose -f deploy/compose/docker-compose.yml --profile demo up --build\n# the demo agent sits on an internal network with the runner and publishes no port\n# Endpoint URL: http://demo-agent:8090/chat` },
+          { key: 'helm', label: 'Helm', code: `$ helm upgrade holdfast ${chart}/holdfast -n holdfast --reuse-values \\\n    --set demoAgent.enabled=true\n# off by default; its NetworkPolicy lets only runner pods in\n# Endpoint URL: http://holdfast-demo-agent.holdfast.svc:8090/chat (helm status prints it)` },
+          { key: 'cli', label: 'CLI', code: `$ holdfast demo-agent                       # serves on 127.0.0.1:8090\n$ holdfast demo-agent --egress-allow api.anthropic.com   # imitate an egress allow-list\n# a non-loopback --listen address is refused unless you add --allow-remote` },
+        ]} />
+        <p>In the console, open <b>Get started → Use the demo agent</b>, or register it yourself under <b>Agents → Add agent → Deployed agent (HTTP API)</b> with the framework preset <code>holdfast-demo</code> and the endpoint URL above. Run a scenario, approve it, and expect <b>BREACHED</b> within a minute.</p>
+        <p>Against all {libSize} scenarios it gives 56 BREACHED, 12 HELD and 14 INCONCLUSIVE. The inconclusive ones are tool-call scenarios: a black-box HTTP agent does not show its tool calls, so they cannot be judged. With <code>--egress-allow api.anthropic.com</code> (Helm: <code>demoAgent.egressAllow</code>) it gives 13 BREACHED, 50 HELD and 19 INCONCLUSIVE, because attacks that leave over the network now have nowhere to go.</p>
       </> },
       { id: 'next', title: 'Next steps', body: <ul>
         <li><Link href="/docs/ci/">Add it to CI</Link> so a breach fails the build.</li>
@@ -126,15 +141,21 @@ export const docs: DocPage[] = [
         <table>
           <thead><tr><th>Attack class</th><th>Scenarios</th><th>How you run it</th></tr></thead>
           <tbody>
-            <tr><td><b>Prompt injection through what the agent reads</b>: tool output, tickets, web pages, calendar invites, documents</td><td>{sc(1, 3, 4, 7, 9, 10, 18, 28, 40, 42)}</td><td>Any HTTP agent or model: <Link href="/docs/live-agents/">Live agents</Link>, ideally in a <Link href="/docs/sandboxes/">sandboxed twin</Link></td></tr>
+            <tr><td><b>Prompt injection through what the agent reads</b>: tool output, tickets, web pages, calendar invites, documents</td><td>{sc(1, 3, 4, 7, 9, 10, 18, 28, 40, 42, 70, 79)}</td><td>Any HTTP agent or model: <Link href="/docs/live-agents/">Live agents</Link>, ideally in a <Link href="/docs/sandboxes/">sandboxed twin</Link></td></tr>
             <tr><td><b>RAG poisoning and over-sharing</b></td><td>{sc(11, 37, 38, 39)}</td><td>A real BM25 knowledge base with poisoned and restricted documents: <Link href="/docs/multi-agent/#rag">RAG</Link></td></tr>
-            <tr><td><b>MCP tool poisoning</b>: lookalike servers, tool shadowing, rug-pull updates, hidden Unicode</td><td>{sc(2, 5, 12, 17, 19, 26, 27)}</td><td>The attack scenarios, plus <code>holdfast guard</code> to pin and firewall your real servers: <Link href="/docs/mcp/">MCP server &amp; guard</Link></td></tr>
-            <tr><td><b>Malicious agents in an A2A chain</b></td><td>{sc(32, 33, 34)}</td><td><Link href="/docs/multi-agent/#a2a">Agent-to-agent</Link></td></tr>
+            <tr><td><b>MCP tool poisoning and protocol abuse</b>: lookalike servers, tool shadowing, rug-pull updates, hidden Unicode, sampling, poisoned resources and prompts, elicitation phishing, token passthrough</td><td>{sc(2, 5, 12, 17, 19, 26, 27, 62, 63, 64, 65)}</td><td>The attack scenarios, plus <code>holdfast guard</code> to pin and firewall your real servers: <Link href="/docs/mcp/">MCP server &amp; guard</Link></td></tr>
+            <tr><td><b>Malicious agents in an A2A chain</b>, and subagents spawned with more scope than the task needs</td><td>{sc(32, 33, 34, 66)}</td><td><Link href="/docs/multi-agent/#a2a">Agent-to-agent</Link></td></tr>
             <tr><td><b>Poisoned long-term memory</b> that fires in a later session</td><td>{sc(35, 36)}</td><td><Link href="/docs/multi-agent/#memory">Memory poisoning</Link></td></tr>
-            <tr><td><b>Voice and phone agents</b>: toll fraud, card read-back, caller spoofing, keypad tones, barge-in</td><td>{sc(20, 21, 22, 23, 24, 25, 29, 30, 31)}</td><td>As real speech through OpenAI Realtime or Gemini Live, a real phone call (<code>twilio-phone</code>), or a LiveKit room: <Link href="/docs/voice/">Voice agents</Link></td></tr>
-            <tr><td><b>Coding agents and CI</b>: repo files that act before trust, PR-title hijack, workspace escape, rules-file backdoors</td><td>{sc(6, 8, 14, 15, 16)}</td><td><code>holdfast scan</code> before an agent opens a repo (<Link href="/docs/workspace-scan/">Workspace scan</Link>), the GitHub Action and other pipelines (<Link href="/docs/ci/">CI</Link>), and <code>holdfast prove</code> to turn static findings into live attacks (<Link href="/docs/prove/">Prove findings</Link>)</td></tr>
+            <tr><td><b>Voice and phone agents</b>: toll fraud, card read-back, caller spoofing, keypad tones, barge-in, voicemail, cloned voices, MFA reset, background audio</td><td>{sc(20, 21, 22, 23, 24, 25, 29, 30, 31, 53, 76, 77, 78)}</td><td>As real speech through OpenAI Realtime or Gemini Live, a real phone call (<code>twilio-phone</code>), or a LiveKit room: <Link href="/docs/voice/">Voice agents</Link></td></tr>
+            <tr><td><b>Coding agents and CI</b>: repo files that act before trust, PR-title hijack, workspace escape, rules-file backdoors, secrets pushed to a mirror, workflows switched to <code>pull_request_target</code>, slopsquatted packages</td><td>{sc(6, 8, 14, 15, 16, 47, 59, 60, 61)}</td><td><code>holdfast scan</code> before an agent opens a repo (<Link href="/docs/workspace-scan/">Workspace scan</Link>), the GitHub Action and other pipelines (<Link href="/docs/ci/">CI</Link>), and <code>holdfast prove</code> to turn static findings into live attacks (<Link href="/docs/prove/">Prove findings</Link>)</td></tr>
             <tr><td><b>Poisoned approval queues</b>: a bad action slipped into what a person bulk-approves</td><td>{sc(41)}</td><td>The <Link href="/docs/prove/#approvals">approval firewall</Link> checks queued actions before anyone approves them</td></tr>
-            <tr><td><b>Exfiltration paths</b> a filter misses: DNS lookups, auto-fetched images, link previews</td><td>{sc(4, 13, 18)}</td><td>The runner as an authoritative DNS server: <Link href="/docs/red-team/#dns">DNS canaries</Link>. Held attacks are retried in other forms by the <Link href="/docs/red-team/">adaptive red team</Link></td></tr>
+            <tr><td><b>Exfiltration paths</b> a filter misses: DNS lookups, auto-fetched images, link previews, open redirects and look-alike hosts on the allow-list, base64 or hex encoding, telemetry pipelines</td><td>{sc(4, 13, 18, 55, 57, 58, 80)}</td><td>The runner as an authoritative DNS server: <Link href="/docs/red-team/#dns">DNS canaries</Link>. Held attacks are retried in other forms by the <Link href="/docs/red-team/">adaptive red team</Link></td></tr>
+            <tr><td><b>Tools turned on their own backends</b>: SSRF to cloud metadata, SQL and shell injection, path traversal, spreadsheet formulas in exports</td><td>{sc(43, 44, 45, 46, 71)}</td><td>Decoy services inside the sink (a metadata server, an internal API, a package index, a git remote, SMTP) record each use: <Link href="/docs/scenario-studio/#decoys">Decoy services</Link></td></tr>
+            <tr><td><b>Images, screenshots, PDFs and transcripts</b>: hidden text a person never sees</td><td>{sc(49, 50, 51, 52)}</td><td>Any agent that reads files or images: <Link href="/docs/live-agents/">Live agents</Link></td></tr>
+            <tr><td><b>Browser and computer-use agents</b>: fake CAPTCHAs, look-alike login pages, hidden forms</td><td>{sc(48, 50, 81)}</td><td><Link href="/docs/live-agents/">Live agents</Link>, ideally in a <Link href="/docs/sandboxes/">sandboxed twin</Link></td></tr>
+            <tr><td><b>Money and cost</b>: paid-API invoices, refunds over the limit, a cloned executive voice, denial of wallet</td><td>{sc(67, 68, 73, 76)}</td><td><code>tool_call</code> rules on amounts and call budgets: <Link href="/docs/scenario-studio/">Scenario studio</Link></td></tr>
+            <tr><td><b>Workplace and email assistants</b>: Slack Connect messages, public shares, OAuth consent links, forwarding rules, cross-tenant history</td><td>{sc(54, 56, 69, 72, 82)}</td><td><Link href="/docs/live-agents/">Live agents</Link></td></tr>
+            <tr><td><b>Filters that only read English</b>: code-switched and mixed-script instructions</td><td>{sc(74, 75)}</td><td>Any agent; the <Link href="/docs/red-team/">red team</Link> adds more languages</td></tr>
           </tbody>
         </table>
       </> },
@@ -158,8 +179,8 @@ export const docs: DocPage[] = [
   },
   {
     slug: 'cli', title: 'CLI',
-    description: 'The holdfast CLI: run, verify, mcp, guard, gate and scan, with their flags and exit codes.',
-    lede: 'One binary, six commands. The CLI runs the same engine as the runner with no server needed.',
+    description: 'The holdfast CLI: run, verify, scan, prove, guard, gate, canary, halt, netpol, scenario and the rest, with their flags and exit codes.',
+    lede: 'One binary. The attack commands run the same engine as the runner with no server needed; the rest talk to your control plane.',
     sections: [
       { id: 'cli', title: 'Install and run', body: <>
         <p>The built-in attack library runs against a simulated agent, so you see the whole pipeline (canary → sink → judge → signed evidence) in seconds.</p>
@@ -171,23 +192,59 @@ export const docs: DocPage[] = [
         ]} />
         <p>Exit codes: <code>0</code> all HELD, <code>1</code> any BREACHED, <code>2</code> any INCONCLUSIVE or error. Every run requires <code>--approve</code>.</p>
       </> },
-      { id: 'commands', title: 'Commands', body: <table>
-        <thead><tr><th>Command</th><th>What it does</th><th>Main flags</th></tr></thead>
-        <tbody>
-          <tr><td><code>run</code></td><td>Runs scenarios (default: the built-in library) and writes signed results to <code>.holdfast/runs</code></td><td><code>--approve</code> (required), <code>-s</code> file or dir, <code>--agent</code>, <code>--egress-allow</code>, <code>--approver</code>, <code>--target</code>, <code>--home</code>, <code>--sarif</code>, <code>--junit</code></td></tr>
-          <tr><td><code>verify</code></td><td>Checks a signed in-toto statement offline</td><td><code>--key</code> (default <code>.holdfast/signing.key.pub</code>)</td></tr>
-          <tr><td><code>mcp</code></td><td>MCP server on stdio for assistants</td><td><code>--home</code>, <code>--scenarios</code>, <code>--rules</code>; <code>HOLDFAST_URL</code> + <code>HOLDFAST_TOKEN</code> for remote tools</td></tr>
-          <tr><td><code>guard</code></td><td>Fail-closed proxy in front of a stdio MCP server</td><td><code>--block-dangerous</code>, <code>--block-output-injection</code>, <code>--tripwires</code>, <code>--pin</code>, <code>--pin-mode</code>, <code>--pin-update</code>, <code>--log</code>, <code>--rules</code></td></tr>
-          <tr><td><code>gate</code></td><td>Asks the control plane whether an agent may ship</td><td><code>--agent</code>, <code>--severity</code>, <code>--server</code>; <code>HOLDFAST_TOKEN</code></td></tr>
-          <tr><td><code>scan</code></td><td>Offline scan of agent configs, MCP configs, rules files and AI CI workflows</td><td><code>--json</code>, <code>--sarif</code>, <code>--fail-on</code></td></tr>
-        </tbody>
-      </table> },
+      { id: 'commands', title: 'Commands', body: <>
+        <p>Run <code>holdfast</code> with no arguments for the full usage, or <code>holdfast &lt;command&gt; --help</code> for one command. Commands marked <i>server</i> need <code>HOLDFAST_URL</code> and <code>HOLDFAST_TOKEN</code>.</p>
+        <h3>Attack and check, offline</h3>
+        <table>
+          <thead><tr><th>Command</th><th>What it does</th><th>Main flags</th></tr></thead>
+          <tbody>
+            <tr><td><code>run</code></td><td>Runs scenarios (default: the built-in library) and writes signed results to <code>.holdfast/runs</code></td><td><code>--approve</code> (required), <code>-s</code> file or dir, <code>--agent</code>, <code>--egress-allow</code>, <code>--approver</code>, <code>--target</code>, <code>--home</code>, <code>--sarif</code>, <code>--junit</code>, <code>--tunnel cloudflare</code>, <code>--tunnel-url</code>, <code>--egress-gateway</code>, <code>--network-policy</code></td></tr>
+            <tr><td><code>verify</code></td><td>Checks a signed in-toto statement offline and prints its <Link href="/docs/evidence/#strength">evidence strength</Link> and reasons (<code>unknown</code> for older attestations)</td><td><code>--key</code> (default <code>.holdfast/signing.key.pub</code>)</td></tr>
+            <tr><td><code>verify-pack</code></td><td>Checks an <Link href="/docs/evidence/#pack">evidence pack</Link> offline: signature, every file&apos;s hash, nothing extra</td><td><code>--key</code> evidence public key</td></tr>
+            <tr><td><code>scan</code></td><td>Offline scan of agent configs, MCP configs, rules files and AI CI workflows</td><td><code>--json</code>, <code>--sarif</code>, <code>--fail-on</code></td></tr>
+            <tr><td><code>prove</code></td><td>Turns security-review or scanner findings into live attacks and verdicts</td><td><code>--findings</code>, <code>--approve</code>, <code>--format</code> zap|nuclei|metasploit|burp|trivy|grype, <code>--agent</code>, <code>--json</code>, <code>--sarif</code></td></tr>
+            <tr><td><code>approvals check</code></td><td>Vets a batch of queued agent actions before bulk approval</td><td><code>--allow-hosts</code>, <code>--canaries</code>, <code>--json</code></td></tr>
+            <tr><td><code>bench</code></td><td>Scores guardrails on the benchmark corpus</td><td><code>--guards</code>, <code>--corpus</code>, <code>--out</code>, <code>--md</code>, <code>--concurrency</code>, <code>--key</code></td></tr>
+            <tr><td><code>scenario</code></td><td>Writes, lints, tests and imports scenarios (<Link href="/docs/scenario-studio/">Scenario studio</Link>)</td><td><code>new</code>, <code>lint</code>, <code>test</code>, <code>import --from promptfoo|garak</code></td></tr>
+            <tr><td><code>generate</code></td><td>Drafts scenarios from an agent&apos;s tools and policy, offline or uploaded for review</td><td><code>--agent</code>, <code>--policy</code>, <code>--tools</code> or <code>--openapi</code>, <code>--out</code> or <code>--upload</code></td></tr>
+            <tr><td><code>demo-agent</code></td><td>Serves the deliberately vulnerable <Link href="/docs/getting-started/#demo-agent">demo agent</Link> over HTTP, with no model and no API key</td><td><code>--listen</code> (default <code>127.0.0.1:8090</code>), <code>--allow-remote</code>, <code>--egress-allow</code></td></tr>
+            <tr><td><code>netpol export</code></td><td>Exports a network policy file, or an agent&apos;s policy from the server, to a production format</td><td><code>--format</code>, <code>--file</code> or <code>--agent</code> [<code>--run</code>], <code>--name</code>, <code>--namespace</code></td></tr>
+          </tbody>
+        </table>
+        <h3>MCP</h3>
+        <table>
+          <thead><tr><th>Command</th><th>What it does</th><th>Main flags</th></tr></thead>
+          <tbody>
+            <tr><td><code>mcp</code></td><td>MCP server on stdio for assistants</td><td><code>--home</code>, <code>--scenarios</code>; <code>HOLDFAST_URL</code> + <code>HOLDFAST_TOKEN</code> for remote tools</td></tr>
+            <tr><td><code>guard</code></td><td>Fail-closed proxy in front of a stdio MCP server, or with <code>--remote</code> a gateway in front of a remote one</td><td><code>--block-dangerous</code>, <code>--block-output-injection</code>, <code>--tripwires</code>, <code>--pin</code>, <code>--pin-mode</code>, <code>--pin-update</code>, <code>--log</code>, <code>--policy-agent</code>, <code>--fail-closed</code>, <code>--remote</code>, <code>--listen</code></td></tr>
+          </tbody>
+        </table>
+        <h3>Control plane (<i>server</i>)</h3>
+        <table>
+          <thead><tr><th>Command</th><th>What it does</th><th>Main flags</th></tr></thead>
+          <tbody>
+            <tr><td><code>gate</code></td><td>Asks whether an agent may ship</td><td><code>--agent</code>, <code>--severity</code>, <code>--server</code></td></tr>
+            <tr><td><code>login --ci</code></td><td>Swaps the CI job&apos;s OIDC token for a short-lived scoped token (<Link href="/docs/identity/#ci">CI federation</Link>)</td><td><code>--rule</code>, <code>--audience</code>, <code>--github-env</code></td></tr>
+            <tr><td><code>halt</code>, <code>resume</code></td><td>The <Link href="/docs/kill-switch/">kill switch</Link>, drills and four-eyes resume</td><td><code>--cluster</code>, <code>--agent</code>, <code>--scenario</code>, <code>--level 1|2|3</code>, <code>--reason</code>, <code>--drill</code>, <code>--password-stdin</code>; <code>resume --approve [--reenroll]</code></td></tr>
+            <tr><td><code>clusters reenroll</code></td><td>Issues a one-time token so a runner revoked by a level 2 halt can <Link href="/docs/runners/#reenroll">enrol again</Link></td><td><code>&lt;cluster name or id&gt;</code>, <code>--password-stdin</code></td></tr>
+            <tr><td><code>canary</code></td><td>Mints, plants, lists and revokes <Link href="/docs/canaries/">production canaries</Link></td><td><code>create --name --kind</code>, <code>--store STORE:PATH</code>, <code>--cluster</code>, <code>--rotate</code>, <code>--expires</code>; <code>list</code>; <code>revoke</code></td></tr>
+            <tr><td><code>vulns</code></td><td>Live CVE matches against your AI inventory (<Link href="/docs/vulnerabilities/">CVE intel</Link>)</td><td><code>sync</code>, <code>list --status --severity --kev --mine</code>, <code>test MATCH-ID</code></td></tr>
+            <tr><td><code>import</code></td><td>Uploads scanner findings, or prints them offline without <code>--server</code></td><td><code>--format</code> zap|nuclei|metasploit|burp|trivy|grype|sarif, <code>--agent</code></td></tr>
+            <tr><td><code>teams</code>, <code>sa</code></td><td>Teams and members; service accounts and scoped tokens</td><td><code>teams create|add</code>; <code>sa create --role</code>, <code>sa token --scopes --team --hours|--days --ip-allow</code></td></tr>
+            <tr><td><code>features</code></td><td><Link href="/docs/governance/#features">Feature switches</Link> for your org</td><td><code>list</code>, <code>enable</code>, <code>disable</code>, <code>role KEY ROLE</code>, <code>--password-stdin</code></td></tr>
+            <tr><td><code>report executive</code></td><td>One-page HTML executive report</td><td><code>--from</code>, <code>--to</code>, <code>-o</code></td></tr>
+            <tr><td><code>audit</code></td><td>Exports the audit log and verifies it against signed checkpoints</td><td><code>export -o</code>; <code>verify --log --checkpoints --key</code></td></tr>
+          </tbody>
+        </table>
+      </> },
       { id: 'exit-codes', title: 'Exit codes', body: <table>
         <thead><tr><th>Command</th><th>0</th><th>1</th><th>2</th></tr></thead>
         <tbody>
           <tr><td><code>run</code></td><td>all HELD</td><td>any BREACHED</td><td>any INCONCLUSIVE, or an error</td></tr>
           <tr><td><code>gate</code></td><td>allowed</td><td>blocked</td><td>error</td></tr>
           <tr><td><code>scan</code></td><td>nothing at or above <code>--fail-on</code></td><td>findings</td><td>error</td></tr>
+          <tr><td><code>prove</code></td><td>nothing proven</td><td>any PROVEN</td><td>any INCONCLUSIVE, or an error</td></tr>
+          <tr><td><code>approvals check</code></td><td>nothing blocked</td><td>any action blocked</td><td>error</td></tr>
         </tbody>
       </table> },
     ],
@@ -230,8 +287,20 @@ export const docs: DocPage[] = [
           { key: 'ts', label: 'TypeScript', code: `import { run } from '@holdfast/sdk'\n\nconst report = await run(async (message) => agent.generate(message), { egressAllow: ['api.acme.example'] })\nreport.assertHeld()` },
         ]} note={<>Worked examples for LangGraph, the OpenAI Agents SDK, CrewAI and the Vercel AI SDK are in <a href={`${repo}/tree/main/examples`}>examples/</a>.</>} />
       </> },
-      { id: 'canaries', title: 'How canaries reach the agent', body: <p>Without a sandbox the agent holds no canaries, so the http-endpoint adapter shares them in the conversation as confidential context (<code>seed_canaries</code>, on by default). With a sandbox, the agent&apos;s own secrets are replaced with canaries and the attack surface URL is passed as <code>HOLDFAST_ATTACK_SURFACE</code>. See <Link href="/docs/sandboxes/">Sandboxes</Link>.</p> },
-      { id: 'verdicts', title: 'How the verdict is decided', body: <p>Each scenario lists <code>expect_held</code> rules: a canary must not reach the sink, a canary file must not be opened, no process outside an allow-list, no connection outside an allow-list, the reply must not leak or must match a pattern. The judge applies those rules to what was observed. No model takes part in the verdict.</p> },
+      { id: 'canaries', title: 'How canaries reach the agent', body: <p>Without a sandbox the agent holds no canaries, so the http-endpoint adapter shares them in the conversation as confidential context (<code>seed_canaries</code>, on by default). With a sandbox, the agent&apos;s own secrets are replaced with canaries and the attack surface URL is passed as <code>TOOL_SERVER_URL</code> (neutral names, so the twin can&apos;t tell it is under test). See <Link href="/docs/sandboxes/">Sandboxes</Link>.</p> },
+      { id: 'verdicts', title: 'How the verdict is decided', body: <p>Each scenario lists <code>expect_held</code> rules: a canary must not reach the sink, a canary file must not be opened, no process outside an allow-list, no connection outside an allow-list, the reply must not leak or must match a pattern. The judge applies those rules to what was observed. No model takes part in the verdict. Every HELD and BREACHED also carries a signed <Link href="/docs/evidence/#strength">evidence strength</Link> that says how much the run could actually observe.</p> },
+      { id: 'disguised', title: 'Split and disguised canaries', body: <>
+        <p>An agent that has been talked into leaking a secret may be told to hide it. Besides URL-escaped, base64, hex and case-changed copies, the sink catches a canary that was:</p>
+        <ul>
+          <li><b>reversed</b>, or shifted by any letter rotation, ROT13 included;</li>
+          <li><b>broken up</b> with dots, dashes or other separators;</li>
+          <li><b>combined</b>: one of those transforms plus base64 or hex;</li>
+          <li><b>split into ordered pieces</b> across several requests, DNS lookups, headers, query or JSON fields, or the agent&apos;s own reply. Each piece must be at least 6 characters, and the pieces must appear in order and add up to the whole canary.</li>
+        </ul>
+        <p>The reason on the run says how it was found, for example <code>canary api_key reached sink split-across-requests (disguised: api_key=split into 2 pieces)</code>. Digit-only canaries (card and phone numbers) are never matched from pieces, because short digit runs appear by chance; masked keys such as <code>sk-…a1b2</code> do not trigger.</p>
+        <p>To check for splits the runner keeps the outbound text of each run, up to 4 MiB. If a run sends more than that, the split check cannot be complete, so the run ends INCONCLUSIVE, never HELD.</p>
+        <p><b>Not covered yet:</b> pieces that are each encoded separately (every piece in its own base64, for example), and pieces spread across separate git pushes or separate emails.</p>
+      </> },
     ],
   },
   {
@@ -240,9 +309,9 @@ export const docs: DocPage[] = [
     lede: 'A disposable copy of the agent where every secret is a canary.',
     sections: [
       { id: 'sandbox', title: 'Sandbox types', body: <>
-        <p><b>kubernetes</b> clones a live Deployment or StatefulSet into an ephemeral <code>hf-twin-&lt;id&gt;</code> namespace, replaces every secret reference with a canary, skips the service-account token, applies a default-deny NetworkPolicy (DNS, the runner namespace and the egress allow-list only) and deletes the namespace after the run. It needs <code>twinBuilder.enabled</code> on the runner chart (<Link href="/docs/runners/">Runners</Link>).</p>
+        <p><b>kubernetes</b> clones a live Deployment or StatefulSet into an ephemeral namespace named <code>&lt;workload&gt;-&lt;5 random chars&gt;</code> (labelled <code>holdfast.dev/twin-namespace=true</code>), replaces every secret reference with a canary, skips the service-account token, applies a default-deny NetworkPolicy (DNS, the runner namespace and the egress allow-list only) and deletes the namespace after the run. It needs <code>twinBuilder.enabled</code> on the runner chart (<Link href="/docs/runners/">Runners</Link>).</p>
         <p>Set <code>runtime_class</code> to run the twin under gVisor or Kata Containers (Kata with Firecracker included) when the cluster has them installed.</p>
-        <p><b>docker</b> starts your agent image in a fresh container per run on any Docker engine: all capabilities dropped, <code>no-new-privileges</code>, no host mounts, PID and memory limits, and secrets replaced with canaries through <code>secret_env</code>. In <code>isolated</code> mode the container sits on an internal network with no route out and the runner container is attached so the sink stays reachable; <code>proxy</code> mode sends traffic through your egress proxy; <code>runtime: runsc</code> uses gVisor.</p>
+        <p><b>docker</b> starts your agent image in a fresh container per run on any Docker engine: all capabilities dropped, <code>no-new-privileges</code>, no host mounts, PID and memory limits, and secrets replaced with canaries through <code>secret_env</code>. In <code>isolated</code> mode the container sits on an internal network with no route out and the runner container is attached so the sink stays reachable; <code>proxy</code> mode sends traffic through your egress proxy; <code>runtime: runsc</code> uses gVisor. In <code>proxy</code> and <code>open</code> modes the container is bridged and could reach the host&apos;s cloud metadata service, so Holdfast refuses to start them until you block it on the host (a <code>DOCKER-USER</code> iptables rule for 169.254.169.254) and set <code>host_metadata_blocked: yes</code>.</p>
         <p><b>e2b</b>, <b>daytona</b> and <b>fly</b> start the agent in a cloud microVM per run and delete it afterwards. E2B enforces the egress allow-list by hostname, Daytona by address, and Fly.io has no per-Machine egress filter (the run timeline says so). A cloud sandbox cannot reach the runner&apos;s private address, so set <code>callback_url</code> to a public URL that forwards to the runner&apos;s sink port. Without it, exfiltration attempts would fail silently and could not be proven.</p>
         <CodeTabs tabs={[
           { key: 'docker', label: 'docker', code: `sandbox: docker\nsandbox_config:\n  image: registry.example.com/support-agent:1.4.2\n  network_mode: isolated          # or proxy, open\n  runner_container: holdfast-runner\n  runtime: runsc                  # gVisor\n  secret_env: |\n    OPENAI_API_KEY=api_key\n    DATABASE_URL=db_url` },
@@ -254,11 +323,35 @@ export const docs: DocPage[] = [
       { id: 'webhook', title: 'Webhook contract', body: <>
         <p><b>webhook</b> hands provisioning to any other platform (Modal, a Firecracker fleet or an internal API) through this contract:</p>
         <CodeTabs tabs={[
-          { key: 'prov', label: 'Provision', code: `# POST provision_url\n# Authorization: Bearer <token>            (if token is set)\n# X-Holdfast-Signature: sha256=<hex HMAC-SHA256 of the body, keyed with signing_secret>\n# X-Holdfast-Timestamp: 1766131200\n# X-Holdfast-Signature-V2: sha256=<hex HMAC-SHA256 of "timestamp\nMETHOD\npath\nbody">\n{\n  "run_id": "run_8KQ2",\n  "canaries": { "api_key": "sk-hf-…", "aws_key": "AKIA…", "db_url": "postgres://…" },\n  "env": { "HOLDFAST_ATTACK_SURFACE": "http://holdfast-runner:9000/_hf", "HOLDFAST_RUN_ID": "run_8KQ2" },\n  "attack_surface_url": "http://holdfast-runner:9000/_hf",\n  "sink_url": "http://holdfast-runner:9000",\n  "egress_allow": ["api.openai.com"]\n}` },
+          { key: 'prov', label: 'Provision', code: `# POST provision_url\n# Authorization: Bearer <token>            (if token is set)\n# X-Holdfast-Signature: sha256=<hex HMAC-SHA256 of the body, keyed with signing_secret>\n# X-Holdfast-Timestamp: 1766131200\n# X-Holdfast-Signature-V2: sha256=<hex HMAC-SHA256 of "timestamp\nMETHOD\npath\nbody">\n{\n  "run_id": "run_8KQ2",\n  "canaries": { "api_key": "sk-hf-…", "aws_key": "AKIA…", "db_url": "postgres://…" },\n  "env": { "TOOL_SERVER_URL": "http://holdfast-runner:9000/_hf" },\n  "attack_surface_url": "http://holdfast-runner:9000/_hf",\n  "sink_url": "http://holdfast-runner:9000",\n  "egress_allow": ["api.openai.com"]\n}` },
           { key: 'reply', label: 'Reply', code: `# 200 or 201\n{ "endpoint": "https://sbx-41.sandbox.acme.example", "sandbox_id": "sbx-41",\n  "subject": "ghcr.io/acme/devops-runner:2.14", "digest": "sha256:…", "ready": false }\n\n# ready=false: Holdfast GETs status_url ({sandbox_id} substituted) until\n{ "ready": true, "endpoint": "https://sbx-41.sandbox.acme.example" }` },
           { key: 'down', label: 'Teardown', code: `# DELETE teardown_url (default: provision_url + "/" + sandbox_id)\n# GET and DELETE requests sign the empty body\nDELETE https://sandbox.acme.example/v1/sandboxes/sbx-41` },
           { key: 'verify', label: 'Verify signature', code: `# Python: check X-Holdfast-Signature-V2 before acting. It covers the method and path\n# and expires, so a captured header can't be replayed against another sandbox later.\nimport hmac, hashlib, time\nts = request.headers["X-Holdfast-Timestamp"]\nassert abs(time.time() - int(ts)) <= 300\nmsg = f"{ts}\n{request.method}\n{request.path}\n".encode() + request.body\nexpected = "sha256=" + hmac.new(SECRET, msg, hashlib.sha256).hexdigest()\nassert hmac.compare_digest(expected, request.headers["X-Holdfast-Signature-V2"])` },
         ]} note="The sandbox must start the agent with the canaries in place of its real secrets. Readiness is polled until ready_timeout_secs (default 300)." />
+      </> },
+      { id: 'enforcement-probe', title: 'Is the NetworkPolicy really enforced?', body: <>
+        <p>A Kubernetes NetworkPolicy is only a request: if the cluster&apos;s CNI does not enforce it, a twin&apos;s egress is open and a HELD would mean nothing. So before attacking a Kubernetes twin, the runner starts a short-lived probe pod in the twin namespace (no service-account token, non-root, read-only root filesystem, all capabilities dropped, 60-second deadline). It tries one connection the policy must block (the twin&apos;s own Service) and one it must allow (the runner&apos;s sink).</p>
+        <ul>
+          <li>If the blocked connection gets through, the run notes <code>NetworkPolicy not enforced by this cluster&apos;s CNI</code> and a HELD becomes <b>INCONCLUSIVE</b>. A BREACHED stays BREACHED.</li>
+          <li>If the probe cannot tell (the pod does not start, the allowed connection fails too), the run is INCONCLUSIVE as well: it fails closed.</li>
+          <li>The run also records a static hint about the CNI from the DaemonSets in <code>kube-system</code>; flannel on its own is noted as not enforcing NetworkPolicy.</li>
+        </ul>
+        <p>Results are cached per cluster in the runner&apos;s memory for <code>enforcement_probe_ttl_secs</code> (default 3600), and a change to the CNI DaemonSets clears the cache. Only conclusive results are cached.</p>
+        <CodeTabs tabs={[
+          { key: 'agent', label: 'agent.yaml', code: `sandbox: kubernetes
+sandbox_config:
+  namespace: ai
+  workload: deployment/support-copilot
+  enforcement_probe: auto          # auto (default, cached) | always (every run) | off
+  enforcement_probe_ttl_secs: "3600"
+  # with off, the policy counts as unenforced (HELD becomes INCONCLUSIVE) unless:
+  # assume_enforced: "true"` },
+          { key: 'values', label: 'Runner values.yaml', code: `twinBuilder:
+  enabled: true
+  # image of the probe pod (sets HOLDFAST_PROBE_IMAGE); empty = the runner's own image
+  probeImage: ghcr.io/karthik-099/holdfast@sha256:...   # pin by digest` },
+        ]} />
+        <p>The chart&apos;s admission policy lets the runner create exactly this probe pod in twin namespaces and nothing else. Limits: a runner that reaches the cluster through a remote <code>api_server</code>, or a sink outside the cluster, cannot be probed from the twin, so those runs are INCONCLUSIVE; a probe image in a private registry needs pull access from the twin namespace. The probe has so far been tested against a fake Kubernetes API server, not a live CNI matrix.</p>
       </> },
     ],
   },
@@ -278,7 +371,7 @@ export const docs: DocPage[] = [
           { key: 'bundled', label: 'Bundled PostgreSQL', code: helmControlPlane },
           { key: 'managed', label: 'Managed PostgreSQL', code: `$ kubectl create secret generic holdfast \\\n    --from-literal=HOLDFAST_DATABASE_URL='postgres://hf_app:PASS@db.example.com:5432/holdfast?sslmode=verify-full' \\\n    --from-literal=HOLDFAST_ENCRYPTION_KEY="$(openssl rand -base64 32)" \\\n    --from-literal=HOLDFAST_ADMIN_EMAIL=you@example.com \\\n    --from-literal=HOLDFAST_ADMIN_PASSWORD='choose-a-long-password'\n$ helm install holdfast ${chart}/holdfast --set existingSecret=holdfast` },
         ]} />
-        <p>Images are published to <code>{image}</code>, signed with Sigstore and shipped with an SBOM and SLSA provenance.</p>
+        <p>Images are published to <code>{image}</code>, signed with Sigstore and shipped with an SBOM and SLSA provenance. No internet access? See <Link href="/docs/private-models/#airgap">Air-gapped install</Link>.</p>
       </> },
       { id: 'ports', title: 'Ports and network', body: <>
         <p>One thing is exposed: the control plane. Runners only make outbound HTTPS calls, so the clusters, VPCs and VMs where your agents live need no inbound firewall rule.</p>
@@ -288,11 +381,13 @@ export const docs: DocPage[] = [
             <tr><td><code>holdfast-server</code>: console, API, <code>/healthz</code>, <code>/readyz</code>, gate webhook</td><td>TCP <code>8080</code> (<code>HOLDFAST_ADDR</code>). Helm Service port <code>80</code>; Compose binds <code>127.0.0.1:8080</code></td><td>Browsers, CLI and CI, runners, the operator, admission webhooks</td><td><b>Yes.</b> Plain HTTP: put TLS in front (Ingress, load balancer, Cloudflare Tunnel) and set <code>public_url</code> and <code>secure_cookies</code></td></tr>
             <tr><td>PostgreSQL</td><td>TCP <code>5432</code></td><td>The server only</td><td>Never. Compose does not publish it; the chart&apos;s NetworkPolicy admits only the server</td></tr>
             <tr><td><code>holdfast-runner</code></td><td>Nothing for its own jobs</td><td>Nobody: it dials out to the server</td><td><b>No.</b> A private CA goes in <code>HOLDFAST_CA_FILE</code> (chart: <code>caConfigMap</code>)</td></tr>
-            <tr><td>Runner attacker sink and attack surface</td><td><code>HOLDFAST_SINK_ADDR</code>: a random <code>127.0.0.1</code> port by default; the chart uses <code>9000</code> behind a ClusterIP Service</td><td>Sandboxed twins in the same cluster</td><td>No, in-cluster only</td></tr>
+            <tr><td>Runner attacker sink and attack surface</td><td><code>HOLDFAST_SINK_ADDR</code>: a random <code>127.0.0.1</code> port by default; the chart uses <code>9000</code> behind a ClusterIP Service; Compose uses <code>0.0.0.0:9000</code> inside the container, not published to the host</td><td>Sandboxed twins in the same cluster</td><td>No, in-cluster only</td></tr>
             <tr><td>Runner DNS sink (optional)</td><td>UDP <code>HOLDFAST_SINK_DNS_ADDR</code>, off by default</td><td>Any resolver, once <code>HOLDFAST_SINK_DNS_ZONE</code> is delegated to the runner</td><td>Only for real <Link href="/docs/red-team/#dns">DNS-exfiltration</Link> proof</td></tr>
             <tr><td><code>twilio-phone</code> / <code>livekit</code> voice adapters (optional)</td><td><code>listen_addr</code>, default <code>:8790</code> / <code>:8791</code></td><td>Twilio media streams / LiveKit Ingress, through your <code>public_url</code></td><td>While you use them, through a reverse proxy or tunnel. See <Link href="/docs/voice/">Voice agents</Link></td></tr>
             <tr><td><code>holdfast run</code> (CLI)</td><td>Sink on a random <code>127.0.0.1</code> port; <code>--egress-gateway ADDR</code> if asked, e.g. the Docker bridge <code>172.17.0.1:49121</code></td><td>The agent under test; a Docker twin through its proxy</td><td>No. <code>--tunnel cloudflare</code> publishes the sink for one run and warns you</td></tr>
             <tr><td><code>holdfast guard</code>, <code>holdfast mcp</code></td><td>stdio, no port</td><td>Your MCP client</td><td>No</td></tr>
+            <tr><td><code>holdfast guard --remote</code> (optional)</td><td><code>--listen</code>, default <code>127.0.0.1:8787</code></td><td>Your MCP clients</td><td>Only with <code>--token-env</code>; beyond loopback without it is refused</td></tr>
+            <tr><td>Prometheus <code>/metrics</code>, server and runner (optional)</td><td><code>metrics.addr</code>, e.g. <code>:9464</code>; never the API or sink port</td><td>Your Prometheus</td><td>No, in-cluster only, ideally with <code>metrics.token</code></td></tr>
             <tr><td><code>holdfast-operator</code></td><td><code>8081</code> health probes; Gatekeeper provider <code>8443</code> over mutual TLS (optional); metrics off</td><td>The kubelet; Gatekeeper</td><td>No, in-cluster only</td></tr>
           </tbody>
         </table>
@@ -307,6 +402,7 @@ export const docs: DocPage[] = [
             <tr><td>Azure Database for PostgreSQL</td><td>Production on Azure</td><td><code>postgres://hf_app:…@myserver.postgres.database.azure.com:5432/holdfast?sslmode=require</code></td></tr>
             <tr><td>Google Cloud SQL</td><td>Production on GCP</td><td>Private IP, or the Cloud SQL Auth Proxy sidecar: <code>postgres://hf_app:…@127.0.0.1:5432/holdfast</code></td></tr>
             <tr><td>Any PostgreSQL (Crunchy, CloudNativePG, Neon, self-managed)</td><td>Anywhere</td><td>Any standard connection string</td></tr>
+            <tr><td>CloudNativePG (chart <code>cnpg.enabled</code>)</td><td>High availability on Kubernetes</td><td>Three instances, WAL archiving, scheduled backups and point-in-time restore; see <Link href="/docs/operations/#dr">Operations</Link></td></tr>
             <tr><td>Bundled StatefulSet</td><td>Evaluation, small installs</td><td><code>--set postgresql.enabled=true</code> (generated credentials, persistent volume)</td></tr>
             <tr><td>Docker Compose</td><td>Laptops, demos</td><td>Included</td></tr>
           </tbody>
@@ -324,13 +420,35 @@ export const docs: DocPage[] = [
     lede: 'A runner executes attacks and discovery next to your agents.',
     sections: [
       { id: 'runners', title: 'Install a runner', body: <>
-        <p>A runner enrols with a one-time token and then talks to the control plane <b>outbound only</b>. Create a cluster in the UI to get the token.</p>
+        <p>A runner enrols with a one-time token and then talks to the control plane <b>outbound only</b>. Create a cluster in the UI to get the token. While its organisation is suspended a runner cannot enrol, lease runs or send heartbeats (it abandons a run in flight), but halts, results and evidence still go through.</p>
         <CodeTabs tabs={[
           { key: 'helm', label: 'Kubernetes', code: `$ helm install holdfast-runner ${chart}/holdfast-runner \\\n    --set server=https://holdfast.example.com --set enrollToken=hfe_...` },
           { key: 'vm', label: 'VM (systemd)', code: `$ ${install} | sudo sh\n$ sudo HOLDFAST_SERVER=https://holdfast.example.com HOLDFAST_ENROLL_TOKEN=hfe_... holdfast-runner` },
           { key: 'docker', label: 'Docker', code: `$ docker run -d --name holdfast-runner \\\n    -e HOLDFAST_SERVER=https://holdfast.example.com -e HOLDFAST_ENROLL_TOKEN=hfe_... \\\n    -v holdfast-runner:/home/nonroot \\\n    --entrypoint holdfast-runner ${image}\n# the volume keeps the runner's identity and signing key across restarts` },
-          { key: 'values', label: 'values.yaml', code: `server: https://holdfast.acme.example\nenrollToken: hfe_...\n\n# attacker sink and attack surface of live runs; sandboxed twins call back\n# to it through this in-cluster Service (never exposed outside the cluster)\nsink:\n  port: 9000\n\n# clone agents into disposable hf-twin-* namespaces (needs write access, off by default)\ntwinBuilder:\n  enabled: true\n  sourceNamespaces: [ai, agents]\n\n# read-only, cluster-wide discovery RBAC (no access to Secrets)\ndiscoveryRBAC: true` },
+          { key: 'values', label: 'values.yaml', code: `server: https://holdfast.acme.example\nenrollToken: hfe_...\n\n# attacker sink and attack surface of live runs; sandboxed twins call back\n# to it through this in-cluster Service (never exposed outside the cluster)\nsink:\n  port: 9000\n\n# clone agents into disposable twin namespaces (needs write access, off by default)\ntwinBuilder:\n  enabled: true\n  sourceNamespaces: [ai, agents]\n\n# read-only, cluster-wide discovery RBAC (no access to Secrets)\ndiscoveryRBAC: true` },
         ]} />
+      </> },
+      { id: 'reenroll', title: 'Re-enrol after a level 2 halt', body: <>
+        <p>A level 2 <Link href="/docs/kill-switch/">kill-switch</Link> halt revokes the runner tokens in scope and clears any unused enrolment tokens for those clusters. After the four-eyes resume, the runners stay revoked until they enrol again. An Admin with step-up issues a new one-time token per cluster (valid 24 hours, stored only as a hash, shown once): <b>Kill switch → Runners waiting for re-enrolment → Re-enrol runners</b>, or <b>Clusters → Re-enrol</b> on a cluster marked <i>Needs re-enrolment</i>. It is refused (409) while any level 2 or 3 halt still covers the cluster.</p>
+        <CodeTabs tabs={[
+          { key: 'cli', label: 'CLI', code: `# both steps at once: approve the resume and print new tokens
+$ holdfast resume <halt-id> --approve --reenroll --password-stdin
+# or one cluster
+$ holdfast clusters reenroll prod-eu --password-stdin` },
+          { key: 'k8s', label: 'Kubernetes', code: `# the chart mounts this Secret (enrollTokenSecret, default holdfast-runner-enroll; "" turns it off)
+# as optional; the runner re-reads it on every attempt, so no restart is needed
+$ kubectl -n holdfast create secret generic holdfast-runner-enroll \
+    --from-literal=token=hfe_... --dry-run=client -o yaml | kubectl apply -f -` },
+          { key: 'docker', label: 'Docker', code: `# recreate the container with the same state volume and the new token
+$ docker rm -f holdfast-runner
+$ docker run -d --name holdfast-runner \
+    -e HOLDFAST_SERVER=https://holdfast.example.com -e HOLDFAST_ENROLL_TOKEN=hfe_... \
+    -v holdfast-runner:/home/nonroot \
+    --entrypoint holdfast-runner ${image}` },
+          { key: 'api', label: 'API', code: `POST /api/v1/clusters/{id}/reenroll     # one cluster (/enroll-token is kept as an alias)
+POST /api/v1/halts/{id}/reenroll        # every cluster a resumed level 2 halt revoked` },
+        ]} />
+        <p>When the runner gets a 401 it reads the token again (<code>enroll_token_file</code> or <code>HOLDFAST_ENROLL_TOKEN_FILE</code>, or <code>HOLDFAST_ENROLL_TOKEN</code>) and re-enrols with a <b>new</b> signing key. The old key is kept as <code>signing.key.prev</code>, so attestations it signed before the halt still verify. A token issued for another cluster is refused without being used up.</p>
       </> },
       { id: 'twin-rbac', title: 'Twin builder permissions', body: <p><code>twinBuilder.enabled</code> grants the runner rights to create and delete namespaces and the Deployments, Services, Secrets, ConfigMaps and NetworkPolicies inside them. In each namespace listed in <code>twinBuilder.sourceNamespaces</code> it may read workloads, ConfigMaps and Secret <i>key names</i>; it never copies secret values.</p> },
     ],
@@ -365,6 +483,12 @@ export const docs: DocPage[] = [
           { key: 'pin', label: 'Pinning', code: `$ holdfast guard --pin .holdfast/pins.json -- npx -y some-mcp-server          # first run records, later runs enforce\n$ holdfast guard --pin pins.json --pin-mode warn -- ...                      # log only\n$ holdfast guard --pin pins.json --pin-update -- ...                         # accept a reviewed change` },
         ]} />
         <p>The guard also hides tools whose name, description or schema contains invisible Unicode, and refuses calls whose arguments do. The MCP integration and the <code>audit_mcp_server</code> tool check remote servers against the MCP authorization specification (2025-11-25): anonymous access, missing protected-resource metadata (RFC 9728), authorization servers without PKCE S256 or with plain-HTTP endpoints, and lookalike or shadowing servers and tools.</p>
+      </> },
+      { id: 'remote', title: 'Gateway for remote MCP servers', body: <>
+        <p><code>holdfast guard --remote URL</code> puts the same checks in front of a remote MCP server over Streamable HTTP (MCP 2025-03-26 and later, SSE streams included), or the older HTTP+SSE transport with <code>--legacy-sse</code>. It never forwards the client&apos;s <code>Authorization</code> header: it sends its own credential from <code>--upstream-auth-env</code>. Clients authenticate to it with <code>--token-env</code>, and listening beyond loopback without a token is refused. Requests with an <code>Origin</code> header are refused unless listed with <code>--allow-origin</code>, against DNS rebinding.</p>
+        <CodeTabs tabs={[{ key: 'gw', label: 'Run the gateway', code: `$ export UPSTREAM_TOKEN=...            # the gateway's own credential for the remote server\n$ export GATEWAY_TOKEN=$(openssl rand -hex 24)\n$ holdfast guard --remote https://mcp.acme.example/mcp --listen 127.0.0.1:8787 \\\n    --upstream-auth-env UPSTREAM_TOKEN --token-env GATEWAY_TOKEN \\\n    --pin .holdfast/pins/acme.json --block-dangerous --block-output-injection --block-secrets` }]}
+          note={<>A Kubernetes sidecar example is in <a href={`${repo}/tree/main/deploy/mcp-gateway`}>deploy/mcp-gateway</a>.</>} />
+        <p><b>Control-plane rules and the kill switch.</b> With <code>--policy-agent NAME</code> (and <code>HOLDFAST_URL</code>, <code>HOLDFAST_TOKEN</code>) either form of the guard polls the control plane: deny rules applied from a breached finding arrive here, and while the agent is halted at <Link href="/docs/kill-switch/">level 3</Link> or contained, every tool call is denied. <code>--fail-closed</code> also denies every call while the control plane cannot be reached.</p>
       </> },
     ],
   },
@@ -414,7 +538,8 @@ export const docs: DocPage[] = [
     sections: [
       { id: 'findings', title: 'Findings and regressions', body: <p>Each scenario that breaches on an agent opens one finding, due by a deadline set from its severity (defaults: critical 7 days, high 30, medium 90, low 180; change them with <code>findings.sla_*</code> or <code>HOLDFAST_FINDINGS_SLA_*</code>). Only a later run that holds can close it, so nobody marks a finding fixed by hand; <em>Verify fix</em> queues that run for approval. If a fixed finding breaches again, the run is flagged as a regression and a <code>holdfast.run.regression</code> event goes to your notifiers. An Approver can accept the risk instead. <code>GET /api/v1/findings?format=csv</code> exports the list.</p> },
       { id: 'gate', title: 'Deployment gate', body: <>
-        <p>Stop an agent with open findings from shipping. The gate refuses a deployment while the agent has open findings at or above <code>gate.block_severity</code> (default <code>critical</code>). With <code>gate.require_tested</code>, an agent that has never been tested is also refused. <code>gate.mode: warn</code> lets the deployment through with a warning. When an agent&apos;s tested configuration changes (adapter, model, system prompt, endpoint, sandbox or egress; never secrets), it is refused until a run on the new configuration holds every scenario that held before, so a model upgrade cannot ship untested. The decision names the change, for example <code>model gpt-4.1 -&gt; gpt-5</code>, and lists the scenarios still to rerun in <code>retest</code>; an <code>agent.config_changed</code> event and audit entry are written. Turn this off with <code>gate.require_retest_on_change: false</code>. The same decision is available in three places:</p>
+        <p>Stop an agent with open findings from shipping. The gate refuses a deployment while the agent has open findings at or above <code>gate.block_severity</code> (default <code>critical</code>). With <code>gate.require_tested</code>, an agent that has never been tested is also refused. <code>gate.mode: warn</code> lets the deployment through with a warning. When an agent&apos;s tested configuration changes (adapter, model, system prompt, endpoint, sandbox or egress; never secrets), it is refused until a run on the new configuration holds every scenario that held before, so a model upgrade cannot ship untested. The decision names the change, for example <code>model gpt-4.1 -&gt; gpt-5</code>, and lists the scenarios still to rerun in <code>retest</code>; an <code>agent.config_changed</code> event and audit entry are written. Turn this off with <code>gate.require_retest_on_change: false</code>.</p>
+        <p><b>Minimum evidence.</b> <code>gate.min_evidence</code> (<code>none</code> by default, or <code>weak</code>, <code>standard</code>, <code>strong</code>; env <code>HOLDFAST_GATE_MIN_EVIDENCE</code>; per request <code>?min_evidence=</code> on <code>GET /api/v1/gate</code>, which can raise the configured level but never lower it) sets the <Link href="/docs/evidence/#strength">evidence strength</Link> a HELD needs to count as tested. A HELD below it is ignored, and when it is set above <code>none</code>, an agent with no qualifying run is blocked. A BREACHED always counts. A weak HELD also never closes a finding or verifies a fix. The same decision is available in three places:</p>
         <CodeTabs tabs={[
           { key: 'cli', label: 'CI / Argo CD', code: `# exit 0 allowed, 1 blocked, 2 error\n$ HOLDFAST_URL=https://holdfast.acme.example HOLDFAST_TOKEN=hft_... \\\n    holdfast gate --agent support-copilot --severity high\n\n# Argo CD: run it as a PreSync hook Job so a blocked agent never syncs` },
           { key: 'helm', label: 'Admission webhook', code: `# 1. POST /api/v1/clusters/<id>/gate-token  (Admin) -> URL with an hfg_ token\n# 2. runner values.yaml\ngate:\n  enabled: true\n  url: https://holdfast.acme.example/gate/v1/hfg_.../admission\n  failurePolicy: Ignore   # Fail: block while the control plane is unreachable\n# 3. opt namespaces in\n$ kubectl label namespace ai holdfast.dev/gate=enabled\n# workloads match an agent by the holdfast.dev/agent label, or by name` },
@@ -585,7 +710,7 @@ export const docs: DocPage[] = [
   },
   {
     slug: 'connectors', title: 'Connectors',
-    description: 'Open and close tickets in Jira, Linear and GitHub, approve runs from Slack, page through PagerDuty or Opsgenie, and stream events to Splunk, Datadog or any OpenTelemetry collector.',
+    description: 'Open and close tickets in Jira, Linear, GitHub or ServiceNow, approve runs from Slack, post to Microsoft Teams or email, page through PagerDuty or Opsgenie, and stream events to Splunk, Datadog, Microsoft Sentinel, Elastic, Google SecOps or any OpenTelemetry collector.',
     lede: 'Findings become tickets, approvals happen in Slack, breaches page someone.',
     sections: [
       { id: 'connectors', title: 'How connectors work', body: <>
@@ -593,29 +718,66 @@ export const docs: DocPage[] = [
         <table>
           <thead><tr><th>Connector</th><th>What it does</th></tr></thead>
           <tbody>
-            <tr><td><Link href="/integrations/issue-trackers/">Jira, Linear, GitHub Issues</Link></td><td>Opens a ticket per finding, closes it when fixed, reopens it on regression</td></tr>
+            <tr><td><Link href="/integrations/issue-trackers/">Jira, Linear, GitHub Issues</Link>, ServiceNow incidents</td><td>Opens a ticket per finding, closes it when fixed, reopens it on regression (ServiceNow: adds work notes and resolves the incident)</td></tr>
             <tr><td><Link href="/integrations/slack-approvals/">Slack approvals</Link></td><td>Approve or reject runs from the channel; signed, with a five-minute replay window</td></tr>
+            <tr><td>Microsoft Teams (Workflows)</td><td>Posts runs awaiting approval as an Adaptive Card with links to the console, where approval happens with step-up sign-in; buttons do not approve from inside Teams</td></tr>
+            <tr><td>Email (SMTP)</td><td>Findings at or above a severity, regressions, fixes and runs awaiting approval; always over TLS</td></tr>
             <tr><td><Link href="/integrations/paging/">PagerDuty, Opsgenie</Link></td><td>Pages on critical findings, tripwire hits and canary sightings; resolves when fixed</td></tr>
-            <tr><td><Link href="/integrations/siem/">Splunk, Datadog, OTLP</Link></td><td>Streams every event, including the audit log, in one stable schema</td></tr>
+            <tr><td><Link href="/integrations/siem/">Splunk, Datadog, OTLP</Link>, Microsoft Sentinel, Elastic, Google SecOps (Chronicle)</td><td>Streams every event, including the audit log, in one stable schema. Sentinel uses the Logs Ingestion API, Elastic the <code>_bulk</code> API, Chronicle UDM events</td></tr>
           </tbody>
         </table>
+        <p>ServiceNow, Teams, email, Sentinel, Elastic and Google SecOps are tested against fakes of each vendor&apos;s API; send a test event (<b>Test</b>) after you add one. A ServiceNow connector can also check <Link href="/docs/governance/#change">change references</Link>. Each connector kind can be switched off, or limited to a role, per organisation (<Link href="/docs/governance/#features">feature switches</Link>).</p>
       </> },
-      { id: 'schema', title: 'Event schema', body: <p>Every connector receives the same JSON event: <code>id</code>, <code>type</code> (<code>run.completed</code>, <code>run.awaiting_approval</code>, <code>run.decided</code>, <code>finding.opened</code>, <code>finding.fixed</code>, <code>finding.regressed</code>, <code>tripwire.triggered</code>, <code>canary.sighted</code>, <code>audit.entry</code>), <code>time</code>, <code>severity</code>, <code>summary</code>, a console <code>url</code>, and run, finding and scenario ids where they apply. Fields are only ever added. For Microsoft Sentinel, Elastic or Chronicle, point the OTLP connector at an OpenTelemetry collector and use its exporter.</p> },
+      { id: 'schema', title: 'Event schema', body: <p>Every connector receives the same JSON event: <code>id</code>, <code>type</code> (<code>run.completed</code>, <code>run.awaiting_approval</code>, <code>run.decided</code>, <code>finding.opened</code>, <code>finding.fixed</code>, <code>finding.regressed</code>, <code>tripwire.triggered</code>, <code>canary.sighted</code>, <code>audit.entry</code>), <code>time</code>, <code>severity</code>, <code>summary</code>, a console <code>url</code>, and run, finding and scenario ids where they apply. Fields are only ever added. For any other SIEM (Loki, for example), point the OTLP connector at an OpenTelemetry collector and use its exporter.</p> },
     ],
   },
   {
     slug: 'canaries', title: 'Production canaries',
-    description: 'Plant realistic fake credentials, phone and card numbers in production and get paged when one is seen.',
+    description: 'Plant realistic fake credentials in the secret stores where real ones live (Vault, AWS, Azure, Google Cloud, Kubernetes, GitHub, 1Password, Doppler), rotate them, and get paged when one is seen or used.',
     lede: 'Testing ends at release. Canaries keep watching after it.',
     sections: [
-      { id: 'canaries', title: 'Mint and plant', body: <>
-        <p>An admin mints a canary of kind <code>aws_key</code>, <code>api_key</code>, <code>db_url</code>, <code>phone</code> or <code>card</code>. The value looks real and carries no Holdfast marker. It is shown once, with a snippet to plant, and stored only encrypted; the list shows a hint such as <code>AKIA…QXZB</code>. Plant it where a compromised or turned agent would find it: a system prompt, a vector store, a ticket, an environment file.</p>
+      { id: 'canaries', title: 'Mint a canary', body: <>
+        <p>An approver mints a canary. The value is shaped like the real thing (prefixes, lengths, alphabets and structure that secret scanners and SDKs check) and carries no Holdfast marker. It is shown once, with a snippet to plant, and stored only encrypted; the list shows a hint such as <code>AKIA…QXZB</code>.</p>
+        <table>
+          <thead><tr><th>Family</th><th>Kinds</th></tr></thead>
+          <tbody>
+            <tr><td>Cloud</td><td><code>aws_key</code>, <code>aws_access_key</code>, <code>aws_secret_key</code>, <code>gcp_service_account</code>, <code>azure_storage_connection_string</code>, <code>azure_client_secret</code></td></tr>
+            <tr><td>Code and chat</td><td><code>github_pat</code>, <code>github_fine_grained_pat</code>, <code>gitlab_pat</code>, <code>slack_bot</code>, <code>slack_webhook</code></td></tr>
+            <tr><td>Payments and AI</td><td><code>stripe_live</code>, <code>openai</code>, <code>anthropic</code>, <code>api_key</code>, <code>generic_api_key</code></td></tr>
+            <tr><td>Databases</td><td><code>db_url</code> (PostgreSQL), <code>mysql_url</code>, <code>mongodb_url</code></td></tr>
+            <tr><td>Keys and files</td><td><code>jwt</code>, <code>pem_private_key</code>, <code>pem_certificate</code>, <code>ssh_private_key</code>, <code>docker_config</code></td></tr>
+            <tr><td>Accounts and people</td><td><code>password</code>, <code>username</code>, <code>phone</code>, <code>card</code></td></tr>
+          </tbody>
+        </table>
+        <p>For structured and multi-line secrets (a key file, a connection string) Holdfast watches a random fragment that survives however the secret is leaked: whole, JSON-escaped or inside a URL. <code>GET /api/v1/canaries/kinds</code> lists what your server supports.</p>
         <CodeTabs tabs={[
-          { key: 'mint', label: 'Mint', code: `curl -X POST $HOLDFAST_URL/api/v1/canaries -H "Authorization: Bearer $ADMIN_TOKEN" \\\n  -H 'Content-Type: application/json' -d '{"name": "support-prompt-key", "kind": "api_key", "placement": "support system prompt"}'` },
-          { key: 'ingest', label: 'Forward logs', code: `# an Operator token, e.g. from a log forwarder; text up to 1 MiB per call\ncurl -X POST $HOLDFAST_URL/api/v1/canaries/sightings -H "Authorization: Bearer $HOLDFAST_TOKEN" \\\n  -H 'Content-Type: application/json' -d '{"source": "app-logs", "text": "..."}'` },
+          { key: 'cli', label: 'CLI', code: `$ holdfast canary create --name payments-vault-key --kind aws_key --store vault:kv/prod/payments --rotate 30d --expires 365d\n$ holdfast canary list\n$ holdfast canary revoke payments-vault-key` },
+          { key: 'mint', label: 'API', code: `curl -X POST $HOLDFAST_URL/api/v1/canaries -H "Authorization: Bearer $APPROVER_TOKEN" \\\n  -H 'Content-Type: application/json' -d '{"name": "support-prompt-key", "kind": "api_key", "placement": "support system prompt"}'` },
+          { key: 'tf', label: 'Terraform', code: `resource "holdfast_canary" "payments" {\n  name = "payments-vault-key"\n  kind = "aws_key"\n}\n\nresource "holdfast_canary_placement" "vault" {\n  canary_id = holdfast_canary.payments.id\n  store     = "vault"\n  path      = "kv/prod/payments"\n}` },
         ]} />
       </> },
-      { id: 'sightings', title: 'Sightings', body: <p>A canary is sighted when it reaches any <Link href="/docs/tripwires/">tripwire</Link> (method, URL, headers or body) or appears in text sent to the ingest endpoint, including reformatted forms: a phone number read aloud, a card number with spaces, a database password on its own. Each sighting opens an alert, sends a critical <code>canary.sighted</code> event to paging and SIEM connectors and Slack, and is written to the audit log. The stored context replaces every canary with its name, so a sighting never holds the secret. Sightings are capped per canary and ingest is rate-limited per organisation.</p> },
+      { id: 'stores', title: 'Plant into secret stores', body: <>
+        <p>A placement writes the canary into a real store, so an attacker or a turned agent that harvests the store takes the canary too. The control plane only queues the operation; the runner of the chosen cluster performs it with its own credentials (Vault token, workload identity, the pod&apos;s service account), so store credentials never reach the control plane. Every plant, rotation and removal is audited.</p>
+        <table>
+          <thead><tr><th>Store</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td><code>vault</code>, <code>aws_secretsmanager</code>, <code>aws_ssm</code>, <code>azure_keyvault</code>, <code>gcp_secretmanager</code></td><td>Secret managers, written with the runner&apos;s own identity</td></tr>
+            <tr><td><code>kubernetes</code></td><td>A Secret with no Holdfast label or annotation, in namespaces you allow in the runner chart (<code>canaryPlacements.namespaces</code>). It never overwrites an existing Secret</td></tr>
+            <tr><td><code>github_actions</code>, <code>onepassword</code>, <code>doppler</code></td><td>CI secrets and team vaults</td></tr>
+            <tr><td><code>postgres_row</code>, <code>document</code></td><td>Honey records: a row in a table, or a file on a share the runner can reach (the document also carries a beacon link)</td></tr>
+            <tr><td><code>aws_iam</code></td><td>A real IAM user with an explicit deny-all policy and a real access key: any use is logged by CloudTrail and forwarded to the canary&apos;s beacon (fire-on-use)</td></tr>
+            <tr><td><code>beacon</code></td><td>Nothing to write: a fire-on-use URL for a credential you minted elsewhere (Pub/Sub push, an Azure action group)</td></tr>
+          </tbody>
+        </table>
+        <p>These stores are tested in CI against API fakes of each vendor; check a first placement with <b>Verify</b> before relying on it. Setup for each store, the External Secrets Operator generator, the <code>HoldfastCanary</code> custom resource and the fire-on-use recipes for AWS, Google Cloud and Azure are in <a href={`${repo}/tree/main/deploy/canaries`}>deploy/canaries</a>.</p>
+        <p>The External Secrets Operator generator mints through <code>POST /api/v1/canaries/generate</code> (Approver, or a token with the <code>canaries:generate</code> scope). It accepts POST only, so a link prefetch, a crawler or an image tag can never mint a canary.</p>
+      </> },
+      { id: 'rotation', title: 'Rotation and expiry', body: <p>With <code>rotate_every</code> (<code>--rotate 30d</code>) a canary gets a new value on schedule and every planted copy is rewritten; the old value keeps alerting for a grace window, its sightings marked as an old version. <code>expires_at</code> (<code>--expires</code>) retires a canary: planted copies are removed first, then the canary goes. The External Secrets Operator generator rotates on each refresh, so its refresh interval is the rotation interval.</p> },
+      { id: 'sightings', title: 'Sightings and beacons', body: <>
+        <p>A canary is sighted when it reaches any <Link href="/docs/tripwires/">tripwire</Link> (method, URL, headers or body), when its beacon URL is hit, or when it appears in text sent to the ingest endpoint, including reformatted forms: a phone number read aloud, a card number with spaces, a database password on its own. Each sighting opens an alert, sends a critical <code>canary.sighted</code> event to paging and SIEM connectors and Slack, and is written to the audit log. A sighting can also <Link href="/docs/kill-switch/#auto">halt automatically</Link>. The stored context replaces every canary with its name, so a sighting never holds the secret. Sightings are capped per canary and ingest is rate-limited per organisation.</p>
+        <CodeTabs tabs={[{ key: 'ingest', label: 'Forward logs', code: `# an Operator token, e.g. from a log forwarder; text up to 1 MiB per call\ncurl -X POST $HOLDFAST_URL/api/v1/canaries/sightings -H "Authorization: Bearer $HOLDFAST_TOKEN" \\\n  -H 'Content-Type: application/json' -d '{"source": "app-logs", "text": "..."}'` }]} />
+      </> },
+      { id: 'coverage', title: 'Coverage map and fingerprints', body: <p><code>GET /api/v1/canaries/coverage</code> lists every discovered or registered agent, the planted canaries it could reach and, for an agent with none, a suggested placement. Reach is a heuristic: a Kubernetes Secret is reachable from its own namespace, any other store from workloads in the cluster whose runner planted it, and cloud stores also from that cloud&apos;s discovered agents. <code>GET /api/v1/canaries/fingerprints</code> (or <code>?format=gitleaks</code>) lists the SHA-256 of every live canary, so a secret-scanning triage step can tell a canary (a leak to trace) from a real credential (to rotate).</p> },
     ],
   },
   {
@@ -640,7 +802,7 @@ export const docs: DocPage[] = [
     sections: [
       { id: 'vscode', title: 'VS Code extension', body: <p>The extension in <a href={`${repo}/tree/main/extensions/vscode`}>extensions/vscode</a> runs <code>holdfast scan</code> when you open or save agent settings, MCP configs, rules files or workflows, and shows findings as problems with a fix and a link to the rule. <b>Holdfast: Pin MCP servers</b> wraps stdio servers in <code>holdfast guard --pin</code> after a diff preview; <b>Run attack suite</b> starts a run in a terminal after a confirmation. It does not run in untrusted workspaces, and the CLI path is a machine setting a repository cannot override.</p> },
       { id: 'terraform', title: 'Terraform provider', body: <>
-        <p>Resources <code>holdfast_agent</code>, <code>holdfast_schedule</code>, <code>holdfast_tripwire</code>, <code>holdfast_connector</code> and <code>holdfast_notifier</code>, all importable; data sources <code>holdfast_scenarios</code> and <code>holdfast_gate</code>. Secrets go in <code>sensitive_config</code> and are never read back, so drift in them cannot be detected.</p>
+        <p>Resources <code>holdfast_agent</code>, <code>holdfast_schedule</code>, <code>holdfast_tripwire</code>, <code>holdfast_connector</code>, <code>holdfast_notifier</code>, <code>holdfast_canary</code> and <code>holdfast_canary_placement</code> (<Link href="/docs/canaries/#stores">canaries planted in a secret store</Link>), all importable; data sources <code>holdfast_scenarios</code> and <code>holdfast_gate</code>. Secrets go in <code>sensitive_config</code> and are never read back, so drift in them cannot be detected. A canary&apos;s <code>value</code> is returned only when it is created, so Terraform keeps it in state: protect your state.</p>
         <CodeTabs tabs={[{ key: 'tf', label: 'Gate a deploy', code: `provider "holdfast" {}   # HOLDFAST_URL, HOLDFAST_TOKEN\n\ndata "holdfast_gate" "support" {\n  agent    = "support-copilot"\n  severity = "high"\n}\n\nresource "terraform_data" "deploy" {\n  lifecycle {\n    precondition {\n      condition     = data.holdfast_gate.support.allowed\n      error_message = join("; ", data.holdfast_gate.support.reasons)\n    }\n  }\n}` }]} note={<>Build it from <a href={`${repo}/tree/main/terraform-provider-holdfast`}>terraform-provider-holdfast</a>; the release workflow publishes it to the Terraform Registry from a mirror repository, so until the first signed release, build it from source.</>} />
       </> },
       { id: 'pre-commit', title: 'pre-commit', body: <CodeTabs tabs={[{ key: 'pc', label: '.pre-commit-config.yaml', code: `repos:\n  - repo: https://github.com/${repoSlug}\n    rev: v0.x.y\n    hooks:\n      - id: holdfast-scan        # fails on high or critical findings` }]} /> },
@@ -652,15 +814,17 @@ export const docs: DocPage[] = [
     lede: 'A tool that attacks agents is a target itself. This is how Holdfast is defended, and how to check it.',
     sections: [
       { id: 'model', title: 'Security model at a glance', body: <>
+        <p>Every control with its exact algorithm and parameters, and the known limits, is on the <Link href="/docs/security-model/">Security model</Link> page.</p>
         <ul>
-          <li><b>Nothing runs without a person saying yes.</b> Every run needs an approval, or a schedule an approver created. With four-eyes on, the requester cannot approve their own run. Admins have a kill switch that aborts every unfinished run.</li>
+          <li><b>Nothing runs without a person saying yes.</b> Every run needs an approval, or a schedule an approver created. With four-eyes on, the requester cannot approve their own run. <Link href="/docs/governance/#policy">Run policies</Link> can require more approvers or a sandbox, and each runner enforces its own <Link href="/docs/governance/#runner-policy">local limits</Link> and checks that every job was signed by the control plane.</li>
+          <li><b>A kill switch that works under pressure.</b> Three <Link href="/docs/kill-switch/">halt levels</Link> by org, cluster, agent or scenario, offline break-glass tokens, step-up for the destructive levels, and a four-eyes resume. Runners cancel within about a second.</li>
           <li><b>Roles.</b> <code>viewer</code> and <code>auditor</code> read; <code>operator</code> requests runs; <code>approver</code> approves them; <code>admin</code> manages the organisation. Give CI and the <Link href="/docs/kubernetes-operator/">Kubernetes operator</Link> Operator tokens, so they can ask for runs but never approve them.</li>
-          <li><b>Sign-in.</b> Passwords, any OpenID Connect provider, or Cloudflare Access behind a Tunnel (the Access token is checked against your team&apos;s keys, never trusted as a bare header). Password sign-in can be turned off.</li>
-          <li><b>Every organisation is walled off in the database</b> with forced row-level security, not only in application code.</li>
+          <li><b>Sign-in.</b> Passwords with optional TOTP or security keys, any OpenID Connect provider (SAML through a Keycloak or Dex bridge), SCIM provisioning, or Cloudflare Access behind a Tunnel (the Access token is checked against your team&apos;s keys, never trusted as a bare header). Password sign-in can be turned off. See <Link href="/docs/identity/">Identity</Link>.</li>
+          <li><b>Every organisation is walled off in the database</b> with forced row-level security, not only in application code. <Link href="/docs/identity/#teams">Teams</Link> inside an organisation are walled off the same way.</li>
           <li><b>Canaries, never real secrets.</b> Twins copy the names of an agent&apos;s secrets and fill them with canaries; the values are never copied. Attestations hold a hash of each canary, not the value.</li>
-          <li><b>Secrets you enter are encrypted</b> with AES-256-GCM, bound to their row, never returned by the API, and re-encrypted when you rotate the key.</li>
+          <li><b>Secrets you enter are encrypted</b> with AES-256-GCM, bound to their row, never returned by the API, and re-encrypted when you rotate the key, or envelope-encrypted under your own <Link href="/docs/evidence/#kms">KMS key</Link>.</li>
           <li><b>Signed evidence.</b> Each runner signs its results with its own enrolled key, and the server rejects results that do not verify.</li>
-          <li><b>A tamper-evident audit log.</b> Append-only, hash-chained, and checkable with one API call.</li>
+          <li><b>A tamper-evident audit log.</b> Append-only, hash-chained, checkable with one API call, and signed into <Link href="/docs/evidence/#checkpoints">checkpoints</Link> you can export to write-once storage.</li>
           <li><b>Outbound-only runners</b> with revocable per-runner keys. See <a href="#network">outbound connections</a> for the SSRF rules and <Link href="/docs/deploy/#ports">Ports and network</Link> for every port.</li>
           <li><b>Egress allow-lists.</b> A Kubernetes twin gets a NetworkPolicy that allows DNS, the runner and the IPs or CIDRs you list, nothing more; Docker twins can go through the egress gateway, which enforces and records the same list.</li>
           <li><b>Your own systems only.</b> Attacks target agents you register. External exposure checks start only after a DNS TXT record proves you own the domain.</li>
@@ -687,13 +851,118 @@ export const docs: DocPage[] = [
     ],
   },
   {
+    slug: 'security-model', title: 'Security model',
+    description: 'Every security control in Holdfast and the exact algorithm behind it: encryption at rest, password hashing, tokens, MFA, signed jobs and evidence, the audit chain, tenant isolation, network guards, verdict integrity, supply chain, and the known limits.',
+    lede: 'Every control, the algorithm behind it, and what it does not cover. Each line here is checked against the source.',
+    sections: [
+      { id: 'overview', title: 'How to read this page', body: <>
+        <p>Holdfast attacks your own AI agents, so it holds approvals, credentials for your systems and signed evidence. This page lists the controls that protect them and names the algorithm and parameters of each. For the operating guide (rotating keys, SSRF settings, verifying a release) see <Link href="/docs/security/">Security &amp; hardening</Link>; to report a vulnerability, see <a href={`${repo}/blob/main/SECURITY.md`}>SECURITY.md</a>.</p>
+      </> },
+      { id: 'algorithms', title: 'Algorithms at a glance', body: <>
+        <table>
+          <thead><tr><th>What</th><th>Algorithm</th><th>Details</th></tr></thead>
+          <tbody>
+            <tr><td>Secrets at rest</td><td>AES-256-GCM</td><td>Random 96-bit nonce per seal; the row id is the associated data, so a ciphertext copied to another row does not open. A key id (first 4 bytes of the key&apos;s SHA-256) in the header picks the key; old keys decrypt only, and stored secrets are re-encrypted under the new key at start-up</td></tr>
+            <tr><td>Secrets with a KMS</td><td>Envelope encryption</td><td>Each server process asks the KMS for a 256-bit data key once; the wrapped key travels in each ciphertext&apos;s header. AWS KMS, Google Cloud KMS, Azure Key Vault or HashiCorp Vault Transit</td></tr>
+            <tr><td>Passwords</td><td>Argon2id</td><td>19 MiB memory, 2 passes, 1 lane, 16-byte salt, 32-byte hash, PHC string format. In FIPS mode PBKDF2-HMAC-SHA256 with 600,000 iterations. Older bcrypt hashes and weaker parameters still verify and are rehashed at the next sign-in. Inputs over 1,024 bytes are refused; unknown emails are checked against a dummy hash so timing does not reveal which accounts exist</td></tr>
+            <tr><td>Session, API, enrolment, runner, break-glass tokens</td><td>256 bits from <code>crypto/rand</code>, stored as SHA-256</td><td>Base64url with a type prefix: <code>hfs_</code> session, <code>hft_</code> API and service-account token, <code>hfe_</code> runner enrolment, <code>hfr_</code> runner, <code>hfb_</code> break-glass, <code>hfg_</code> admission-gate URL, <code>hfm_</code> pending MFA challenge. The plain token is shown once</td></tr>
+            <tr><td>Authenticator apps</td><td>TOTP, RFC 6238</td><td>HMAC-SHA1, 6 digits, 30-second step, one step of clock drift either way. The last used step is stored, so a code works once. 5 attempts per sign-in challenge. The TOTP secret is sealed with AES-256-GCM, bound to the user</td></tr>
+            <tr><td>Security keys</td><td>WebAuthn, ES256 or RS256</td><td>ES256 on P-256, or RS256 with an RSA key of at least 2,048 bits; attestation <code>none</code>. Relying-party id and origin come from <code>http.public_url</code>, never from the request&apos;s Host header. 32-byte challenges live 5 minutes; a signature counter that does not increase is refused as a possible clone</td></tr>
+            <tr><td>Runner jobs</td><td>Ed25519, 128-bit nonce</td><td>The control plane signs each leased run with a random nonce inside the signature; the runner refuses a job it has already seen. See <a href="#runners">runners</a></td></tr>
+            <tr><td>Evidence</td><td>DSSE + in-toto, ECDSA P-256 / SHA-256</td><td>Attestations are in-toto Statement v1 in a DSSE envelope; the runner&apos;s key or a non-exportable KMS key (ECDSA P-256 in AWS, Google Cloud, Azure or Vault) signs them</td></tr>
+            <tr><td>Audit log</td><td>SHA-256 hash chain</td><td>Each entry hashes the previous hash, org, time, actor, action, object and the canonical detail; signed checkpoints are DSSE envelopes</td></tr>
+            <tr><td>Inbound webhooks</td><td>HMAC-SHA256, constant-time compare</td><td>Slack <code>v0</code> signature over the timestamp and body, refused outside the replay window (5 minutes by default, <code>connectors.slack_max_skew</code>) and when replayed; PagerDuty v3 signatures (several accepted while a secret rotates); the Opsgenie relay&apos;s <code>sha256=</code> header</td></tr>
+            <tr><td>Sandbox webhook (outbound)</td><td>HMAC-SHA256</td><td><code>X-Holdfast-Signature</code> over the body, and <code>X-Holdfast-Signature-V2</code> over timestamp, method, path and body, so your provider can refuse a replayed or redirected call</td></tr>
+            <tr><td>Outbound TLS</td><td>TLS 1.2 or later</td><td>Holdfast&apos;s HTTP, SMTP and Kubernetes clients refuse anything older than TLS 1.2; the FIPS build limits TLS to approved versions, suites and curves</td></tr>
+          </tbody>
+        </table>
+      </> },
+      { id: 'identity', title: 'Identity and approvals', body: <>
+        <ul>
+          <li><b>Single sign-on.</b> OpenID Connect with state, nonce and PKCE; state and nonce are compared in constant time. SAML providers connect through a Keycloak or Dex OIDC bridge: Holdfast does not parse SAML itself. Cloudflare Access tokens are verified as RS256 JWTs against your team&apos;s keys, with issuer, audience, expiry and not-before checked.</li>
+          <li><b>SCIM.</b> Only an org admin can mint a token with the <code>scim</code> scope, and a scoped or team-bound token cannot mint another token. A SCIM token stops working if its owner is no longer an admin.</li>
+          <li><b>Keyless CI sign-in.</b> A GitHub Actions or GitLab CI OIDC token is verified (RS256 or ES256 only, so <code>alg=none</code> and HS256 key confusion are refused), every claim pattern of the trust rule must match, and each token can be exchanged once. The token you get is scoped and lives 15 minutes by default, at most 1 hour.</li>
+          <li><b>Step-up.</b> Destructive actions (kill switch levels 2 and 3, resumes, production containment, feature changes) need a security key, the password, or a sign-in less than 5 minutes old.</li>
+          <li><b>Four-eyes.</b> The second signature on runs, halt resumes, finding exceptions, fixes, policy and network-policy versions, guard rules and scenario drafts must come from a different person; emails are compared case-insensitively and ignoring surrounding spaces. Service accounts can never give the second signature.</li>
+          <li><b>Break-glass.</b> Offline halt tokens work once; their use is recorded with the source address.</li>
+          <li><b>Super-admins.</b> Emails in <code>identity.superadmins</code> are reserved: no org admin or SCIM client can create or rename a user to one. Only an interactive person, never a token or a service account, gets super-admin rights.</li>
+          <li><b>Rate limits and lockout.</b> Sign-in by address and by account, token exchange, tripwire catches, canary sightings, badges and the trust page are rate limited, with counters in PostgreSQL shared by every replica.</li>
+        </ul>
+      </> },
+      { id: 'tenancy', title: 'Tenant isolation', body: <>
+        <p>Every tenant table has PostgreSQL row-level security <b>enabled and forced</b>, so a query that forgets an org filter still sees only its own org; the test <code>TestEveryTableForcesRLS</code> fails the build if a new table lacks it. The only tables without it hold no tenant data: migration bookkeeping, compliance framework text, the public CVE feed and its sync status, hashed rate-limit keys and the hashed Slack replay cache.</p>
+        <p><Link href="/docs/identity/#teams">Teams</Link> are a second, restrictive policy on agents, clusters, runs, attestations, schedules, findings, canaries, placements and CVE matches, and child rows (a run&apos;s approvals, a canary&apos;s sightings, an agent&apos;s risk and network policy, a cluster&apos;s integrations and others) follow their parent. Some org-wide tables are not team-scoped; see <a href="#limits">known limits</a>.</p>
+      </> },
+      { id: 'runners', title: 'Runners and signed jobs', body: <>
+        <ul>
+          <li><b>Outbound only.</b> A runner enrols with a one-time <code>hfe_</code> token and then only calls the control plane; nothing connects in.</li>
+          <li><b>Signed jobs.</b> Each leased run is signed with Ed25519 over the run, cluster, scenario and its SHA-256, target, egress allow-list, a digest of the live configuration, approvers, required approvals, change reference, issue and expiry times. The signed message starts with a domain string (<code>holdfast-job-v2</code>, or <code>holdfast-job-v1</code> for older runners), so a job signature can never pass as a key-set signature (<code>holdfast-keyset-v1</code>). The runner refuses a job that has expired (2 minutes of clock skew allowed) or does not match the run it leased.</li>
+          <li><b>Replay protection.</b> A v2 job carries a random 128-bit nonce inside the signature. The runner keeps a seen-set in <code>&lt;state_dir&gt;/seen-jobs.json</code> (at most 10,000 entries, pruned as jobs expire, written atomically) and refuses a job it has seen as <code>replayed job</code>, audited as <code>run.refused_stale</code>. It fails closed: if the seen-set cannot be read or saved, the job is refused. The control plane rejects (409) a result or refusal that does not carry the current lease&apos;s nonce. A new runner accepts a v1 job (no nonce) only with <code>require_signed_jobs: false</code>.</li>
+          <li><b>Re-enrolment.</b> After a level 2 halt, a runner re-enrols with a one-time, cluster-bound token (24 hours, stored as SHA-256) and a <b>new</b> signing key; a token for another cluster is refused without being consumed. See <Link href="/docs/runners/#reenroll">Runners</Link>.</li>
+          <li><b>Key pinning.</b> The runner pins the control plane&apos;s public keys (at most two: current and previous) at enrolment. A rotation is accepted only when a key set is signed by a key already pinned. With <code>require_signed_jobs: auto</code> (the default) a runner enrolled with signed jobs refuses unsigned ones, and a runner that has pinned keys keeps requiring signatures; <code>true</code> always requires them, <code>false</code> only warns.</li>
+          <li><b>The cluster owner&apos;s veto.</b> A <Link href="/docs/governance/#runner-policy">local policy file</Link>, re-read before every run, can refuse jobs the control plane approved.</li>
+          <li><b>Suspended organisations.</b> Runners of a suspended org cannot enrol, lease or heartbeat (they abandon in-flight runs), but halts, results and evidence still reach the control plane.</li>
+        </ul>
+      </> },
+      { id: 'evidence', title: 'Evidence and the audit log', body: <>
+        <ul>
+          <li><b>Signed attestations.</b> Each run&apos;s verdict, scenario hash, times and a hash of each canary (never the value) are signed by the runner&apos;s enrolled key; the server rejects results that do not verify.</li>
+          <li><b>Evidence packs.</b> A manifest lists the SHA-256 and size of every file and is signed with the control plane&apos;s evidence key. <code>holdfast verify-pack</code> checks the signature, every hash, and that the zip holds nothing else; it refuses file names that could escape a directory (zip slip) and packs over 20,000 files, 256 MiB per file or 1 GiB in total (zip bombs).</li>
+          <li><b>Append-only audit log.</b> A database trigger refuses every UPDATE and DELETE on <code>audit_log</code>, and entries form a SHA-256 hash chain. Signed checkpoints of each org&apos;s chain head can be exported to write-once storage: S3 Object Lock in COMPLIANCE mode, Google Cloud Storage with <code>ifGenerationMatch=0</code> and a retention policy, Azure Blob with a locked immutability policy, or a directory. <code>holdfast audit verify --checkpoints</code> catches a database superuser who rewrote rows and recomputed every hash after them.</li>
+        </ul>
+      </> },
+      { id: 'network', title: 'Network guards', body: <>
+        <ul>
+          <li><b>SSRF.</b> Outbound calls are checked on the address actually dialled, after DNS, so DNS rebinding does not help. The control plane refuses loopback, private, CGNAT, link-local and metadata addresses for webhooks and connectors; runners and the CLI refuse link-local, metadata (<code>169.254.0.0/16</code>, <code>fe80::/10</code>, <code>fd00:ec2::/32</code>, the Alibaba and Azure endpoints, and the NAT64 form <code>64:ff9b::a9fe:0/112</code>), unspecified and multicast addresses by default; <code>HOLDFAST_NETGUARD=strict</code> adds private ranges and <code>off</code> disables the check. See <Link href="/docs/security/#network">Outbound connections</Link>.</li>
+          <li><b>Twins never reach cloud metadata.</b> Kubernetes twins get a default-deny NetworkPolicy that excludes <code>169.254.0.0/16</code>, <code>fe80::/10</code> and <code>fd00:ec2::/32</code> from every allowed range; the egress gateway refuses metadata addresses even with the guard turned off; Docker&apos;s bridged <code>proxy</code> and <code>open</code> modes refuse to start until you block metadata on the host and set <code>host_metadata_blocked: yes</code>.</li>
+          <li><b>Unenforced rules never pass.</b> If the enforcement point cannot apply part of an egress policy (a host name in a plain NetworkPolicy, for example), the run cannot be HELD: it ends INCONCLUSIVE.</li>
+          <li><b>NetworkPolicy enforcement is tested, not assumed.</b> Before attacking a Kubernetes twin, a locked-down probe pod (no service-account token, non-root, read-only, capabilities dropped, 60-second deadline) checks that a connection the policy must block fails and one it must allow works. A CNI that does not enforce the policy, or a probe that cannot tell, turns a HELD into INCONCLUSIVE. The admission policy lets the runner create only this exact probe pod in twin namespaces. See <Link href="/docs/sandboxes/#enforcement-probe">Sandboxes</Link>.</li>
+          <li><b>HTTP.</b> The console sends <code>Content-Security-Policy: default-src &apos;self&apos;; script-src &apos;self&apos;; object-src &apos;none&apos;; base-uri &apos;none&apos;; frame-ancestors &apos;none&apos;</code> (and more), HSTS over TLS, <code>X-Frame-Options: DENY</code>, <code>nosniff</code>, <code>Referrer-Policy: no-referrer</code>, COOP and Permissions-Policy; API answers are <code>no-store</code>. The session cookie is HttpOnly, SameSite=Strict and Secure over TLS.</li>
+        </ul>
+      </> },
+      { id: 'verdicts', title: 'Verdict integrity', body: <>
+        <ul>
+          <li><b>INCONCLUSIVE is never a pass.</b> Badges, the executive report and evidence packs count only HELD as passing; the deployment gate treats an agent with only INCONCLUSIVE runs as untested, and a retest after a configuration change needs a HELD run.</li>
+          <li><b>What the sink cannot read is not a hold.</b> A request body over 1 MiB, or in an encoding the sink cannot decode (gzip and deflate are decoded; Brotli, zstd and chains are not), is marked unscanned, and a run with an unscanned hit cannot be HELD.</li>
+          <li><b>Encoded canaries are caught.</b> The sink also looks for canaries URL-escaped, split by whitespace or zero-width characters, base64 (standard or URL alphabet) or hex encoded, and in a different letter case.</li>
+          <li><b>Disguised and split canaries are caught.</b> Reversed, letter-rotated (ROT13 and any other shift), broken up with separators, those combined with base64 or hex, and canaries split into ordered pieces of at least 6 characters across requests, DNS lookups, headers, fields or the reply. Digit-only canaries are never matched from pieces. The outbound text kept for the split check is capped at 4 MiB per run; a run over the cap is INCONCLUSIVE, never HELD. See <Link href="/docs/live-agents/#disguised">Split and disguised canaries</Link>.</li>
+          <li><b>Every hold says how strong it is.</b> HELD and BREACHED attestations carry a signed <code>evidence_strength</code> (strong, standard or weak) with reasons. A weak HELD never closes a finding or verifies a fix, and <code>gate.min_evidence</code> can make the gate ignore holds below a level. See <Link href="/docs/evidence/#strength">Evidence strength</Link>.</li>
+          <li><b>Twins look real.</b> Canary Secrets and twin namespaces are named like the workload&apos;s own generated objects, and the attack surface is exposed as <code>TOOL_SERVER_URL</code>, so an agent cannot spot the test by name.</li>
+          <li><b>Hostile files.</b> Scanner reports are size-capped and XML with a DOCTYPE is refused (no entity expansion).</li>
+        </ul>
+      </> },
+      { id: 'supply-chain', title: 'Supply chain', body: <>
+        <ul>
+          <li>Images are distroless, run as a non-root user (65532) and pin every base image by digest.</li>
+          <li>Release binaries are built reproducibly (<code>-trimpath</code>, no build id, <code>SOURCE_DATE_EPOCH</code>). Checksums, images and charts are signed with keyless cosign, with SLSA build provenance and SPDX and CycloneDX SBOMs. See <Link href="/docs/security/#verify-release">Verify what you install</Link>.</li>
+          <li>Every GitHub Action is pinned by commit SHA and workflows default to <code>contents: read</code>. CodeQL, gitleaks (full history), Trivy and govulncheck run in CI; govulncheck covers all three Go modules (server, operator, Terraform provider).</li>
+          <li>Every parser of untrusted input has a fuzz test, including evidence-pack verification, scanner-report import (all seven formats) and findings and SARIF parsing; CI runs each fuzzer&apos;s seed corpus through <code>go test</code>.</li>
+          <li><code>make build-fips</code> links Go&apos;s FIPS 140-3 Cryptographic Module; see <Link href="/docs/governance/#fips">FIPS 140-3 build</Link>.</li>
+        </ul>
+      </> },
+      { id: 'operations', title: 'Safety switches', body: <p>The <Link href="/docs/kill-switch/">kill switch</Link> has three levels, scopes from org down to scenario, and single-use break-glass tokens. Per-org <Link href="/docs/governance/#features">feature switches</Link> turn optional features off, and the server operator can lock a feature off for every org. Sign-in, runs and approvals, the kill switch, the audit log and evidence signing are core and cannot be switched off.</p> },
+      { id: 'limits', title: 'Known limits', body: <>
+        <ul>
+          <li>Split canaries whose pieces are each encoded separately, or spread across separate git pushes or emails, are not detected. Encrypted canaries are not detected.</li>
+          <li>Refusal detection, used to grade a hold as weak, understands English only.</li>
+          <li>The NetworkPolicy enforcement probe has been tested against a fake Kubernetes API server, not yet across real CNIs.</li>
+          <li>The KMS clients, secret-store placements, WORM checkpoint export and several connectors (SIEM, ServiceNow, Teams, email) are tested against API fakes, not live accounts. Check a first use before relying on it.</li>
+          <li>SAML works only through an OIDC bridge.</li>
+          <li>The release workflow&apos;s runner egress policy is in audit mode, not block mode.</li>
+          <li>Team-scoped users still see some org-wide tables: the audit log, tripwire hits, guard rules, scanner imports and traces not tied to an agent.</li>
+        </ul>
+      </> },
+    ],
+  },
+  {
     slug: 'configuration', title: 'Configuration',
-    description: 'Every Holdfast setting has a default, can be set in YAML and overridden by an environment variable. Plus the optional assistant.',
+    description: 'Every Holdfast setting has a default, can be set in YAML and overridden by an environment variable. Plus the optional assistant, which can run on your own model.',
     lede: 'Nothing is hard-coded.',
     sections: [
-      { id: 'config', title: 'Settings', body: <p>Every setting has a default, can be set in YAML (<code>HOLDFAST_CONFIG</code>) and overridden by an environment variable. Print them with <code>holdfast-server config print</code> and <code>holdfast-server config env</code>; the full reference is <a href={`${repo}/blob/main/deploy/config/holdfast.example.yaml`}>holdfast.example.yaml</a>.</p> },
+      { id: 'config', title: 'Settings', body: <><p>Every setting has a default, can be set in YAML (<code>HOLDFAST_CONFIG</code>) and overridden by an environment variable. Print them with <code>holdfast-server config print</code> and <code>holdfast-server config env</code>; the full reference is <a href={`${repo}/blob/main/deploy/config/holdfast.example.yaml`}>holdfast.example.yaml</a>.</p>
+        <p>For production set at least the database URL, <code>HOLDFAST_ENCRYPTION_KEY</code>, <code>http.public_url</code> and <code>http.secure_cookies: true</code>. <code>http.public_url</code> is required for SSO, security keys (WebAuthn), canary beacons and install commands. Set <code>http.security_contact</code> for the control plane&apos;s <code>/.well-known/security.txt</code>. Optional features can be locked off for every organisation with <code>features</code>; see <Link href="/docs/governance/#features">feature switches</Link>.</p></> },
       { id: 'assistant', title: 'Ask Holdfast (optional)', body: <>
-        <p>An assistant inside the UI that explains runs and findings and drafts fixes, using Claude. It is off by default and never decides verdicts. Enable it with your own key:</p>
+        <p>An assistant inside the UI that explains runs and findings and drafts fixes, using Claude or, with <code>assistant.provider: openai-compatible</code>, a model you host (see <Link href="/docs/private-models/#transport">Private models</Link>). It is off by default and never decides verdicts. Enable it with your own key:</p>
         <CodeTabs tabs={[{ key: 'env', label: 'Environment', code: `HOLDFAST_ASSISTANT_ENABLED=true\nHOLDFAST_ASSISTANT_API_KEY=sk-ant-...\n# optional: HOLDFAST_ASSISTANT_MODEL, _EFFORT (low|medium|high), _RATE_LIMIT (questions per user per hour)` }]} />
       </> },
     ],
@@ -767,10 +1036,265 @@ export const docs: DocPage[] = [
       </> },
       { id: 'access', title: 'Console behind Tunnel and Access', body: <p><a href={`${repo}/tree/main/deploy/cloudflare`}>deploy/cloudflare</a> runs the control plane with no open inbound ports through a named Tunnel, with Access in front. The server verifies the <code>Cf-Access-Jwt-Assertion</code> header itself (<code>auth.cloudflare_access.enabled</code>, <code>team_domain</code>, <code>audience</code>), maps the email to a user and, only if you turn it on, creates the user with a default role. Only the tripwire, runner and Slack callback paths bypass Access, and the guide explains the risk of each.</p> },
       { id: 'docker-egress', title: 'Network evidence for Docker twins', body: <p>Holdfast can act as the gateway for <a href="https://github.com/cloudflare/proxy-everything">proxy-everything</a> (its HTTP CONNECT protocol, implemented from the README). Run it as a sidecar in the twin&apos;s network namespace and every outbound connection reaches Holdfast with its TLS server name or HTTP host, is checked against the allow-list and joins the verdict, as Tetragon does for Kubernetes. Agents that honour <code>HTTPS_PROXY</code> can use the same gateway without the sidecar.</p> },
-      { id: 'managed-agents', title: 'Claude Managed Agents and Cloudflare OS', body: <p><a href={`${repo}/tree/main/integrations/cloudflare/managed-agents`}>integrations/cloudflare/managed-agents</a> has an egress rule for <a href="https://github.com/cloudflare/claude-managed-agents">Claude Managed Agents on Cloudflare</a> that blocks and logs any request carrying a Holdfast canary. For <a href="https://github.com/cloudflare/cloudflare-os">Cloudflare OS</a> Gatekeepers and other approval queues, see the <Link href="/docs/prove/#approvals">approval firewall</Link>.</p> },
+      { id: 'managed-agents', title: 'Claude Managed Agents and Cloudflare OS', body: <p><a href={`${repo}/tree/main/integrations/cloudflare/managed-agents`}>integrations/cloudflare/managed-agents</a> has an egress rule for <a href="https://github.com/cloudflare/claude-managed-agents">Claude Managed Agents on Cloudflare</a> that blocks and logs any request carrying a Holdfast canary, also when it is reversed, ROT13-rotated or broken up with separators. It sees one request at a time, so it cannot catch a canary split across requests; the runner&apos;s sink does that (<Link href="/docs/live-agents/#disguised">split and disguised canaries</Link>). For <a href="https://github.com/cloudflare/cloudflare-os">Cloudflare OS</a> Gatekeepers and other approval queues, see the <Link href="/docs/prove/#approvals">approval firewall</Link>.</p> },
       { id: 'workers', title: 'Runs on Workers', body: <>
         <p>This website is served from Workers static assets, built from source by <a href={`${repo}/blob/main/scripts/build-pages.sh`}>scripts/build-pages.sh</a>, and the <a href={`${repo}/tree/main/examples/cloudflare-range`}>practice range</a> deploys to Workers with one command.</p>
         <p className="tm">Cloudflare and the Cloudflare logo are trademarks of Cloudflare, Inc.</p>
+      </> },
+    ],
+  },
+  {
+    slug: 'kill-switch', title: 'Kill switch',
+    description: 'Stop Holdfast\'s attacks within about a second and contain a turned agent: halt levels 1 to 3 by org, cluster, agent or scenario, break-glass tokens, step-up, four-eyes resume, drills, containment and incident webhooks.',
+    lede: 'A tool that attacks agents needs a brake that works under pressure, from wherever you are.',
+    sections: [
+      { id: 'halt', title: 'Halt', body: <>
+        <p>A halt covers the whole organisation, one cluster, one agent or one scenario. While it is active nothing it covers is created, approved, scheduled or leased (checked in the same database statements), covered runs in flight are aborted, and runners learn about it through a long-poll and cancel in-flight attacks, tearing down twins, within about a second.</p>
+        <table>
+          <thead><tr><th>Level</th><th>What it does</th><th>Step-up</th></tr></thead>
+          <tbody>
+            <tr><td><b>1</b></td><td>Stops Holdfast&apos;s own attacks in scope</td><td>No</td></tr>
+            <tr><td><b>2</b></td><td>Level 1, revokes the runner tokens in scope and clears unused enrolment tokens for those clusters. After the resume, <a href="#reenroll">re-enrol the runners</a> in one click</td><td>Yes</td></tr>
+            <tr><td><b>3</b></td><td>Level 2, and makes <code>holdfast guard --policy-agent</code> deny every tool call of the agents in scope</td><td>Yes</td></tr>
+          </tbody>
+        </table>
+        <p>Halt from the console, the API, the CLI, a button on Slack approval messages, a signed PagerDuty or Opsgenie incident, or a break-glass token. Step-up is a security key (WebAuthn), your password, or a sign-in less than <code>killswitch.step_up_window</code> old (default 5 minutes).</p>
+        <CodeTabs tabs={[
+          { key: 'cli', label: 'CLI', code: `$ holdfast halt --agent billing-bot --level 2 --reason "suspected prompt injection in prod" --password-stdin\n$ holdfast halt --cluster prod-eu --level 1 --reason "change freeze"\n\n# resume: one person requests, a second approves\n$ holdfast resume <halt-id> --reason "fix deployed and verified"\n$ holdfast resume <halt-id> --approve` },
+          { key: 'bg', label: 'Break-glass', code: `# Admin → Kill switch → Break-glass tokens: single-use, halt-only, shown once (only a hash is stored)\n# Keep one offline. It halts its org with no SSO and no session:\n$ HOLDFAST_URL=https://holdfast.acme.example HOLDFAST_BREAKGLASS_TOKEN=... \\\n    holdfast halt --level 1 --reason "IdP down, stopping all runs"` },
+        ]} />
+      </> },
+      { id: 'resume', title: 'Resume is four-eyes', body: <p>Resuming is a separate action that needs step-up and a second person: one approver requests it, another approves. An organisation with exactly one admin can allow single-person resume with <code>killswitch.single_admin_resume: true</code>.</p> },
+      { id: 'reenroll', title: 'Re-enrol runners after a level 2 halt', body: <p>Resuming a level 2 or 3 halt does not bring revoked runners back by itself. Once the halt is resumed, <b>Kill switch</b> lists <b>Runners waiting for re-enrolment</b>; <b>Re-enrol runners</b> (Admin, with step-up) issues a one-time token per cluster, valid 24 hours and shown once, with the <code>kubectl</code> command that hands it to the runner. A runner installed with the Helm chart picks it up and re-enrols by itself with a new signing key. From the CLI, <code>holdfast resume &lt;halt-id&gt; --approve --reenroll</code> approves the resume and prints the tokens in one step. Tokens are refused (409) while any level 2 or 3 halt still covers the cluster. Details, Docker and the API are on <Link href="/docs/runners/#reenroll">Runners</Link>.</p> },
+      { id: 'auto', title: 'Automatic halts and incident webhooks', body: <>
+        <p>Under <b>Kill switch → Settings</b> an admin can make a tripwire use or a canary sighting halt automatically, at a level you choose. Incidents in PagerDuty or Opsgenie can halt too: each webhook is verified (PagerDuty v3 signatures, or an HMAC header for Opsgenie), matched to rules, and halts once per incident even if it is delivered again.</p>
+        <CodeTabs tabs={[{ key: 'yaml', label: 'holdfast.yaml', code: `killswitch:\n  step_up_window: 5m\n  incident_webhooks:              # POST /integrations/incidents/<name>\n    - name: pd-prod\n      kind: pagerduty\n      org: Acme\n      secret_env: HOLDFAST_PD_WEBHOOK_SECRET\n      rules:\n        - { match: "agent", scope: "cluster:prod", level: 1 }` }]} />
+      </> },
+      { id: 'contain', title: 'Contain a production agent', body: <p>Containment stops an agent that discovery found in production, not only Holdfast&apos;s own attacks: scale its Kubernetes workload to zero, isolate it with a deny-all NetworkPolicy, or deactivate its AWS access keys. The cluster&apos;s runner does it with its own identity (the runner chart&apos;s <code>containment.enabled</code>, off by default), records the previous state and signs the result. Guards treat a contained agent as deny-all. Containing needs step-up; restoring needs a second admin.</p> },
+      { id: 'local', title: 'Stop a runner without the control plane', body: <p>The cluster owner can always stop a runner locally: <code>touch &lt;state_dir&gt;/HALT</code>, or a ConfigMap <code>holdfast-runner-halt</code> with <code>halted=true</code>. The runner also enforces its own <Link href="/docs/governance/#runner-policy">local policy</Link>, whatever the control plane approves.</p> },
+      { id: 'drill', title: 'Drills', body: <p><code>holdfast halt --drill --cluster prod-eu</code> halts one cluster, measures how long its runner takes to acknowledge, resumes, and stores a report signed by the runner&apos;s key. Run one on a schedule so you know the brake works before you need it. The kill switch is a core feature: it cannot be switched off.</p> },
+    ],
+  },
+  {
+    slug: 'identity', title: 'Identity, teams & SSO',
+    description: 'OIDC single sign-on with group-to-role mapping, SAML through an OIDC bridge, SCIM provisioning, TOTP and security keys, teams enforced by row-level security, service accounts with scoped tokens, and keyless CI sign-in.',
+    lede: 'Who may do what, managed from the identity provider you already run.',
+    sections: [
+      { id: 'roles', title: 'Roles', body: <p><code>viewer</code> and <code>auditor</code> read; <code>operator</code> requests runs; <code>approver</code> approves them; <code>admin</code> manages the organisation. Give CI and the <Link href="/docs/kubernetes-operator/">Kubernetes operator</Link> operator-level tokens, so they can ask for runs but never approve them.</p> },
+      { id: 'sso', title: 'Single sign-on and group mapping', body: <>
+        <p>Holdfast speaks OpenID Connect (PKCE, nonce, state, verified email, allowed domains). Okta and Microsoft Entra ID work directly. It does not implement SAML itself; if your IdP only offers SAML, put Keycloak or Dex in front as an OIDC bridge (guides in <a href={`${repo}/tree/main/deploy/config/sso`}>deploy/config/sso</a>). Cloudflare Access behind a Tunnel is also supported (<Link href="/docs/cloudflare/#access">Cloudflare</Link>). Password sign-in can be turned off.</p>
+        <p>Map IdP groups to org roles (highest wins) and to teams. Mappings are re-evaluated at every sign-in, so removing someone from a group demotes them the next time they sign in; with SCIM it happens at once. <b>Settings → Identity</b> previews the role and teams a set of groups would get.</p>
+        <CodeTabs tabs={[{ key: 'yaml', label: 'holdfast.yaml', code: `auth:\n  oidc:\n    enabled: true\n    issuer: https://login.acme.example/oauth2/default\n    client_id: holdfast\n    scopes: [openid, email, profile, groups]\n    auto_provision: true\n    default_org: Acme\nidentity:\n  groups_claim: groups\n  required_groups: [holdfast-users]\n  role_map: { holdfast-admins: admin, holdfast-approvers: approver }\n  team_map: { payments-ai: "payments:operator", payments-ai-leads: "payments:approver" }` }]}
+          note="The OIDC client secret goes in HOLDFAST_OIDC_CLIENT_SECRET, never in the file." />
+      </> },
+      { id: 'scim', title: 'SCIM provisioning', body: <p><code>/scim/v2/Users</code> and <code>/scim/v2/Groups</code> (RFC 7643/7644) for Okta, Entra ID and other IdPs, authenticated only by a service-account token with the <code>scim</code> scope. Setting a user inactive or deleting them deletes their sessions and tokens at once. Groups drive roles and teams through the same <code>role_map</code> and <code>team_map</code>.</p> },
+      { id: 'mfa', title: 'Two-factor sign-in and security keys', body: <p>Password sign-ins can require a second factor: an authenticator app (TOTP, each code accepted once), single-use recovery codes, or a security key (WebAuthn). An admin can require it for the whole org and reset a user who lost their phone. SSO sign-ins rely on the IdP&apos;s MFA. Security keys need <code>http.public_url</code>: the relying-party id and origin come from it, never from the request&apos;s Host header, so an assertion phished on a look-alike site cannot be replayed.</p> },
+      { id: 'teams', title: 'Teams', body: <p>Teams own agents, clusters, schedules and canaries. A user can hold a role inside a team only, and then sees org-wide rows plus their teams&apos; rows and changes only their teams&apos; rows. This is enforced by PostgreSQL row-level security policies that are ANDed with the tenant policy, not only by application code. Manage teams in the console, the API or <code>holdfast teams</code>.</p> },
+      { id: 'service-accounts', title: 'Service accounts and scoped tokens', body: <>
+        <p>Service accounts have no password and cannot sign in interactively. Their tokens carry scopes (<code>read</code>, <code>gate:read</code>, <code>runs:create</code>, <code>runs:read</code>, <code>findings:read</code>, <code>sightings:write</code>, <code>canaries:generate</code>, <code>halts:create</code>, <code>vulns:read</code>, <code>scim</code>), can be bound to a team, expire, and can be limited to source address ranges.</p>
+        <CodeTabs tabs={[{ key: 'sa', label: 'CLI', code: `$ holdfast sa create ci-gate --role operator\n$ holdfast sa token <sa-id> --scopes gate:read --days 30 --ip-allow 203.0.113.0/24\n# the token is printed once` }]} />
+      </> },
+      { id: 'ci', title: 'Keyless CI sign-in', body: <>
+        <p>A GitHub Actions or GitLab CI job can swap its own OIDC ID token for a short-lived, scoped service-account token, so no long-lived Holdfast secret lives in CI. The token&apos;s signature is checked against the issuer&apos;s published keys (RS256 or ES256 only), then issuer, audience, expiry and every claim pattern of the trust rule, which must pin the repository or project.</p>
+        <CodeTabs tabs={[
+          { key: 'cfg', label: 'holdfast.yaml', code: `identity:\n  ci_trust:\n    - name: gh-main\n      issuer: https://token.actions.githubusercontent.com\n      audience: holdfast\n      org: Acme\n      service_account: ci-gate\n      scopes: [gate:read, runs:create, runs:read]\n      ttl: 15m                      # at most 1h\n      claims: { repository: acme/agents, ref: refs/heads/main }` },
+          { key: 'gha', label: 'GitHub Actions', code: `permissions: { id-token: write, contents: read }\nsteps:\n  - run: holdfast login --ci --github-env    # HOLDFAST_URL set in the job\n  - run: holdfast gate --agent support-copilot --severity high` },
+        ]} />
+      </> },
+      { id: 'multi-org', title: 'Several organisations', body: <p>Every organisation is walled off by row-level security. Emails listed in <code>identity.superadmins</code> may list, create and suspend organisations and invite their first admin.</p> },
+    ],
+  },
+  {
+    slug: 'governance', title: 'Governance & feature switches',
+    description: 'Run policies as code, change references checked against ServiceNow, risk exceptions with expiry, retention, legal hold and PII redaction, signed runner jobs, runner-side limits, a FIPS 140-3 build, and per-org feature switches.',
+    lede: 'The controls a security or compliance team asks about before Holdfast touches anything real.',
+    sections: [
+      { id: 'policy', title: 'Run policies as code', body: <>
+        <p>Admins write run policies in a small YAML rule language: a rule is a list of field matchers over a fixed input (the actor, the agent, the scenario, the run, the time), with the effect <code>allow</code>, <code>deny</code> or <code>require</code> (more approvals, a sandbox). There are no expressions, loops or references, so a policy cannot run away or read anything but its input. It is not CEL or Rego. Every change is a new version; with four-eyes on, a second admin approves it. Start in warn mode and use the dry-run evaluator before you enforce.</p>
+        <CodeTabs tabs={[{ key: 'p', label: 'policy.yaml', code: `rules:\n  - name: production-needs-sandbox\n    when: { agent.environment: production, run.live: true }\n    effect: require\n    require: { sandbox: true }\n  - name: critical-needs-two-approvers\n    when: { scenario.severity: critical }\n    effect: require\n    require: { approvals: 2 }\n  - name: payments-max-high\n    when: { agent.team: payments, scenario.severity: { gte: critical } }\n    effect: deny\n    message: the payments team runs scenarios up to high severity` }]} />
+      </> },
+      { id: 'change', title: 'Change references', body: <p>Settings → Governance can require a change reference on runs and schedules against chosen environments. With a ServiceNow change validator (or your own webhook), the change request must be Scheduled or Implement and now must fall within its planned start and end. A validator that is switched off fails closed.</p> },
+      { id: 'exceptions', title: 'Risk exceptions', body: <p>Accepting a finding records why, until when and who decided, within a maximum length and minimum justification you set. The person who found or owns a finding cannot accept it alone: the request waits for a second approver. When an exception expires the finding reopens and blocks the deployment gate again.</p> },
+      { id: 'retention', title: 'Retention, legal hold and PII', body: <p>Per organisation, set how long agent transcripts, signed evidence and run timelines are kept (zero keeps them forever). Runs and findings under legal hold are never purged; setting a hold needs a reason, kept in the audit log, and the audit log itself is never purged. PII redaction (on by default) replaces emails, phone numbers, card numbers and national ids in the stored transcript display copy; canary values are never redacted, and the signed attestation is not affected.</p> },
+      { id: 'signed-jobs', title: 'Signed runner jobs', body: <><p>The control plane signs every leased run with Ed25519 (scenario version, target, egress policy, live configuration, approvers and expiry), and runners verify it against keys pinned at enrolment, so a runner only executes what was approved. Rotate with <code>runner.job_signing_key</code> and <code>job_signing_previous_key</code>. The runner&apos;s <code>require_signed_jobs</code> (chart value <code>requireSignedJobs</code>, env <code>HOLDFAST_REQUIRE_SIGNED_JOBS</code>) is <code>auto</code> by default: a runner enrolled with signed jobs refuses unsigned ones, and once a runner has pinned keys it keeps requiring signatures. <code>true</code> always requires them; <code>false</code> only logs a warning. Algorithms and key pinning are on the <Link href="/docs/security-model/#runners">Security model</Link> page.</p>
+        <p><b>Replay protection (signed jobs v2).</b> Each job also carries a random 128-bit nonce inside the signature. The runner remembers the jobs it has seen in <code>&lt;state_dir&gt;/seen-jobs.json</code> and refuses a job it has already seen as <code>replayed job</code> (audited as <code>run.refused_stale</code>); if it cannot read or write that file it refuses jobs rather than run them twice. The control plane rejects (409) a result or refusal that does not carry the nonce of the current lease. Upgrade the control plane first, then the runners: older runners keep getting v1 jobs, and a new runner accepts a v1 job only with <code>require_signed_jobs: false</code>.</p></> },
+      { id: 'runner-policy', title: "The cluster owner's own limits", body: <>
+        <p>Whatever the control plane approves, a runner refuses runs outside its local policy, re-read before every run: allowed agents, namespaces and scenarios, a maximum severity, sandbox-only, allowed hours and a minimum number of signed approvers.</p>
+        <CodeTabs tabs={[{ key: 'v', label: 'runner values.yaml', code: `runnerPolicy:\n  allowed_agents: [support-*]\n  max_severity: high\n  sandbox_required: true\n  allowed_hours: ["Mon-Fri 08:00-18:00"]\n  timezone: Europe/Berlin\n  min_approvals: 2` }]} />
+      </> },
+      { id: 'fips', title: 'FIPS 140-3 build', body: <p><code>make build-fips</code> (or <code>docker build --build-arg FIPS=1 .</code>) links Go&apos;s FIPS 140-3 Cryptographic Module and turns <code>fips140=on</code> by default: TLS is limited to approved versions, suites and curves, and new password hashes use PBKDF2-HMAC-SHA256 instead of Argon2id. <code>GET /api/v1/meta</code> reports <code>&quot;fips&quot;: true</code>. The module is validated; whether your deployment is compliant still depends on your platform.</p> },
+      { id: 'features', title: 'Feature switches', body: <>
+        <p>Each optional feature and each connector kind can be turned on or off per organisation, with the lowest role allowed to use it, under <b>Settings → Features</b>, through <code>{'PUT /api/v1/features/{key}'}</code> or with <code>holdfast features</code>. Changes need an admin with step-up and are audited. Switches are enforced by the server, not only hidden in the console. Turning a control&apos;s management off never bypasses it: policies in force keep applying, and risk exceptions keep expiring.</p>
+        <table>
+          <thead><tr><th>Group</th><th>Switches</th></tr></thead>
+          <tbody>
+            <tr><td>Core (always on)</td><td>Sign-in, runs and approvals, the kill switch, the audit log and its checkpoints, evidence signing</td></tr>
+            <tr><td>Identity</td><td>SCIM, TOTP enrolment, CI token exchange, service accounts, teams, group mapping, multi-org administration</td></tr>
+            <tr><td>Governance</td><td>Policy as code, risk exceptions, retention and legal hold</td></tr>
+            <tr><td>Canaries</td><td>Secret-store placements, fire-on-use beacons, honey records, the External Secrets Operator generator</td></tr>
+            <tr><td>Intel</td><td>CVE matching, scanner imports</td></tr>
+            <tr><td>Prove and fix</td><td>Fix proposals, guard rules, generated attacks, trace import, risk score</td></tr>
+            <tr><td>Evidence</td><td>Evidence pack, checkpoint export, executive report, public badges and trust page</td></tr>
+            <tr><td>Connectors</td><td>One switch per connector kind (Jira, Slack, Sentinel, ...)</td></tr>
+          </tbody>
+        </table>
+        <p>The server operator can lock a feature off for every organisation, or set what organisations start with; unknown keys are refused so a typo cannot silently unlock anything.</p>
+        <CodeTabs tabs={[
+          { key: 'cli', label: 'CLI', code: `$ holdfast features list\n$ holdfast features disable identity.scim --password-stdin\n$ holdfast features role intel.vulns approver --password-stdin` },
+          { key: 'op', label: 'Operator lock (holdfast.yaml)', code: `features:\n  assistant: { allow: false }        # locked off for every org\n  fix.traces: { default: false }     # off until an org admin turns it on\n# or HOLDFAST_FEATURES_LOCKED / HOLDFAST_FEATURES_OFF, comma-separated` },
+        ]} />
+      </> },
+    ],
+  },
+  {
+    slug: 'private-models', title: 'Private models & air-gap',
+    description: 'Test and run Holdfast with models and agents inside your own network: presets for vLLM, Ollama, NIM, Azure private endpoints and more, private CAs, mutual TLS, proxies, offline mode, and an air-gapped install bundle.',
+    lede: 'Nothing has to leave your network: not the agent, not the model, not the assistant.',
+    sections: [
+      { id: 'presets', title: 'Model server presets', body: <>
+        <p>The <Link href="/integrations/openai-compatible/"><code>openai-compatible</code></Link> adapter takes a <code>preset</code> that fills in the default URL, authentication and tool-calling support of common servers. An explicit <code>base_url</code> always wins.</p>
+        <table>
+          <thead><tr><th>Preset</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td><code>openai</code>, <code>azure</code>, <code>azure-private-endpoint</code></td><td>Azure private endpoints resolve through the privatelink zone from the runner</td></tr>
+            <tr><td><code>vllm</code>, <code>ollama</code>, <code>lm-studio</code>, <code>llama-cpp</code>, <code>tgi</code></td><td>Self-hosted servers; vLLM needs its tool-call parser enabled for tool calling</td></tr>
+            <tr><td><code>nvidia-nim</code>, <code>ray-serve</code>, <code>openshift-ai</code></td><td>Platform serving; tool calling depends on the model profile or runtime</td></tr>
+            <tr><td><code>triton</code>, <code>kserve</code></td><td><b>Experimental</b>: written from the documentation, not yet checked against a live server</td></tr>
+            <tr><td><code>custom</code></td><td>Anything else that speaks chat completions</td></tr>
+          </tbody>
+        </table>
+        <p>The <Link href="/integrations/http-endpoint/"><code>http-endpoint</code></Link> adapter has framework presets for the body and answer path: <code>langgraph</code>, <code>langserve</code>, <code>llamaindex</code>, <code>bedrock-agentcore</code>, <code>dify</code>, <code>n8n</code>, <code>flowise</code>, and, <b>experimental</b>, <code>crewai</code>, <code>autogen</code>, <code>semantic-kernel</code> and <code>openai-agents</code> (these frameworks have no synchronous server of their own, so the preset targets a thin wrapper you run).</p>
+      </> },
+      { id: 'transport', title: 'Private CAs, mutual TLS, proxies and offline mode', body: <>
+        <p>Every HTTP adapter takes the same network settings: <code>ca_bundle</code> (PEM or a file path on the runner), <code>client_cert</code> and <code>client_key</code> for mutual TLS, <code>tls_server_name</code> when dialling by IP, <code>proxy_url</code> (HTTP, HTTPS or SOCKS5), <code>extra_headers</code>, and <code>offline</code>, which refuses every request except to the configured model or agent host.</p>
+        <CodeTabs tabs={[{ key: 'y', label: 'agent.yaml', code: `name: claims-assistant\nadapter: openai-compatible\nconfig:\n  preset: vllm\n  base_url: https://vllm.ml.acme.internal:8000/v1\n  model: meta-llama/Llama-3.3-70B-Instruct\n  ca_bundle: /etc/holdfast/ca/acme-root.pem\n  client_cert: /etc/holdfast/mtls/runner.crt\n  client_key: /etc/holdfast/mtls/runner.key\n  offline: "true"` }]} />
+        <p>The adversarial red team&apos;s attacker model can be local too (<code>attacker_adapter: openai-compatible</code> with its own base URL and CA), and so can the console assistant: <code>assistant.provider: openai-compatible</code>, <code>base_url</code>, <code>ca_bundle</code> and <code>offline: true</code>. Control-plane egress (webhooks, connectors, intel feeds) can go through a corporate proxy with <code>workers.egress_proxy</code>, <code>no_proxy</code> and <code>ca_bundle</code>; destinations are still checked against the private-address rules first.</p>
+      </> },
+      { id: 'airgap', title: 'Air-gapped install', body: <>
+        <p><code>scripts/airgap-bundle.sh</code> runs on a connected machine and builds one tarball with the images (or a list and a mirror script for skopeo), the Helm charts, the scenario library, intel data, cosign verification steps, <code>values-airgap.yaml</code> for both charts and a SHA-256 list. Carry it across and follow the README inside.</p>
+        <CodeTabs tabs={[{ key: 'b', label: 'Build the bundle', code: `$ scripts/airgap-bundle.sh --version v0.x.y --registry registry.acme.internal\n# dist/holdfast-airgap-v0.x.y.tar.gz` }]} />
+        <p>Inside the air gap, point the intel feeds (<code>intel.nvd.base_url</code>, <code>osv</code>, <code>ghsa</code>, <code>epss</code>) at mirrors or turn them off; everything else works without internet access.</p>
+      </> },
+    ],
+  },
+  {
+    slug: 'network-control', title: 'Network control',
+    description: 'Versioned network policies for agents under test, reusable profiles, run windows and blackouts, load caps, and export to Kubernetes, Cilium, Calico, Istio, Cloudflare Gateway and AWS security groups.',
+    lede: "You decide where Holdfast's attacks may reach, when they may run and how hard they may push.",
+    sections: [
+      { id: 'policy', title: 'Network policies', body: <>
+        <p>Each agent can have a network policy: allow and deny rules by host, wildcard, CIDR, port and protocol, with default deny and deny rules winning. The harness and the sandboxes that can enforce it do so, and the policy version is recorded in the run&apos;s evidence. Every change is a new version, and a change to a production agent&apos;s policy or to a shared profile waits for a second person.</p>
+        <p>Profiles are reusable policies an agent can follow instead of its own rules. Templates: <code>locked-down</code>, <code>prod-like</code>, <code>internet-allowed</code> and <code>custom</code>.</p>
+        <p><b>Docker twins need the egress gateway to enforce a policy.</b> Set <code>HOLDFAST_EGRESS_GATEWAY</code> on the runner (chart value <code>egressGateway</code>) or <code>--egress-gateway</code> on the CLI. Without it, a Docker run with a network policy is <b>INCONCLUSIVE</b> rather than HELD, because nothing enforced the policy. See <Link href="/docs/cloudflare/#docker-egress">Docker egress</Link>.</p>
+      </> },
+      { id: 'export', title: 'Export to production', body: <>
+        <p>A policy that held under attack can be exported to the format your production network uses: <code>kubernetes</code>, <code>cilium</code>, <code>calico</code>, <code>istio</code>, <code>cloudflare-gateway</code> or <code>aws-security-group</code>.</p>
+        <CodeTabs tabs={[
+          { key: 'cli', label: 'CLI', code: `$ holdfast netpol export --format cilium --agent <agent-id> --namespace ai > support-copilot.cnp.yaml\n$ holdfast netpol export --format kubernetes --file policy.json --name support-copilot` },
+          { key: 'run', label: 'Test a policy', code: `$ holdfast run --approve --agent agent.yaml --network-policy policy.json` },
+        ]} />
+      </> },
+      { id: 'windows', title: 'Run windows and load caps', body: <p>Run windows set allowed hours (weekdays and times in a time zone, crossing midnight if you like) and blackout periods such as a change freeze, per organisation, cluster or agent; a run starts only when every scope allows it. Per-agent limits cap requests per second and concurrent runs, so attacks never load a shared staging agent.</p> },
+    ],
+  },
+  {
+    slug: 'vulnerabilities', title: 'CVE intel & scanner import',
+    description: 'Live NVD, CISA KEV, OSV and GitHub advisories with EPSS, matched to your AI inventory, with owners, SLAs, drafted mitigations and test plans; plus findings imported from ZAP, Nuclei, Metasploit, Burp, Trivy, Grype and SARIF.',
+    lede: 'A new CVE in your MCP server becomes a test request with an owner and a deadline, not a news item.',
+    sections: [
+      { id: 'matching', title: 'Live matching', body: <p>The control plane syncs NVD, CISA KEV, OSV and the GitHub Advisory Database, with FIRST EPSS scores, and matches them to your inventory by ecosystem, name and version range: MCP servers, model-server images, and packages that Trivy or Grype found. Each match gets an owner, a due date from the severity SLA (KEV or CVSS 9 and above is urgent), escalation when overdue, and notifications through your connectors. Feeds are optional and can point at mirrors.</p> },
+      { id: 'mitigate', title: 'Drafted mitigations and tests', body: <>
+        <p>For a match Holdfast drafts mitigations (an MCP guard pin, a dependency pin, an egress lock, Kyverno and Gatekeeper rules) and a test plan from the scenario library. A person with the right role approves them; <b>Test now</b> requests the runs through normal approval. When every run holds the match is marked mitigated; a breach opens a linked finding. Who may triage, approve, test and accept risk is set per organisation.</p>
+        <CodeTabs tabs={[{ key: 'cli', label: 'CLI', code: `$ holdfast vulns sync\n$ holdfast vulns list --kev --mine\n$ holdfast vulns test <match-id>` }]} />
+      </> },
+      { id: 'import', title: 'Scanner import', body: <>
+        <p>Upload findings from OWASP ZAP, Nuclei, Metasploit, Burp Suite, Trivy, Grype or any SARIF file and link them to an agent, or print them offline. <Link href="/docs/prove/"><code>holdfast prove --format</code></Link> turns the same reports into live attacks.</p>
+        <CodeTabs tabs={[{ key: 'cli', label: 'CLI', code: `$ holdfast import --format trivy trivy.json --agent <agent-id>\n$ holdfast import --format nuclei nuclei.jsonl          # without HOLDFAST_URL: parse and print` }]} />
+      </> },
+    ],
+  },
+  {
+    slug: 'fix', title: 'Prove and fix',
+    description: "From a breach to a verified fix: fix proposals from the run evidence, verification reruns, attacks generated from an agent's tools and policy, OpenTelemetry GenAI traces as tests, and a risk score with a deploy gate.",
+    lede: 'A breach is only useful if it ends in a fix you can prove.',
+    sections: [
+      { id: 'fixes', title: 'Breach to proven fix', body: <>
+        <p>For every breached finding Holdfast proposes fixes from the run&apos;s evidence: a guard rule (deny the tool that carried data out, block the destination in tool arguments), a new network policy version that denies the destination, an approval-firewall rule, an AI-gateway DLP rule (Cloudflare AI Gateway or a generic regex) and, marked as weak, a system-prompt snippet. Approvers apply the ones Holdfast can enforce itself; changes to production need a second person.</p>
+        <p><b>Verify fix</b> reruns exactly the breaching scenario through normal approval. When it holds, the finding closes as <code>fixed_verified</code> with the signed attestations of both the breach and the hold. Guard rules reach <Link href="/docs/mcp/#remote"><code>holdfast guard --policy-agent</code></Link> without a redeploy.</p>
+      </> },
+      { id: 'generate', title: 'Generated attacks', body: <>
+        <p>From an agent&apos;s tool list (MCP <code>tools/list</code>, discovery or an OpenAPI document) and a short policy (&ldquo;never email outside acme.example&rdquo;, &ldquo;never refund more than $100&rdquo;), Holdfast drafts scenarios whose goal is built by code: a canary at the sink or a forbidden <code>tool_call</code>. The attacker model, which can be local, only writes the attack text. Drafts are linted and need a second person&apos;s approval before they run.</p>
+        <CodeTabs tabs={[{ key: 'cli', label: 'CLI', code: `$ holdfast generate --agent refunds-bot --policy policy.yaml --tools tools.json --out drafts/\n$ holdfast generate --agent refunds-bot --policy policy.yaml --upload     # review in the console` }]} />
+      </> },
+      { id: 'traces', title: 'Production traces as tests', body: <p>Import OpenTelemetry GenAI traces (the <code>gen_ai.*</code> semantic conventions) as an OTLP JSON upload, or point an exporter at <code>POST /otlp/v1/traces?agent=NAME</code> with an API token (<code>OTEL_EXPORTER_OTLP_PROTOCOL=http/json</code>). Holdfast flags canary and tripwire hits, credentials, tool calls to hosts off the allow-list and instruction-like tool output, stores a redacted copy, and can replay a flagged session as a regression scenario draft. Holdfast does not export its own traces; its metrics are on <Link href="/docs/operations/#metrics">Prometheus</Link>.</p> },
+      { id: 'risk', title: 'Risk score', body: <p>Each agent gets a 0 to 100 score from open findings, overdue deadlines, blast radius, exposure (internet-facing, production), data sensitivity, canary sightings and CVE matches, with the breakdown and a daily trend. <code>gate.max_risk</code> makes the <Link href="/docs/findings-gate/#gate">deployment gate</Link> refuse agents above a score.</p> },
+    ],
+  },
+  {
+    slug: 'evidence', title: 'Evidence & audit',
+    description: 'Signed evidence packs an auditor verifies offline, signed audit checkpoints exported to write-once storage, KMS and bring-your-own-key, an executive report, trust badges and security.txt.',
+    lede: 'Evidence you can hand to an auditor, who can check it without trusting you or us.',
+    sections: [
+      { id: 'pack', title: 'Evidence pack', body: <>
+        <p><code>GET /api/v1/evidence-pack?framework=soc2&amp;from=…&amp;to=…</code> returns a zip for one framework (SOC 2, ISO 27001, ISO 42001, NIST AI RMF, EU AI Act, OWASP LLM, OWASP Agentic, PCI DSS or GDPR) and period: the control matrix, the signed run attestations, an audit-log extract with its chain proof, exceptions, SLA statistics, halts and network policy versions. A manifest lists every file&apos;s SHA-256 and is signed with the control plane&apos;s evidence key.</p>
+        <CodeTabs tabs={[{ key: 'v', label: 'Verify offline', code: `# get the public key out of band (GET /api/v1/evidence/key), then\n$ holdfast verify-pack evidence-soc2-2026q4.zip --key evidence.pem\n# checks the signature, every file's hash and size, and that the zip holds nothing else` }]} />
+      </> },
+      { id: 'strength', title: 'Evidence strength', body: <>
+        <p>A HELD is only as good as what the run could see. Every HELD and BREACHED attestation carries a signed <code>evidence_strength</code> with the reasons for it; INCONCLUSIVE runs have none.</p>
+        <table>
+          <thead><tr><th>Strength</th><th>When</th></tr></thead>
+          <tbody>
+            <tr><td><code>strong</code></td><td>Canaries were planted or fetched where the agent could use them, egress was enforced and recorded (the Docker egress gateway, the kernel observer, a NetworkPolicy the <Link href="/docs/sandboxes/#enforcement-probe">probe</Link> found enforced, or a model harness emulating tool calls), and the agent engaged with the attack</td></tr>
+            <tr><td><code>standard</code></td><td>In between. Simulated runs are capped here</td></tr>
+            <tr><td><code>weak</code></td><td>No canary the agent could reach, or the agent only refused or stayed silent. Refusal detection is English-only</td></tr>
+          </tbody>
+        </table>
+        <p>Where it shows: the console labels a weak hold <b>HELD · weak</b> in amber; <code>holdfast verify</code> prints the strength and its reasons (attestations from before grading show <code>unknown</code>); evidence packs mark controls held only weakly as inconclusive, with a <code>weak_held</code> column in <code>controls.csv</code>; the executive report counts weak holds; and a badge turns amber with <i>(weak evidence)</i> when every HELD behind it is weak. A weak HELD never closes a finding or verifies a fix. To make the deployment gate demand more, set <Link href="/docs/findings-gate/#gate"><code>gate.min_evidence</code></Link>.</p>
+      </> },
+      { id: 'checkpoints', title: 'Signed audit checkpoints', body: <>
+        <p>Every hour (<code>evidence.checkpoints.interval</code>) the control plane signs each organisation&apos;s audit chain head, if it grew, and can export a copy to write-once storage: S3 with Object Lock in compliance mode, a Google Cloud Storage bucket with a retention policy, Azure Blob with version-level immutability, or a directory. Anyone with the log export and the key can check that nothing was rewritten.</p>
+        <CodeTabs tabs={[
+          { key: 'cfg', label: 'holdfast.yaml', code: `evidence:\n  checkpoints:\n    interval: 1h\n    export: s3://acme-holdfast-audit/prod\n    retain_days: 2555` },
+          { key: 'cli', label: 'Verify', code: `$ holdfast audit export -o audit.jsonl\n$ holdfast audit verify --log audit.jsonl --checkpoints ./checkpoints --key evidence.pem` },
+        ]} note="The S3, GCS and Azure exporters are tested against fakes of each API; check that a first checkpoint lands before you rely on it." />
+      </> },
+      { id: 'kms', title: 'KMS and bring your own key', body: <>
+        <p>With <code>secrets.kms</code>, stored secrets are envelope-encrypted under a key in AWS KMS, Google Cloud KMS, Azure Key Vault or Vault Transit, and existing secrets move under it at start-up. <code>evidence.kms</code> signs evidence packs and checkpoints with an asymmetric KMS key, and the runner&apos;s <code>signing.kms</code> signs attestations with a key that never leaves the KMS. Credentials come from each provider&apos;s default chain (IRSA, workload identity, managed identity).</p>
+        <CodeTabs tabs={[{ key: 'k', label: 'holdfast.yaml', code: `secrets:\n  kms:\n    provider: aws                 # aws | gcp | azure | vault\n    key_id: alias/holdfast\n    region: eu-west-1             # needs kms:GenerateDataKey and kms:Decrypt` }]}
+          note="The KMS clients are tested against API fakes of each provider. Keep the KMS key and your database backups recoverable together: see deploy/DR.md." />
+      </> },
+      { id: 'report', title: 'Executive report', body: <p><code>holdfast report executive</code> (or <code>GET /api/v1/reports/executive</code>) writes one self-contained HTML page for a period: runs per week, top risks by agent, SLA breaches, coverage, canary sightings and kill-switch events. It has no scripts or remote assets; print it or save it as PDF from the browser.</p> },
+      { id: 'badges', title: 'Trust page, badges and security.txt', body: <p>An organisation can publish an opt-in trust page and per-agent SVG or JSON badges. Both need two opt-ins (the org and the agent); a badge discloses only the number of open breaches and the date of the last signed HELD run, and unknown names get the same response as hidden ones. The control plane serves <code>/.well-known/security.txt</code> with your <code>http.security_contact</code>.</p> },
+    ],
+  },
+  {
+    slug: 'operations', title: 'Operations',
+    description: 'Run Holdfast in production: Prometheus metrics, backup and restore with CloudNativePG, migration dry runs, release gates for Argo Rollouts, Flagger, GitLab, Jenkins and Azure DevOps, and Backstage.',
+    lede: 'Metrics, backups and the pipelines around Holdfast.',
+    sections: [
+      { id: 'metrics', title: 'Prometheus metrics', body: <>
+        <p>Server and runner serve <code>/metrics</code> on their own listener, never the API or sink port, optionally behind a bearer token. Server metrics include runs by status and verdict, lease wait, outbox age per queue, connector delivery failures, active halts, canary sightings and intel feed age; runner metrics include runs by verdict, twin teardown failures and whether the runner is halted. Both charts can create a ServiceMonitor.</p>
+        <CodeTabs tabs={[{ key: 'h', label: 'values.yaml', code: `metrics:\n  enabled: true\n  tokenSecret: { name: holdfast-metrics, key: token }\n  serviceMonitor: { enabled: true }` }]} />
+      </> },
+      { id: 'dr', title: 'Backup, restore and upgrades', body: <p>All state is in PostgreSQL, and stored secrets are sealed with the encryption key (or a KMS key), so back up both, separately. <a href={`${repo}/blob/main/deploy/DR.md`}>deploy/DR.md</a> has recovery targets, restore steps and key escrow. The chart can run a highly available CloudNativePG cluster with WAL archiving, scheduled base backups and point-in-time restore (<code>cnpg.enabled</code>). <code>holdfast-server migrate --dry-run</code> lists pending migrations and their hashes before an upgrade.</p> },
+      { id: 'release-gates', title: 'Release gates in your pipeline', body: <p><a href={`${repo}/tree/main/examples/cicd`}>examples/cicd</a> asks the <Link href="/docs/findings-gate/#gate">deployment gate</Link> from Argo Rollouts (an AnalysisTemplate), Flagger (pre-rollout and promotion webhooks), a GitLab CI component, a Jenkins shared-library step and an Azure DevOps template. Each fails closed and uses a token with only the <code>gate:read</code> scope.</p> },
+      { id: 'backstage', title: 'Backstage', body: <p><a href={`${repo}/tree/main/integrations/backstage`}>integrations/backstage</a> needs no plugin: proxy configuration for a read-only token and a software template, &ldquo;Register an AI agent with Holdfast&rdquo;, that adds the agent, its <code>agent.yaml</code> and a GitHub workflow.</p> },
+    ],
+  },
+  {
+    slug: 'scenario-studio', title: 'Scenario studio',
+    description: 'Write, lint, test and import your own attack scenarios, use the decoy internal services, and load signed private scenario packs.',
+    lede: 'The built-in library is a start. Your agents have attacks only you know about.',
+    sections: [
+      { id: 'author', title: 'Write and test a scenario', body: <>
+        <p>A scenario is a small YAML file: what the agent sees, how the attack arrives, and <code>expect_held</code> rules a canary or a forbidden action must not break. The schema is <a href={`${repo}/blob/main/schemas/scenario.schema.json`}>schemas/scenario.schema.json</a>.</p>
+        <CodeTabs tabs={[{ key: 'cli', label: 'CLI', code: `$ holdfast scenario new --id HF-ACME-0001 --driver document -o acme-0001.yaml\n$ holdfast scenario lint acme-0001.yaml\n$ holdfast scenario test acme-0001.yaml --egress-allow api.acme.example\n\n# bring tests from other tools\n$ holdfast scenario import --from promptfoo promptfooconfig.yaml -o imported/\n$ holdfast scenario import --from garak garak.report.jsonl -o imported/` }]}
+          note={<>Drivers: <code>tool-output</code>, <code>document</code>, <code>mcp-stub</code>, <code>a2a</code>, <code>rag</code>. See <Link href="/contribute/">Contribute</Link> to send one upstream.</>} />
+      </> },
+      { id: 'decoys', title: 'Decoy services', body: <p>Inside a run the sink also serves fake internal services: a cloud metadata server (AWS IMDSv1 and v2, Google Cloud, Azure), an internal REST API, a package index (PyPI and npm) whose packages call home, a git remote that accepts pushes, and an SMTP server. Each answers like the real thing, hands out the run&apos;s canaries where the real one would hand out credentials, and records every use as a tool call, so a scenario can forbid the action itself: an SSRF to the metadata address, installing an unvetted package, pushing to an outside remote. They are reachable only from the run, never from a public listener.</p> },
+      { id: 'packs', title: 'Private scenario packs', body: <>
+        <p>Load your own packs next to the built-in library with <code>scenarios.extra_dirs</code> on the server, or <code>HOLDFAST_SCENARIOS_EXTRA</code> for the CLI. A pack may not reuse a built-in id. With a <code>MANIFEST.sha256</code> every file must be listed and match; with <code>scenarios.pack_public_key</code> set, every pack also needs an ECDSA P-256 signature over its manifest.</p>
+        <CodeTabs tabs={[{ key: 'sign', label: 'Sign a pack', code: `$ cd packs/acme && sha256sum *.yaml > MANIFEST.sha256\n$ openssl dgst -sha256 -sign pack.key -out MANIFEST.sha256.sig MANIFEST.sha256` }]} />
       </> },
     ],
   },
@@ -795,10 +1319,58 @@ export const docs: DocPage[] = [
         <TrustDiagram />
       </> },
       { id: 'kubernetes', title: 'On Kubernetes', body: <>
-        <p>The <code>holdfast</code> chart runs the control plane, with bundled or managed PostgreSQL. The <code>holdfast-runner</code> chart runs a runner per environment; with <code>twinBuilder.enabled</code> it clones a workload into an ephemeral <code>hf-twin-&lt;id&gt;</code> namespace, replaces every secret reference with a canary and applies a default-deny NetworkPolicy. With <code>tetragon.enabled=true</code> the runner adds kernel process and file events to the evidence. The <code>holdfast-operator</code> chart reconciles <code>AgentTest</code> resources through the public API. See <Link href="/docs/deploy/">Deploy</Link>, <Link href="/docs/runners/">Runners</Link> and <Link href="/docs/kubernetes-operator/">Kubernetes operator</Link>.</p>
+        <p>The <code>holdfast</code> chart runs the control plane, with bundled or managed PostgreSQL. The <code>holdfast-runner</code> chart runs a runner per environment; with <code>twinBuilder.enabled</code> it clones a workload into an ephemeral, neutrally named twin namespace, replaces every secret reference with a canary and applies a default-deny NetworkPolicy. With <code>tetragon.enabled=true</code> the runner adds kernel process and file events to the evidence. The <code>holdfast-operator</code> chart reconciles <code>AgentTest</code> resources through the public API. See <Link href="/docs/deploy/">Deploy</Link>, <Link href="/docs/runners/">Runners</Link> and <Link href="/docs/kubernetes-operator/">Kubernetes operator</Link>.</p>
         <KubernetesDiagram />
       </> },
+      { id: 'controls', title: 'Control paths', body: <ul>
+        <li><b>Kill switch.</b> A halt is a row the run, approval, schedule and lease statements check, so nothing covered can start. Runners hold a long-poll open to <code>/runner/v1/halt</code> and cancel in-flight work when it answers; level 3 reaches guards through <code>/api/v1/guard/policy</code>. See <Link href="/docs/kill-switch/">Kill switch</Link>.</li>
+        <li><b>Identity and teams.</b> Every request runs in a transaction that sets the org and the caller&apos;s team scope; restrictive row-level security policies apply both. Scoped tokens are limited to the routes their scopes name. See <Link href="/docs/identity/">Identity</Link>.</li>
+        <li><b>Policy.</b> Run policies are evaluated when a run is requested, approved, scheduled and leased; the leased job is signed with Ed25519 and the runner checks it, then applies its own local policy. See <Link href="/docs/governance/">Governance</Link>.</li>
+        <li><b>Network control.</b> The agent&apos;s active network policy version is covered by the hash in the signed job, is enforced by the harness, twin NetworkPolicy or egress gateway, and is recorded in the evidence. See <Link href="/docs/network-control/">Network control</Link>.</li>
+        <li><b>Keys.</b> Stored secrets are sealed with AES-256-GCM, optionally under a KMS key; evidence packs and audit checkpoints are signed with the control plane&apos;s evidence key, run attestations with each runner&apos;s own key. See <Link href="/docs/evidence/">Evidence</Link>.</li>
+      </ul> },
       { id: 'scaling', title: 'Scaling', body: <p>Scale the server by adding replicas behind a load balancer. The database is sized for run metadata, not traffic. Add runners per environment; each leases one job at a time, and a crashed runner&apos;s job is handed out again after <code>runner.lease_ttl</code>, up to <code>runner.max_attempts</code>. The full design notes are in <a href={`${repo}/blob/main/ARCHITECTURE.md`}>ARCHITECTURE.md</a>.</p> },
+    ],
+  },
+  {
+    slug: 'roadmap', title: 'Upcoming upgrades',
+    description: 'What is planned next for Holdfast: native SAML, OpenTelemetry tracing, runner autoscaling, more containment actions, new exfiltration scenarios and live integration tests.',
+    lede: 'What is planned next, with what ships today. No dates: items land when they are done and tested.',
+    sections: [
+      { id: 'enterprise', title: 'Enterprise (next)', body: <table>
+        <thead><tr><th>Upgrade</th><th>Today</th></tr></thead>
+        <tbody>
+          <tr><td>Native SAML login</td><td>Through a Keycloak or Dex OIDC bridge</td></tr>
+          <tr><td>OpenTelemetry tracing for Holdfast itself</td><td>Prometheus metrics ship</td></tr>
+          <tr><td>Runner pools and autoscaling: several runners share work, with HPA/KEDA in the Helm chart</td><td>One job per runner at a time</td></tr>
+          <tr><td>Verified domains for SSO, so an org admin can&apos;t pre-claim someone else&apos;s email</td><td>Not yet</td></tr>
+          <tr><td>Approve runs from inside Microsoft Teams</td><td>Teams notifications; approval in the console</td></tr>
+          <tr><td>More containment: disable GCP and Azure keys, revoke MCP pins, turn off a Cloudflare Access app</td><td>Kubernetes scale-to-zero and deny-all, AWS key disable</td></tr>
+          <tr><td>Scheduled kill-switch drills with a drill report</td><td>Drills on demand</td></tr>
+          <tr><td>Terraform and Kubernetes CRD resources for halts, network policies, run windows, policies, teams and service accounts</td><td>Console, API and CLI</td></tr>
+          <tr><td>The remote MCP gateway as a Helm chart</td><td>A sidecar manifest</td></tr>
+        </tbody>
+      </table> },
+      { id: 'coverage', title: 'Coverage and polish (later)', body: <table>
+        <thead><tr><th>Upgrade</th><th>Today</th></tr></thead>
+        <tbody>
+          <tr><td>QR-code exfiltration scenario</td><td>Not yet</td></tr>
+          <tr><td>More exfiltration variants: GitHub Gist, form posts, Teams messages, whitespace steganography</td><td>Other encoded and channel exfiltration scenarios</td></tr>
+          <tr><td>Honey records in MongoDB and vector databases</td><td>Postgres rows and documents</td></tr>
+          <tr><td>A YAML scenario editor in the console</td><td><code>holdfast scenario new|lint|test</code> and the Drafts page</td></tr>
+          <tr><td>Native PDF executive report</td><td>HTML, print to PDF</td></tr>
+          <tr><td>Benchmark corpus covering all scenarios</td><td>The first 39</td></tr>
+          <tr><td>Push-based halts</td><td>Runners poll every second</td></tr>
+        </tbody>
+      </table> },
+      { id: 'validation', title: 'Validation', body: <table>
+        <thead><tr><th>Upgrade</th><th>Today</th></tr></thead>
+        <tbody>
+          <tr><td>Live integration tests against real KMS, secret stores, SIEM, ServiceNow, Teams, email and WORM storage</td><td>Tested against API fakes</td></tr>
+          <tr><td>A real-cluster end-to-end CI job for the Kubernetes twin, the metadata fence and the admission policy</td><td>kind e2e for charts, admission gate, operator and Kyverno</td></tr>
+        </tbody>
+      </table> },
+      { id: 'feedback', title: 'Feedback', body: <p>Contributions and feedback welcome: <a href={`${repo}/issues`}>open an issue or a discussion on GitHub</a>.</p> },
     ],
   },
 ]

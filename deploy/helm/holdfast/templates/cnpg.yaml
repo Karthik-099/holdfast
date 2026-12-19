@@ -1,0 +1,97 @@
+{{- define "holdfast.cnpgStore" -}}
+{{- $b := .Values.cnpg.backup -}}
+{{- with $b.endpointURL }}
+endpointURL: {{ . | quote }}
+{{- end }}
+s3Credentials:
+  {{- if $b.s3Credentials.secretName }}
+  accessKeyId: { name: {{ $b.s3Credentials.secretName }}, key: {{ $b.s3Credentials.accessKeyIdKey }} }
+  secretAccessKey: { name: {{ $b.s3Credentials.secretName }}, key: {{ $b.s3Credentials.secretAccessKeyKey }} }
+  {{- else }}
+  inheritFromIAMRole: true   # IRSA / pod identity on the CNPG pods
+  {{- end }}
+{{- end }}
+{{- if .Values.cnpg.enabled }}
+{{- if .Values.postgresql.enabled }}{{ fail "cnpg.enabled and postgresql.enabled are mutually exclusive" }}{{ end }}
+{{- $name := include "holdfast.name" . }}
+{{- $c := .Values.cnpg }}
+{{- $b := $c.backup }}
+{{- $r := $c.recovery }}
+# CloudNativePG cluster (needs the CNPG operator, https://cloudnative-pg.io). The server reads the generated
+# <release>-db-app Secret (key: uri) and connects to the <release>-db-rw Service as hf_app, a non-superuser
+# that owns the database, so row-level security binds it. Restores: deploy/DR.md.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ $name }}-db
+  labels: { app.kubernetes.io/name: holdfast-postgresql, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  instances: {{ $c.instances }}
+  {{- with $c.imageName }}
+  imageName: {{ . }}
+  {{- end }}
+  primaryUpdateStrategy: unsupervised
+  enableSuperuserAccess: false
+  bootstrap:
+    {{- if $r.enabled }}
+    # read once, when the Cluster is created: point-in-time recovery from the origin's base backups + WAL
+    recovery:
+      source: origin
+      database: holdfast
+      owner: hf_app
+      {{- with $r.targetTime }}
+      recoveryTarget: { targetTime: {{ . | quote }} }
+      {{- end }}
+    {{- else }}
+    initdb:
+      database: holdfast
+      owner: hf_app
+    {{- end }}
+  {{- if $r.enabled }}
+  externalClusters:
+    - name: origin
+      barmanObjectStore:
+        destinationPath: {{ $r.sourcePath | default $b.destinationPath | required "cnpg.recovery.sourcePath (or cnpg.backup.destinationPath) is required" | quote }}
+        serverName: {{ $r.sourceServerName | default (printf "%s-db" $name) | quote }}
+        {{- include "holdfast.cnpgStore" . | trim | nindent 8 }}
+        wal: { maxParallel: 8 }
+  {{- end }}
+  storage:
+    size: {{ $c.storage.size }}
+    {{- with $c.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  {{- with $c.resources }}
+  resources: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if $b.enabled }}
+  backup:
+    retentionPolicy: {{ $b.retentionPolicy | quote }}
+    barmanObjectStore:
+      destinationPath: {{ required "cnpg.backup.destinationPath is required (e.g. s3://holdfast-backups/prod)" $b.destinationPath | quote }}
+      {{- with $b.serverName }}
+      serverName: {{ . | quote }}
+      {{- end }}
+      {{- include "holdfast.cnpgStore" . | trim | nindent 6 }}
+      wal:
+        compression: {{ $b.compression }}
+        maxParallel: 4
+      data:
+        compression: {{ $b.compression }}
+        jobs: 2
+  {{- end }}
+{{- if $b.enabled }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ $name }}-db
+  labels: { app.kubernetes.io/name: holdfast-postgresql, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  schedule: {{ $b.schedule | quote }}   # six fields: seconds first
+  backupOwnerReference: self
+  immediate: true
+  cluster:
+    name: {{ $name }}-db
+{{- end }}
+{{- end }}

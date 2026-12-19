@@ -54,6 +54,8 @@ func main() {
 	must((&controller.AgentTestReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(),
 		Recorder: mgr.GetEventRecorderFor("holdfast-operator"), Now: now}).SetupWithManager(mgr)) //nolint:staticcheck // core/v1 events are what kubectl describe shows
 	must((&controller.ConnectionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}).SetupWithManager(mgr))
+	must((&controller.CanaryReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(),
+		Recorder: mgr.GetEventRecorderFor("holdfast-operator"), Now: now}).SetupWithManager(mgr)) //nolint:staticcheck // core/v1 events, as above
 	must(mgr.AddHealthzCheck("healthz", healthz.Ping))
 	must(mgr.AddReadyzCheck("readyz", healthz.Ping))
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,8 @@ type OSV struct {
 	BaseURL     string
 	Concurrency int
 	Watchlist   *Watchlist
+	// Extra are packages found in the organisations' AI-BOMs, queried as well as the watchlist.
+	Extra []Package
 }
 
 func (o *OSV) Name() string { return "osv" }
@@ -44,9 +47,8 @@ type osvVuln struct {
 	Affected []struct {
 		Package osvPkg `json:"package"`
 		Ranges  []struct {
-			Events []struct {
-				Fixed string `json:"fixed"`
-			} `json:"events"`
+			Type   string       `json:"type"`
+			Events []RangeEvent `json:"events"`
 		} `json:"ranges"`
 	} `json:"affected"`
 	References []struct{ URL string } `json:"references"`
@@ -58,7 +60,7 @@ func (o *OSV) Fetch(ctx context.Context, since time.Time) ([]Item, error) {
 		tags []string
 	}
 	hits := map[string]*hit{}
-	for _, p := range o.Watchlist.Packages {
+	for _, p := range append(slices.Clone(o.Watchlist.Packages), o.Extra...) {
 		q := osvQuery{Package: osvPkg{p.Ecosystem, p.Name}}
 		for {
 			var resp struct {
@@ -154,6 +156,9 @@ func osvItem(v *osvVuln) Item {
 				if e.Fixed != "" {
 					p.Fixed = append(p.Fixed, e.Fixed)
 				}
+			}
+			if r.Type != "GIT" { // commit ranges cannot be checked against an inventory version
+				p.Ranges = append(p.Ranges, Range{Type: r.Type, Events: r.Events})
 			}
 		}
 		it.Packages = append(it.Packages, p)

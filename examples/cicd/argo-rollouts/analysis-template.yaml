@@ -1,0 +1,63 @@
+# Holdfast release gate as an Argo Rollouts AnalysisTemplate.
+# One web metric calls GET /api/v1/gate?agent=NAME and succeeds only when the decision says "allowed": true
+# (or the server runs the gate in warn mode, matching `holdfast gate`'s exit code). A non-200 answer, a timeout or
+# an unparsable body is a metric Error, never a pass: after consecutiveErrorLimit the analysis fails.
+#
+# Token: a scoped API token (scope gate:read only) in a Secret, created once:
+#   kubectl -n payments create secret generic holdfast-gate-token --from-literal=token=hf_REPLACE_ME
+# The token is passed as a secret arg, so Argo Rollouts masks it in the AnalysisRun.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: holdfast-gate
+spec:
+  args:
+    - name: agent                       # registered Holdfast agent name (URL-safe characters)
+    - name: holdfast-url
+      value: https://holdfast.example.com
+    - name: severity                    # block on open findings at or above this (critical|high|medium|low)
+      value: critical
+    - name: holdfast-token
+      valueFrom:
+        secretKeyRef: { name: holdfast-gate-token, key: token }
+  metrics:
+    - name: holdfast-gate
+      count: 1
+      failureLimit: 0
+      consecutiveErrorLimit: 2
+      successCondition: result.allowed == true || result.mode == "warn"
+      provider:
+        web:
+          url: "{{args.holdfast-url}}/api/v1/gate?agent={{args.agent}}&severity={{args.severity}}"
+          method: GET
+          timeoutSeconds: 30
+          headers:
+            - key: Authorization
+              value: "Bearer {{args.holdfast-token}}"
+          jsonPath: "{$}"               # the whole GateDecision: agent, known, allowed, reasons, blocking, retest, mode
+---
+# Use it before promotion (blue-green) or as the first canary step.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: support-bot
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: support-bot }
+  template:
+    metadata:
+      labels: { app: support-bot }
+    spec:
+      containers:
+        - name: support-bot
+          image: registry.example.com/payments/support-bot:1.4.2
+  strategy:
+    canary:
+      steps:
+        - analysis:
+            templates: [{ templateName: holdfast-gate }]
+            args:
+              - { name: agent, value: support-bot }
+        - setWeight: 20
+        - pause: { duration: 10m }

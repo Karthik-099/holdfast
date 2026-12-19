@@ -82,5 +82,8 @@ func (s *Server) accessPrincipal(r *http.Request, raw string) (*Principal, error
 	case disabled:
 		return nil, errf(http.StatusForbidden, "this account is disabled")
 	}
+	if err := s.loadMemberships(r.Context(), p); err != nil { // teams, suspended org, service accounts
+		return nil, err
+	}
 	return p, nil
 }

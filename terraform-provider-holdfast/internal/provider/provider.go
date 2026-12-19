@@ -67,7 +67,7 @@ func (p *holdfastProvider) Configure(ctx context.Context, req provider.Configure
 }
 
 func (p *holdfastProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{newAgentResource, newScheduleResource, newTripwireResource, newConnectorResource, newNotifierResource}
+	return []func() resource.Resource{newAgentResource, newScheduleResource, newTripwireResource, newConnectorResource, newNotifierResource, newCanaryResource, newCanaryPlacementResource}
 }
 
 func (p *holdfastProvider) DataSources(context.Context) []func() datasource.DataSource {

@@ -1,0 +1,5 @@
+Contact: https://github.com/Karthik-099/holdfast/security/advisories/new
+Expires: 2027-12-31T23:59:59Z
+Preferred-Languages: en
+Canonical: https://holdfast.karthikkpoojar.workers.dev/.well-known/security.txt
+Policy: https://github.com/Karthik-099/holdfast/blob/main/SECURITY.md

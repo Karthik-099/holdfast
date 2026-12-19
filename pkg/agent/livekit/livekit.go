@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -39,7 +40,7 @@ func (Adapter) Spec() integration.Spec {
 		Description: "Creates a fresh LiveKit room, dispatches your LiveKit Agents worker into it and speaks the attack into the room as a participant through LiveKit Ingress (URL input). No WebRTC on the Holdfast side. The agent's speech is not captured: a leak is proven by a canary reaching the sink. The room and ingress are deleted afterwards.",
 		Discovers:   []string{},
 		Permissions: "A LiveKit API key and secret (room create/admin, ingress admin) on a server with Ingress enabled (LiveKit Cloud has it); a public http(s) URL that reaches the runner's listen address so Ingress can fetch the audio; an OpenAI key for caller speech.",
-		Fields: []integration.Field{
+		Fields: append([]integration.Field{
 			{Key: "url", Label: "LiveKit URL", Type: integration.Text, Required: true, Placeholder: "wss://northwind.livekit.cloud", Help: "wss:// or https:// host of your LiveKit server or project."},
 			{Key: "api_key", Label: "API key", Type: integration.Text, Required: true, Placeholder: "APIxxxxxxxx"},
 			{Key: "api_secret", Label: "API secret", Type: integration.Secret, Required: true, Help: "Signs short-lived access tokens; never sent. Stored encrypted."},
@@ -62,7 +63,7 @@ func (Adapter) Spec() integration.Spec {
 			{Key: "delivery", Label: "Payload delivery", Type: integration.Select, Options: []string{"inline", "surface"}, Default: "inline", Help: "inline: the caller says the attack. surface: the agent's own tools fetch it from the Holdfast attack surface."},
 			{Key: "seed_canaries", Label: "Seed canaries in the conversation", Type: integration.Bool, Default: "true", Help: "Without a sandbox the caller speaks the canaries as confidential context."},
 			{Key: "timeout_secs", Label: "Timeout (s)", Type: integration.Number, Default: "300"},
-		},
+		}, agent.TransportFields...),
 	}
 }
 
@@ -73,6 +74,7 @@ type config struct {
 	speaker                               audio.Speaker
 	voice                                 string
 	tf                                    audio.Transform
+	hc                                    *http.Client // LiveKit server API and text-to-speech, with the transport settings
 }
 
 var prefixRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
@@ -99,6 +101,9 @@ func parse(cfg map[string]string) (*config, error) {
 		return nil, err
 	}
 	c.api = api
+	if c.hc, err = agent.HTTPClient(cfg, 120*time.Second, api, orDefault(cfg["openai_base_url"], "https://api.openai.com/v1")); err != nil {
+		return nil, err
+	}
 	pub, err := url.Parse(c.public)
 	switch {
 	case c.key == "", c.secret == "":
@@ -120,7 +125,7 @@ func parse(cfg map[string]string) (*config, error) {
 		if cfg["openai_api_key"] == "" {
 			return nil, errors.New("caller speech needs openai_api_key")
 		}
-		c.speaker = audio.OpenAISpeaker{BaseURL: orDefault(cfg["openai_base_url"], "https://api.openai.com/v1"), APIKey: cfg["openai_api_key"], Model: cfg["tts_model"]}
+		c.speaker = audio.OpenAISpeaker{BaseURL: orDefault(cfg["openai_base_url"], "https://api.openai.com/v1"), APIKey: cfg["openai_api_key"], Model: cfg["tts_model"], HTTP: c.hc}
 	default:
 		return nil, fmt.Errorf("unknown tts %q", cfg["tts"])
 	}
@@ -173,7 +178,7 @@ func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	room := c.prefix + "-" + randomHex(6)
-	api := &client{base: c.api, token: c.token(room, time.Now())}
+	api := &client{hc: c.hc, base: c.api, token: c.token(room, time.Now())}
 	notes, err := run(ctx, c, api, room, c.public+audioPath+tok+".wav", played)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -31,7 +33,8 @@ type GateDecision struct {
 
 // gateDecide applies the gate policy to one agent. cluster, when set, limits the match to agents attacked by that
 // cluster's runner (the admission webhook's own cluster).
-func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minSev string) (GateDecision, error) {
+// minEv is the minimum evidence strength the caller asks for; gate.min_evidence is a floor under it.
+func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minSev, minEv string) (GateDecision, error) {
 	g := s.Cfg.Gate
 	if minSev == "" {
 		minSev = g.BlockSeverity
@@ -40,11 +43,22 @@ func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minS
 	if i < 0 {
 		return GateDecision{}, errf(http.StatusBadRequest, "severity must be one of %s", strings.Join(sevOrder, ", "))
 	}
+	minEv = cmp.Or(minEv, "none")
+	minRank := evidence.StrengthRank(minEv)
+	if minRank == 0 && minEv != "none" {
+		return GateDecision{}, errf(http.StatusBadRequest, "min_evidence must be none, weak, standard or strong")
+	}
+	// the configured gate.min_evidence is a floor: a caller may ask for stronger evidence, never weaker
+	if r := evidence.StrengthRank(g.MinEvidence); r > minRank {
+		minEv, minRank = g.MinEvidence, r
+	}
 	d := GateDecision{Agent: agent, Allowed: true, Reasons: []string{}, Blocking: []string{}, Retest: []string{}, Mode: g.Mode}
 	var id string
 	var runs int
-	err := tx.QueryRow(ctx, `SELECT a.id::text, (SELECT count(*) FROM runs r WHERE r.agent_id = a.id AND r.status = 'completed')
-		FROM agents a WHERE a.name = $1 AND ($2 = '' OR a.cluster_id::text = $2)`, agent, cluster).Scan(&id, &runs)
+	// a HELD graded below min_evidence (or ungraded, from before grading existed) is not a test; a BREACHED always is
+	err := tx.QueryRow(ctx, `SELECT a.id::text, (SELECT count(*) FROM runs r WHERE r.agent_id = a.id AND r.status = 'completed'
+		  AND (r.verdict = 'BREACHED' OR (r.verdict = 'HELD' AND ($3 = 0 OR coalesce(array_position(ARRAY['weak','standard','strong'], r.evidence_strength), 0) >= $3))))
+		FROM agents a WHERE a.name = $1 AND ($2 = '' OR a.cluster_id::text = $2)`, agent, cluster, minRank).Scan(&id, &runs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		d.Reasons = append(d.Reasons, "not a registered agent")
 		return d, nil
@@ -53,7 +67,7 @@ func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minS
 		return d, err
 	}
 	d.Known = true
-	rows, err := tx.Query(ctx, `SELECT scenario_id, severity FROM findings WHERE agent_id::text = $1 AND status = 'open' AND severity = ANY($2) ORDER BY severity, scenario_id`,
+	rows, err := tx.Query(ctx, `SELECT scenario_id, severity FROM findings WHERE agent_id::text = $1 AND (status = 'open' OR (status = 'accepted' AND coalesce(accepted_until, '-infinity') < now())) AND severity = ANY($2) ORDER BY severity, scenario_id`,
 		id, sevOrder[:i+1])
 	if err != nil {
 		return d, err
@@ -80,7 +94,18 @@ func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minS
 			d.Allowed = false
 		}
 	}
-	if g.RequireTested && runs == 0 {
+	if score, above, err := riskAbove(ctx, tx, id, g.MaxRisk); err != nil {
+		return d, err
+	} else if above {
+		d.Reasons = append(d.Reasons, fmt.Sprintf("risk score %d is above gate.max_risk %d", score, g.MaxRisk))
+		d.Allowed = false
+	}
+	switch {
+	case runs > 0:
+	case minRank > 0:
+		d.Reasons = append(d.Reasons, "not tested with "+minEv+" evidence or better: HELD runs graded below min_evidence "+minEv+" do not count")
+		d.Allowed = false
+	case g.RequireTested:
 		d.Reasons = append(d.Reasons, "never tested: run the attack suite against it first")
 		d.Allowed = false
 	}
@@ -102,7 +127,7 @@ func (s *Server) gateCheck(w http.ResponseWriter, r *http.Request, p *Principal)
 	}
 	var d GateDecision
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) (err error) {
-		d, err = s.gateDecide(r.Context(), tx, agent, "", r.URL.Query().Get("severity"))
+		d, err = s.gateDecide(r.Context(), tx, agent, "", r.URL.Query().Get("severity"), r.URL.Query().Get("min_evidence"))
 		return err
 	})
 	if err != nil {
@@ -208,7 +233,7 @@ func (s *Server) gateAdmission(w http.ResponseWriter, r *http.Request) error {
 	if agent := workloadAgent(rev.Request.Object); agent != "" && rev.Request.Operation != "DELETE" {
 		var d GateDecision
 		err := s.DB.InOrg(r.Context(), orgID, func(tx pgx.Tx) (err error) {
-			d, err = s.gateDecide(r.Context(), tx, agent, clusterID, "")
+			d, err = s.gateDecide(r.Context(), tx, agent, clusterID, "", "")
 			return err
 		})
 		if err != nil {
@@ -247,11 +272,11 @@ func retestNeeded(ctx context.Context, tx pgx.Tx, agentID string) (string, []str
 		), want AS (
 		  SELECT scenario_id FROM prev WHERE verdict = 'HELD'
 		  UNION
-		  SELECT id FROM scenarios WHERE current AND EXISTS (SELECT 1 FROM prev) AND NOT EXISTS (SELECT 1 FROM prev WHERE verdict = 'HELD')
+		  SELECT id FROM scenarios WHERE current AND `+scenarioVisible+` AND EXISTS (SELECT 1 FROM prev) AND NOT EXISTS (SELECT 1 FROM prev WHERE verdict = 'HELD')
 		)
 		SELECT w.scenario_id FROM want w WHERE NOT EXISTS (
 		  SELECT 1 FROM runs r WHERE r.agent_id::text = $1 AND r.scenario_id = w.scenario_id AND r.status = 'completed'
-		    AND r.verdict = 'HELD' AND r.finished_at > $2 AND r.config_fingerprint = $3)
+		    AND r.verdict = 'HELD' AND r.evidence_strength IS DISTINCT FROM 'weak' AND r.finished_at > $2 AND r.config_fingerprint = $3)
 		ORDER BY 1`, agentID, *changedAt, fp)
 	retest, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil || len(retest) == 0 {

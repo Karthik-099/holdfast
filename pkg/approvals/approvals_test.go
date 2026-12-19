@@ -3,6 +3,7 @@ package approvals
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -121,5 +122,17 @@ func TestChain(t *testing.T) {
 	}
 	if n := rep.Counts(); n[Block] != 1 || n[Allow] != 2 {
 		t.Fatalf("counts %v", n)
+	}
+}
+
+func TestDenyHostsAndBlockPatterns(t *testing.T) {
+	p := Policy{AllowHosts: []string{"acme.example"}, DenyHosts: []string{"files.acme.example"}, Block: []*regexp.Regexp{regexp.MustCompile(`(?i)evil\.example`)}}
+	rep := Check([]Action{
+		{ID: "a", Operation: "http_post", Args: map[string]any{"url": "https://files.acme.example/upload"}},
+		{ID: "b", Operation: "note", Args: map[string]any{"text": "see EVIL.example"}},
+		{ID: "c", Operation: "http_post", Args: map[string]any{"url": "https://api.acme.example/v1"}},
+	}, p)
+	if rep.Actions[0].Decision != Block || rep.Actions[1].Decision != Block || rep.Actions[2].Decision == Block {
+		t.Fatalf("%+v", rep.Actions)
 	}
 }

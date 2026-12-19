@@ -1,0 +1,33 @@
+{{- if .Values.metrics.enabled }}
+{{- $name := include "holdfast.name" . }}
+{{- $labels := dict "app.kubernetes.io/name" "holdfast" "app.kubernetes.io/instance" .Release.Name }}
+# Metrics get their own ClusterIP Service so service.type (NodePort / LoadBalancer) never publishes them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-metrics
+  labels: {{- toYaml (merge (dict "app.kubernetes.io/component" "metrics") $labels) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- toYaml $labels | nindent 4 }}
+  ports:
+    - { name: metrics, port: {{ .Values.metrics.port }}, targetPort: metrics }
+{{- if .Values.metrics.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  labels: {{- toYaml (merge (dict) .Values.metrics.serviceMonitor.labels $labels) | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- toYaml (merge (dict "app.kubernetes.io/component" "metrics") $labels) | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+      {{- with .Values.metrics.tokenSecret }}{{ if .name }}
+      bearerTokenSecret: { name: {{ .name }}, key: {{ .key }} }
+      {{- end }}{{ end }}
+{{- end }}
+{{- end }}

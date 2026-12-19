@@ -84,7 +84,7 @@ func (s *Server) deliverSlack(ctx context.Context, tx pgx.Tx, c *loadedConnector
 		out, err := s.slackCall(ctx, c, "chat.postMessage", map[string]any{"channel": c.Cfg["channel"], "text": "Holdfast run awaiting approval: " + ev.ScenarioName,
 			"blocks": []any{
 				map[string]any{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": text}},
-				map[string]any{"type": "actions", "block_id": "holdfast_decision", "elements": []any{approve, btn("Reject", "holdfast_reject", "danger")}},
+				map[string]any{"type": "actions", "block_id": "holdfast_decision", "elements": []any{approve, btn("Reject", "holdfast_reject", "danger"), haltButton(ev.RunID)}},
 			}})
 		if err != nil {
 			return err
@@ -93,6 +93,14 @@ func (s *Server) deliverSlack(ctx context.Context, tx pgx.Tx, c *loadedConnector
 		ch, _ := out["channel"].(string)
 		_, err = tx.Exec(ctx, `INSERT INTO connector_links (org_id, connector_id, object, external_id, external_key) VALUES ($1,$2,$3,$4,$5)
 			ON CONFLICT (connector_id, object) DO NOTHING`, c.OrgID, c.ID, obj, ts, ch)
+		return err
+	case evHalted, evHaltResumeRequested, evHaltResumed:
+		text := ":rotating_light: *" + slackEscape(ev.Summary) + "*"
+		if ev.URL != "" {
+			text += "\n<" + ev.URL + "|Open the kill switch>"
+		}
+		_, err := s.slackCall(ctx, c, "chat.postMessage", map[string]any{"channel": c.Cfg["channel"], "text": ev.Summary,
+			"blocks": []any{map[string]any{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": text}}}})
 		return err
 	case evRunDecided:
 		var ts, ch string
@@ -214,6 +222,9 @@ func (s *Server) slackActions(w http.ResponseWriter, r *http.Request) error {
 	if !slackSignatureOK(c.Cfg["signing_secret"], r.Header.Get("X-Slack-Request-Timestamp"), sig, body, time.Now(), skew) {
 		return errf(http.StatusUnauthorized, "invalid Slack signature")
 	}
+	if err := s.requireFeature(r.Context(), c.OrgID, "connector.slack"); err != nil {
+		return err
+	}
 	// a captured callback replayed inside the skew window carries a valid signature; each one is accepted once
 	if first, err := s.firstSeen(r.Context(), c.ID+":"+sig, 2*skew); err != nil {
 		return err
@@ -243,12 +254,18 @@ func (s *Server) slackActions(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	act := pl.Actions[0]
-	if act.ActionID != "holdfast_approve" && act.ActionID != "holdfast_reject" {
+	if act.ActionID != "holdfast_approve" && act.ActionID != "holdfast_reject" && act.ActionID != "holdfast_halt" {
 		w.WriteHeader(http.StatusOK)
 		return nil
 	}
 	approve, runID := act.ActionID == "holdfast_approve", act.Value
-	msg, derr := s.slackDecide(r.Context(), &c, pl.Team.ID, pl.User.ID, runID, approve)
+	var msg string
+	var derr error
+	if act.ActionID == "holdfast_halt" {
+		msg, derr = s.slackHalt(r.Context(), &c, pl.Team.ID, pl.User.ID, runID)
+	} else {
+		msg, derr = s.slackDecide(r.Context(), &c, pl.Team.ID, pl.User.ID, runID, approve)
+	}
 	if derr != nil {
 		msg = "Holdfast did not record your decision: " + derr.Error()
 		auditErr := s.DB.InOrg(r.Context(), c.OrgID, func(tx pgx.Tx) error {
@@ -263,28 +280,35 @@ func (s *Server) slackActions(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, map[string]any{"response_type": "ephemeral", "replace_original": false, "text": msg})
 }
 
-func (s *Server) slackDecide(ctx context.Context, c *loadedConnector, teamID, slackUser, runID string, approve bool) (string, error) {
+// slackPrincipal maps the clicking Slack user to an active Holdfast user of the connector's org.
+func (s *Server) slackPrincipal(ctx context.Context, c *loadedConnector, teamID, slackUser string) (*Principal, error) {
 	if t := c.Cfg["team_id"]; t != "" && t != teamID {
-		return "", errors.New("this Slack workspace is not the one configured for the connector")
+		return nil, errors.New("this Slack workspace is not the one configured for the connector")
 	}
 	email, err := s.slackEmail(ctx, c, slackUser)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	p := Principal{OrgID: c.OrgID, Kind: "slack"}
 	err = s.DB.InOrg(ctx, c.OrgID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT id::text, email, name, role FROM users WHERE lower(email)=lower($1) AND NOT disabled`, email).Scan(&p.UserID, &p.Email, &p.Name, &p.Role)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("%s has no active Holdfast account in this organisation", email)
+		return nil, fmt.Errorf("%s has no active Holdfast account in this organisation", email)
 	}
+	return &p, err
+}
+
+func (s *Server) slackDecide(ctx context.Context, c *loadedConnector, teamID, slackUser, runID string, approve bool) (string, error) {
+	pp, err := s.slackPrincipal(ctx, c, teamID, slackUser)
 	if err != nil {
 		return "", err
 	}
+	p := *pp
 	if !p.Role.AtLeast(Approver) {
 		return "", fmt.Errorf("your Holdfast account %s has the %s role; deciding on runs needs approver", p.Email, p.Role)
 	}
-	if err := s.decideRun(ctx, &p, runID, approve, "slack"); err != nil {
+	if err := s.decideRun(ctx, &p, runID, approve, "slack", ""); err != nil {
 		var ae *apiError
 		switch {
 		case errors.As(err, &ae):
@@ -327,4 +351,50 @@ func (s *Server) firstSeen(ctx context.Context, key string, ttl time.Duration) (
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func haltButton(runID string) map[string]any {
+	return map[string]any{"type": "button", "text": map[string]string{"type": "plain_text", "text": "Halt testing"}, "action_id": "holdfast_halt", "value": runID,
+		"style": "danger", "confirm": map[string]any{"title": map[string]string{"type": "plain_text", "text": "Halt testing?"},
+			"text":    map[string]string{"type": "mrkdwn", "text": "Stops every attack on this agent (or cluster) and blocks new runs until a resume is approved."},
+			"confirm": map[string]string{"type": "plain_text", "text": "Halt"}, "deny": map[string]string{"type": "plain_text", "text": "Cancel"}}}
+}
+
+// slackHalt is the Slack kill switch: a level 1 halt of the run's agent, or its cluster for a simulated run.
+// Halting is the safe direction, so an approver may do it from Slack; resuming needs the console and step-up.
+func (s *Server) slackHalt(ctx context.Context, c *loadedConnector, teamID, slackUser, runID string) (string, error) {
+	p, err := s.slackPrincipal(ctx, c, teamID, slackUser)
+	if err != nil {
+		return "", err
+	}
+	if !p.Role.AtLeast(Approver) {
+		return "", fmt.Errorf("your Holdfast account %s has the %s role; halting needs approver", p.Email, p.Role)
+	}
+	var h *Halt
+	err = s.DB.InOrg(ctx, c.OrgID, func(tx pgx.Tx) error {
+		in := haltIn{Level: 1, Reason: "halted from Slack by " + p.Email}
+		var agent *string
+		if err := tx.QueryRow(ctx, `SELECT cluster_id::text, agent_id::text FROM runs WHERE id=$1`, runID).Scan(&in.ScopeID, &agent); err != nil {
+			return err
+		}
+		in.ScopeKind = "cluster"
+		if agent != nil {
+			in.ScopeKind, in.ScopeID = "agent", *agent
+		}
+		var err error
+		h, err = s.createHalt(ctx, tx, c.OrgID, &in, p.Email, "slack")
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errors.New("run not found in this organisation")
+	}
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			return "", errors.New(ae.Msg)
+		}
+		s.Log.Error("slack halt", "run", runID, "err", err)
+		return "", errors.New("internal error; use the console kill switch")
+	}
+	return fmt.Sprintf("Halted %s %s (%d run(s) aborted). Resume from the Holdfast console.", h.ScopeKind, h.ScopeName, h.RunsAborted), nil
 }

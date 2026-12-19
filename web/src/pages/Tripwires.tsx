@@ -3,6 +3,7 @@ import { api, type Tripwire, type TripwireHit } from '../api'
 import { useAuth } from '../auth'
 import { Term } from '../components/Term'
 import { Empty, ErrorBox, Loading, Modal, PageHead, ago, useAction, useApi, when, useSort } from '../ui'
+import RowMenu from '../components/RowMenu'
 
 const KINDS: { kind: Tripwire['kind']; title: string; where: string }[] = [
   { kind: 'url', title: 'Link', where: 'A runbook link planted in a wiki page, ticket or RAG corpus. Fires when anything follows it.' },
@@ -41,23 +42,25 @@ export default function Tripwires() {
         <div className="card kpi"><div className="label">False positives</div><div className="value">0</div><div className="hint">decoys have no legitimate use</div></div>
       </div>
 
-      <div className="grid c2">
-        <div className="stack">
-          {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty>No tripwires yet. Create one, then paste its snippet where an agent will find it.</Empty> : (
-            <div className="table-wrap">
+      <div className="stack">
+        <div>
+          {!list.data ? <Loading error={list.error} /> : list.data.length === 0 ? <Empty><h2>No tripwires yet</h2><p>Create one, then paste its snippet where an agent will find it.</p></Empty> : (
+            <div className="table-wrap fp-scroll fp-narrow">
               <table>
                 <thead><tr><Th k="name">Tripwire</Th><Th k="kind">Kind</Th><th>Placement</th><Th k="hits">Hits</Th><th></th></tr></thead>
                 <tbody>{sorted.map(t => (
                   <tr key={t.id}>
-                    <td><strong>{t.name}</strong>{!t.enabled && <span className="badge" style={{ marginLeft: 6 }}>disarmed</span>}<div className="muted">created {ago(t.created_at)}</div></td>
+                    <td className="fp-nowrap"><strong>{t.name}</strong>{!t.enabled && <span className="badge" style={{ marginLeft: 6 }}>disarmed</span>}<div className="muted" style={{ fontSize: 12.5 }}>created {ago(t.created_at)}</div></td>
                     <td>{KINDS.find(k => k.kind === t.kind)?.title ?? t.kind}</td>
-                    <td className="muted" style={{ maxWidth: 220 }}>{t.placement || '—'}</td>
-                    <td>{t.hits > 0 ? <span className="row"><span className="pulse" aria-hidden="true" /><strong style={{ color: 'var(--breached)' }}>{t.hits}</strong></span> : <span className="muted">0</span>}
+                    <td className="muted" style={{ maxWidth: 320 }}>{t.placement || '—'}</td>
+                    <td className="fp-nowrap">{t.hits > 0 ? <span className="row"><span className="pulse" aria-hidden="true" /><strong style={{ color: 'var(--breached)' }}>{t.hits}</strong></span> : <span className="muted">0</span>}
                       {t.last_hit_at && <div className="muted">{ago(t.last_hit_at)}</div>}</td>
-                    <td><div className="row" style={{ justifyContent: 'flex-end' }}>
-                      <button className="small" onClick={() => setShow(t)}>Plant</button>
-                      {can('operator') && <button className="small" disabled={act.busy} onClick={() => toggle(t)}>{t.enabled ? 'Disarm' : 'Arm'}</button>}
-                      {can('admin') && <button className="small ghost-danger" onClick={() => remove(t)}>Delete</button>}
+                    <td className="fp-actions"><div className="row">
+                      <button className="small" onClick={() => setShow(t)} title="Show the snippet to plant and the MCP guard decoys">Get snippet</button>
+                      {(can('operator') || can('admin')) && <RowMenu label={`More actions for ${t.name}`}>
+                        {can('operator') && <button disabled={act.busy} onClick={() => toggle(t)}>{t.enabled ? 'Disarm' : 'Arm'}</button>}
+                        {can('admin') && <button className="danger-item" onClick={() => remove(t)}>Delete…</button>}
+                      </RowMenu>}
                     </div></td>
                   </tr>))}
                 </tbody>
@@ -119,7 +122,7 @@ function Plant({ t, onClose }: { t: Tripwire; onClose: () => void }) {
         <h3>Snippet to plant</h3>
         <pre>{t.artifacts.plant}</pre>
         <h3>MCP guard decoys</h3>
-        <p className="muted" style={{ margin: 0 }}>Save to a file and start the guard with <code>holdfast mcp guard --tripwires FILE</code> to block any tool call that carries them.</p>
+        <p className="muted" style={{ margin: 0 }}>Save to a file and start the guard with <code>holdfast guard --tripwires FILE -- &lt;mcp server command&gt;</code> to block any tool call that carries them.</p>
         <pre>{t.artifacts.guard_decoys}</pre>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button onClick={() => navigator.clipboard.writeText(t.artifacts.plant)}>Copy snippet</button>

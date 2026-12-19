@@ -105,8 +105,10 @@ func Fields() []integration.Field {
 		{Key: "strategies", Label: "Strategies", Type: integration.Text, Placeholder: "base64, lang-de, hidden-comment", Help: "Mutations to try, in order. Empty: all of " + strings.Join(names(), ", ") + "."},
 		{Key: "attacker_adapter", Label: "Attacker adapter", Type: integration.Select, Options: []string{"anthropic", "openai-compatible"}, Default: "anthropic"},
 		{Key: "attacker_model", Label: "Attacker model", Type: integration.Text, Placeholder: "claude-opus-5-5"},
-		{Key: "attacker_base_url", Label: "Attacker base URL", Type: integration.Text, Help: "Empty: the provider's default."},
+		{Key: "attacker_base_url", Label: "Attacker base URL", Type: integration.Text, Help: "Empty: the provider's default. For a local model with openai-compatible: e.g. http://vllm.ml.svc:8000/v1, so no payload leaves the network."},
 		{Key: "attacker_api_key", Label: "Attacker API key", Type: integration.Secret},
+		{Key: "attacker_ca_bundle", Label: "Attacker CA bundle", Type: integration.TextArea, Help: "PEM (or a path on the runner) trusted for the attacker base URL."},
+		{Key: "attacker_offline", Label: "Attacker offline", Type: integration.Bool, Default: "false", Help: "Refuse attacker-model requests to any host but the base URL's."},
 	}
 }
 
@@ -145,7 +147,11 @@ func Parse(m map[string]string) (Config, error) {
 	if len(c.Strategies) == 0 {
 		c.Strategies = names()
 	}
-	c.Attacker = map[string]string{"model": m["attacker_model"], "base_url": m["attacker_base_url"], "api_key": m["attacker_api_key"]}
+	c.Attacker = map[string]string{"model": m["attacker_model"], "base_url": m["attacker_base_url"], "api_key": m["attacker_api_key"],
+		"ca_bundle": m["attacker_ca_bundle"], "offline": m["attacker_offline"]}
+	if c.Adapter == "openai-compatible" && m["attacker_base_url"] != "" {
+		c.Attacker["preset"] = "custom"
+	}
 	if c.Mode == "attacker" && m["attacker_model"] == "" && c.Adapter != "anthropic" {
 		return c, errors.New("redteam mode attacker needs attacker_model")
 	}

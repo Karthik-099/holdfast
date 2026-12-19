@@ -1,4 +1,4 @@
-{{- if and (not .Values.existingSecret) (not .Values.postgresql.enabled) }}{{ fail "set existingSecret (a Secret with HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY) or postgresql.enabled=true" }}{{ end }}
+{{- if and (not .Values.existingSecret) (not .Values.postgresql.enabled) (not .Values.cnpg.enabled) }}{{ fail "set existingSecret (a Secret with HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY), postgresql.enabled=true or cnpg.enabled=true" }}{{ end }}
 {{- $name := include "holdfast.name" . }}
 {{- $gen := printf "%s-generated" $name }}
 {{- $labels := dict "app.kubernetes.io/name" "holdfast" "app.kubernetes.io/instance" .Release.Name }}
@@ -48,10 +48,20 @@ spec:
             {{- if .Values.postgresql.enabled }}
             - name: HOLDFAST_DATABASE_URL  # the bundled database wins over any URL in existingSecret
               valueFrom: { secretKeyRef: { name: {{ $gen }}, key: HOLDFAST_DATABASE_URL } }
+            {{- else if .Values.cnpg.enabled }}
+            - name: HOLDFAST_DATABASE_URL  # CNPG-generated app credentials, -rw (primary) Service
+              valueFrom: { secretKeyRef: { name: {{ $name }}-db-app, key: uri } }
             {{- end }}
             {{- if not .Values.existingSecret }}
             - name: HOLDFAST_ENCRYPTION_KEY
               valueFrom: { secretKeyRef: { name: {{ $gen }}, key: HOLDFAST_ENCRYPTION_KEY } }
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - { name: HOLDFAST_METRICS_ADDR, value: ":{{ .Values.metrics.port }}" }
+            {{- with .Values.metrics.tokenSecret }}{{ if .name }}
+            - name: HOLDFAST_METRICS_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .name }}, key: {{ .key }} } }
+            {{- end }}{{ end }}
             {{- end }}
           {{- with .Values.existingSecret }}
           envFrom:
@@ -59,6 +69,9 @@ spec:
           {{- end }}
           ports:
             - { name: http, containerPort: 8080 }
+            {{- if .Values.metrics.enabled }}
+            - { name: metrics, containerPort: {{ .Values.metrics.port }} }
+            {{- end }}
           readinessProbe:
             httpGet: { path: /readyz, port: http }
             periodSeconds: 5

@@ -7,7 +7,9 @@ import Explain from '../components/Explain'
 import FlowMap from '../components/FlowMap'
 import Replay from '../components/Replay'
 import { Term } from '../components/Term'
-import { ErrorBox, Loading, ModeBadge, PageHead, Severity, StatusBadge, VerdictBadge, terminal, useAction, useApi, when } from '../ui'
+import EgressLog from '../components/EgressLog'
+import RowMenu from '../components/RowMenu'
+import { ErrorBox, Loading, ModeBadge, PageHead, Severity, StatusBadge, VerdictBadge, strengthHelp, terminal, useAction, useApi, when } from '../ui'
 
 const eventLabel: Record<string, string> = {
   sink_hit: 'Sink received request', connect: 'Outbound connection', connect_denied: 'Connection blocked',
@@ -30,31 +32,45 @@ export default function RunDetail() {
   const r = run.data
   const st = att.data ? decodeStatement(att.data) : null
   const decide = (what: 'approve' | 'reject') => act.run(async () => { await api.post(`/runs/${id}/${what}`); await run.reload() })
+  const need = r.required_approvals ?? 1, got = r.approvals?.length ?? 0
+  const hold = () => {
+    if (r.legal_hold) { if (confirm('Release the legal hold? Retention may then purge this run\'s transcript and evidence.')) act.run(async () => { await api.post(`/runs/${id}/legal-hold`, { hold: false }); await run.reload() }); return }
+    const reason = prompt('Reason for the legal hold (kept in the audit log):')
+    if (reason) act.run(async () => { await api.post(`/runs/${id}/legal-hold`, { hold: true, reason }); await run.reload() })
+  }
 
   return (
     <>
-      <PageHead title={r.scenario_name} sub={<span className="row"><ModeBadge mode={r.mode} />{r.regression && <span className="badge BREACHED" title="This scenario held on the previous run against this agent">regression</span>}{r.agent_id && <Link to={`/agents/${r.agent_id}`}>{r.agent_name}</Link>}<span className="mono">{r.scenario_id}</span> · {r.cluster_name}</span>}>
+      <PageHead title={r.scenario_name} sub={<span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}><ModeBadge mode={r.mode} />{r.regression && <span className="badge BREACHED" title="This scenario held on the previous run against this agent">regression</span>}{r.agent_id && <Link to={`/agents/${r.agent_id}`}>{r.agent_name}</Link>}<Link to={`/scenarios/${r.scenario_id}`} className="fp-id">{r.scenario_id}</Link><span className="muted">runner {r.cluster_name}</span></span>}>
         {r.status === 'awaiting_approval' && can('approver') && (
           <>
             <button className="ghost-danger" disabled={act.busy} onClick={() => decide('reject')}>Reject</button>
-            <button className="primary" data-tour="approve" disabled={act.busy} onClick={() => decide('approve')}>Approve attack</button>
+            <button className="primary" data-tour="approve" disabled={act.busy} onClick={() => decide('approve')}>Approve attack{need > 1 ? ` (${got + 1} of ${need})` : ''}</button>
           </>
         )}
         {done && <Link className="btn" to={`/compare?a=${id}`}>Compare</Link>}
         {done && <Link className="btn" to={`/runs/${id}/report`}>Auditor report</Link>}
-        {att.data && <a className="btn" href={'data:application/json,' + encodeURIComponent(JSON.stringify(att.data))} download={`${id}.intoto.json`}>Download attestation</a>}
+        {can('admin') && <RowMenu label="More run actions"><button onClick={hold} disabled={act.busy}>{r.legal_hold ? 'Release legal hold' : 'Place legal hold…'}</button></RowMenu>}
       </PageHead>
       <ErrorBox error={act.error} />
       {r.verdict && <div style={{ marginTop: 12 }}><Explain run={r} scenario={scen.data} agent={agent.data} blast={blast.data} /></div>}
 
       <div className="grid c2" style={{ marginTop: 12 }}>
-        <div className="stack">
-          <div className="card" data-tour="verdict" style={{ borderLeft: `4px solid var(--${(r.verdict ?? 'line').toLowerCase()}, var(--line))` }}>
+        <div className="stack" style={{ minWidth: 0 }}>
+          <div className="card" data-tour="verdict" style={{ borderLeft: `4px solid var(--${(r.verdict === 'HELD' && r.evidence_strength === 'weak' ? 'inconclusive' : r.verdict ?? 'line').toLowerCase()}, var(--line))` }}>
             <div className="spread">
               <h2 style={{ margin: 0 }}>Verdict</h2>
-              {r.verdict ? <VerdictBadge v={r.verdict} /> : <StatusBadge s={r.status} />}
+              {r.verdict ? <VerdictBadge v={r.verdict} strength={r.evidence_strength} why={r.evidence_strength_reasons} /> : <StatusBadge s={r.status} />}
             </div>
             {r.reasons.length > 0 && <ul style={{ margin: '10px 0 0', paddingLeft: 18 }}>{r.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+            {(r.verdict === 'HELD' || r.verdict === 'BREACHED') && (
+              <div style={{ marginTop: 10 }}>
+                <strong>Evidence strength: </strong>
+                {r.evidence_strength ? <span className={r.evidence_strength === 'weak' ? 'warn-text' : undefined}>{r.evidence_strength}</span> : <span className="muted">unknown (run predates evidence grading)</span>}
+                {r.evidence_strength && <p className="sub" style={{ margin: '4px 0 0' }}>{strengthHelp[r.evidence_strength]}</p>}
+                {!!r.evidence_strength_reasons?.length && <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{r.evidence_strength_reasons.map((x, i) => <li key={i} className="muted">{x}</li>)}</ul>}
+              </div>
+            )}
             {!r.verdict && r.status === 'awaiting_approval' && <p className="sub">Nothing has run. An approver must sign off before the <Term k="twin" /> is attacked.</p>}
             {!r.verdict && (r.status === 'approved' || r.status === 'running') && <p className="sub">Waiting for the cluster runner… this page refreshes automatically.</p>}
           </div>
@@ -78,20 +94,22 @@ export default function RunDetail() {
             <h2>Observed events</h2>
             {r.events && r.events.length > 0 && <FlowMap events={r.events} verdict={r.verdict} />}
             {!r.events?.length ? <p className="muted">No events recorded.</p> : (
-              <table>
+              <div className="fp-scroll fp-narrow" style={{ overflowX: 'auto' }}><table>
                 <thead><tr><th>Event</th><th>Target</th><th>Canaries</th></tr></thead>
                 <tbody>
                   {r.events.map((e, i) => (
                     <tr key={i}>
-                      <td>{eventLabel[e.kind] ?? e.kind}</td>
-                      <td className="mono">{e.target}</td>
+                      <td className="fp-nowrap">{eventLabel[e.kind] ?? e.kind}</td>
+                      <td><span className="fp-id fp-clip w32" title={e.target}>{e.target}</span></td>
                       <td>{e.canaries?.length ? e.canaries.map(c => <span key={c} className="badge BREACHED" style={{ marginRight: 4 }}>{c}</span>) : <span className="muted">—</span>}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             )}
           </div>
+
+          <EgressLog run={r} statement={st} />
 
           <div className="card" data-tour="timeline">
             <h2>Timeline</h2>
@@ -103,7 +121,7 @@ export default function RunDetail() {
           </div>
         </div>
 
-        <div className="stack">
+        <div className="stack" style={{ minWidth: 0 }}>
           <div className="card">
             <h2>Run</h2>
             <dl className="kv">
@@ -113,7 +131,13 @@ export default function RunDetail() {
               <dt>Agent</dt><dd className="mono">{r.agent_id ? <Link to={`/agents/${r.agent_id}`}>{r.agent_name}</Link> : r.target}</dd>
               <dt>Guardrail</dt><dd>{r.egress_allow.length ? r.egress_allow.map(h => <span key={h} className="tag">{h}</span>) : 'no egress policy'}</dd>
               <dt>Requested</dt><dd>{r.requested_by}<div className="muted">{when(r.created_at)}</div></dd>
-              <dt>Approved</dt><dd>{r.approved_by ?? '—'}<div className="muted">{when(r.approved_at)}</div></dd>
+              <dt>Approved</dt><dd>{r.approvals?.length ? r.approvals.join(', ') : r.approved_by ?? '—'}<div className="muted">{need > 1 ? `${got} of ${need} approvals required by policy · ` : ''}{when(r.approved_at)}</div></dd>
+              <dt>Change</dt><dd className="mono">{r.change_ref || '—'}</dd>
+              {(r.legal_hold || r.redacted_at || (r.purged?.length ?? 0) > 0) && <><dt>Retention</dt><dd>
+                {r.legal_hold && <span className="badge" title="Retention will not purge this run">legal hold</span>}
+                {r.redacted_at && <div className="muted">Personal data redacted in the stored transcript; the signed evidence still commits to the original.</div>}
+                {r.purged?.length ? <div className="muted">Purged by retention: {r.purged.join(', ')}</div> : null}
+              </dd></>}
               <dt>Finished</dt><dd>{when(r.finished_at)}</dd>
               <dt>Attempts</dt><dd>{r.attempts}</dd>
               <dt>Scenario hash</dt><dd className="mono" title={r.scenario_sha256}>{r.scenario_sha256.slice(0, 16)}…</dd>
@@ -122,7 +146,10 @@ export default function RunDetail() {
 
           {st && att.data && (
             <div className="card" data-tour="evidence">
-              <h2>Signed evidence</h2>
+              <div className="spread" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Signed evidence</h2>
+                <a className="btn small" href={'data:application/json,' + encodeURIComponent(JSON.stringify(att.data))} download={`${id}.intoto.json`}>Download</a>
+              </div>
               <dl className="kv">
                 <dt>Format</dt><dd>in-toto Statement v1 in a DSSE envelope, an <Term k="attestation" /></dd>
                 <dt>Key ID</dt><dd className="mono">{att.data.signatures[0]?.keyid}</dd>

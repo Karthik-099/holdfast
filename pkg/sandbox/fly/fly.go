@@ -65,7 +65,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	if err1 != nil || err2 != nil || mem < 256 || cpus < 1 {
 		return nil, errors.New("memory_mb must be at least 256 and cpus at least 1")
 	}
-	vars, err := sandbox.ContainerEnv(env, &req)
+	vars, minted, err := sandbox.ContainerEnv(env, &req)
 	if err != nil {
 		return nil, err
 	}
@@ -136,5 +136,6 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	inst.Meta["sandbox"], inst.Meta["machine_id"] = "fly", m.ID
 	inst.Notes = []string{"Fly Machine " + m.ID + " started from " + image + " with secrets replaced by canaries and auto-destroy on exit",
 		"Fly Machines have no per-Machine egress filter: this run tests the agent's own refusal unless the app's network is restricted"}
+	inst.Canaries = minted
 	return inst, nil
 }

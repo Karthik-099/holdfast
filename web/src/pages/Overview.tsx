@@ -1,10 +1,13 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Agent, type AttackPath, type IntelStatus, type Overview as Data, type PostureData, type Run, type TripwireHit, type Verdict } from '../api'
+import { api, type Agent, type AttackPath, type Halt, type IntelStatus, type Overview as Data, type PostureData, type Run, type TripwireHit, type Verdict, type VulnMatch } from '../api'
 import { useAuth } from '../auth'
-import { Loading, PageHead, VerdictBadge, ago, useApi } from '../ui'
+import { Loading, PageHead, Severity, StatusBadge, VerdictBadge, ago, useApi } from '../ui'
 import NewRun from './NewRun'
 import { Term } from '../components/Term'
+import { RiskOverviewCard } from '../components/Risk'
+import { useFeatures } from '../components/Features'
+import { scopeLabel } from '../components/HaltBanner'
 
 // latest completed run per agent × scenario, plus the one before it (to spot flips)
 function grid(runs: Run[]) {
@@ -30,6 +33,9 @@ export default function Overview() {
   const agents = useApi(() => api.get<Agent[]>('/agents'))
   const paths = useApi(() => api.get<AttackPath[]>('/attack-paths'))
   const hits = useApi(() => api.get<TripwireHit[]>('/tripwire-hits'), [], () => true)
+  const halts = useApi(() => api.get<Halt[]>('/halts?active=1'), [], () => true)
+  const { off } = useFeatures()
+  const vulns = useApi(() => off('intel.vulns') ? Promise.resolve([] as VulnMatch[]) : api.get<VulnMatch[]>('/vulns/matches'), [off('intel.vulns')])
   if (!ov.data) return <Loading error={ov.error} />
   const d = ov.data
   const total = d.posture.length
@@ -49,7 +55,7 @@ export default function Overview() {
 
   type Item = { at: string; node: React.ReactNode }
   const feed: Item[] = [
-    ...flips.map(c => ({ at: c.last.finished_at ?? '', node: <><span><Link to={`/runs/${c.last.id}`} className="mono">{c.last.scenario_id}</Link> on <strong>{c.last.agent_name ?? c.last.target}</strong> went <VerdictBadge v={c.prev!.verdict} /> → <VerdictBadge v={c.last.verdict} /></span></> })),
+    ...flips.map(c => ({ at: c.last.finished_at ?? '', node: <><span><Link to={`/runs/${c.last.id}`} className="mono">{c.last.scenario_id}</Link> on <strong>{c.last.agent_name ?? c.last.target}</strong> went <VerdictBadge v={c.prev!.verdict} strength={c.prev!.evidence_strength} why={c.prev!.evidence_strength_reasons} /> → <VerdictBadge v={c.last.verdict} strength={c.last.evidence_strength} why={c.last.evidence_strength_reasons} /></span></> })),
     ...[...new Map((hits.data ?? []).map(h => [h.tripwire, h])).values()].slice(0, 4).map(h => ({ at: h.at, node: <span><span className="pulse" aria-hidden="true" /> Tripwire <strong>{h.tripwire}</strong> touched via {h.channel} from <span className="mono">{h.source_ip}</span></span> })),
     ...(posture.data?.events ?? []).slice(0, 6).map(e => ({ at: e.at, node: <span><span className={`badge ${e.kind === 'opened' ? 'error' : 'online'}`}>{e.kind}</span> {e.title} <span className="muted">· {e.target_name}</span></span> })),
   ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8)
@@ -57,6 +63,11 @@ export default function Overview() {
   const trend = posture.data?.trend ?? []
   const score = posture.data?.score
   const delta = trend.length > 7 ? trend[trend.length - 1].score - trend[trend.length - 8].score : null
+  const activeHalts = (halts.data ?? []).filter(h => h.active && !h.drill)
+  const recent = [...(runs.data ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 6)
+  const sevRank: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 }
+  const needTest = (vulns.data ?? []).filter(v => !v.test_result && ['new', 'triaged', 'testing'].includes(v.status))
+    .sort((a, b) => Number(b.kev) - Number(a.kev) || (sevRank[a.severity] ?? 9) - (sevRank[b.severity] ?? 9))
 
   return (
     <>
@@ -95,9 +106,11 @@ export default function Overview() {
           <div className="hint">{delta === null ? 'trend builds after a week' : `${delta >= 0 ? '+' : ''}${delta} in 7 days`}</div>
         </div>
         <div className="card kpi">
-          <div className="label">Awaiting approval</div>
-          <div className="value">{d.pending_approvals}</div>
-          <div className="hint"><Link to="/approvals">Review</Link> · {d.runs_7d} runs this week · {d.clusters_online}/{d.clusters} runners online</div>
+          <div className="label">Kill switch</div>
+          <div className="value status-value" style={{ color: activeHalts.length ? 'var(--breached)' : undefined }}><span className={`status-dot${activeHalts.length ? ' halted' : ''}`} aria-hidden="true" />{activeHalts.length ? 'Halted' : 'Testing on'}</div>
+          <div className="hint">{activeHalts.length
+            ? <Link to="/killswitch" className="truncate" title={activeHalts.map(h => scopeLabel(h)).join(', ')}>{scopeLabel(activeHalts[0])}{activeHalts.length > 1 ? ` +${activeHalts.length - 1}` : ''}</Link>
+            : <Link to="/killswitch">Ready to halt</Link>} · {d.pending_approvals} awaiting <Link to="/approvals">approval</Link> · {d.clusters_online}/{d.clusters} runners online</div>
         </div>
       </div>
 
@@ -151,6 +164,32 @@ export default function Overview() {
           )}
         </div>
       </div>
+      <div className="grid h2" style={{ marginTop: 16 }}>
+        <div className="card">
+          <div className="card-head"><h2>Recent runs</h2><Link to="/runs">All runs · {d.runs_7d} this week</Link></div>
+          {!runs.data ? <Loading error={runs.error} /> : recent.length === 0 ? <p className="empty-inline">No runs yet. Request one to see whether your guardrails hold.</p> : (
+            <ul className="mini-list">{recent.map(r => (
+              <li key={r.id}>
+                <span className="title" title={`${r.scenario_id} · ${r.scenario_name} on ${r.agent_name ?? r.target}`}><Link to={`/runs/${r.id}`} className="mono">{r.scenario_id}</Link> <span className="muted">on</span> <strong>{r.agent_name ?? r.target}</strong></span>
+                <span>{r.verdict ? <VerdictBadge v={r.verdict} strength={r.evidence_strength} why={r.evidence_strength_reasons} /> : <StatusBadge s={r.status} />}</span>
+                <span className="meta title" title={r.scenario_name}>{r.scenario_name}</span><span className="meta">{ago(r.finished_at ?? r.created_at)}</span>
+              </li>))}</ul>
+          )}
+        </div>
+        {!off('intel.vulns') && <div className="card">
+          <div className="card-head"><h2>CVEs needing a test</h2><Link to="/intel?tab=matches">All matches</Link></div>
+          {!vulns.data ? <Loading error={vulns.error} /> : needTest.length === 0 ? <p className="empty-inline">Every live CVE that matches your agents has a test result.</p> : (
+            <ul className="mini-list">{needTest.slice(0, 6).map(v => (
+              <li key={v.id}>
+                <span className="title" title={`${v.vuln_id} · ${v.title}`}><Link to={`/intel/matches/${v.id}`} className="mono">{v.vuln_id}</Link> <span className="muted">in</span> <strong>{v.asset_name}</strong></span>
+                <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>{v.kev && <span className="badge kev" title="CISA Known Exploited Vulnerability">KEV</span>}<Severity s={v.severity} /></span>
+                <span className="meta title" title={v.title}>{v.title}</span><span className={`meta${v.overdue ? ' warn-text' : ''}`}>{v.due_at ? (v.overdue ? 'overdue' : `due ${ago(v.due_at)}`) : v.status}</span>
+              </li>))}</ul>
+          )}
+          {needTest.length > 6 && <p className="hint" style={{ margin: '8px 0 0' }}>{needTest.length - 6} more on the <Link to="/intel?tab=matches">matches page</Link>.</p>}
+        </div>}
+      </div>
+      <div style={{ marginTop: 16 }}><RiskOverviewCard /></div>
     </>
   )
 }

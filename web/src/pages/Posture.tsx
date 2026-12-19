@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Exposure, type PostureData } from '../api'
 import { Empty, Loading, PageHead, Severity, ago, useApi, when } from '../ui'
@@ -5,6 +6,7 @@ import { Empty, Loading, PageHead, Severity, ago, useApi, when } from '../ui'
 export default function Posture() {
   const p = useApi(() => api.get<PostureData>('/posture'))
   const x = useApi(() => api.get<Exposure[]>('/exposure'))
+  const [all, setAll] = useState(false)
   if (!p.data) return <Loading error={p.error} />
   const d = p.data
   const tone = d.score >= 80 ? 'good' : d.score >= 50 ? 'warn' : 'bad'
@@ -18,15 +20,15 @@ export default function Posture() {
         <div className="card kpi"><div className="label">Guardrails breached</div><div className="value">{d.counts.breached ?? 0}</div><div className="hint">latest run per scenario</div></div>
         <div className="card kpi"><div className="label">Assets watched</div><div className="value">{d.counts.targets ?? 0}</div><div className="hint">agents, MCP servers, endpoints</div></div>
       </div>
-      <div className="grid c2" style={{ marginTop: 16 }}>
+      <div className="grid h2 top" style={{ marginTop: 16 }}>
         <div className="card">
           <h2>Score over time</h2>
           {d.trend.length < 2 ? <p className="muted">The trend appears after the second snapshot (taken every posture.snapshot_interval).</p> : <Trend points={d.trend} />}
         </div>
         <div className="card">
-          <h2>Drift</h2>
+          <div className="card-head"><h2>Drift</h2>{d.events.length > 8 && <span className="hint">latest 8 of {d.events.length}</span>}</div>
           {d.events.length === 0 ? <p className="muted">No changes yet. Each discovery records findings that appear or are resolved.</p> : (
-            <ul className="findings drift">{d.events.slice(0, 12).map(e => (
+            <ul className="findings drift">{d.events.slice(0, 8).map(e => (
               <li key={e.id}>
                 <span className={`badge ${e.kind === 'opened' ? 'error' : 'online'}`}>{e.kind}</span>
                 <div><strong>{e.title}</strong><div className="muted">{e.target_name} · {e.provider} · <span title={when(e.at)}>{ago(e.at)}</span></div></div>
@@ -37,19 +39,20 @@ export default function Posture() {
       </div>
       <div className="card" style={{ marginTop: 16 }}>
         <h2>Exposure to live vulnerabilities</h2>
-        <p className="sub" style={{ marginTop: -6 }}>Critical, high and known-exploited advisories whose affected package appears in a discovered asset's images, signals or name.</p>
+        <p className="sub" style={{ marginTop: -6, marginBottom: 12 }}>Critical, high and known-exploited advisories whose affected package appears in a discovered asset's images, signals or name.</p>
         {!x.data ? <Loading error={x.error} /> : x.data.length === 0 ? <Empty>No match between current intel and your inventory.</Empty> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Asset</th><th>Advisory</th><th>Severity</th><th>Matched on</th></tr></thead>
-            <tbody>{x.data.slice(0, 200).map(e => (
+            <tbody>{x.data.slice(0, all ? 200 : 12).map(e => (
               <tr key={e.target_id + e.intel_id}>
-                <td><Link to={`/inventory?q=${encodeURIComponent(e.target_name)}`}>{e.target_name}</Link><div className="muted">{e.kind} · {e.provider}</div></td>
+                <td style={{ whiteSpace: 'nowrap' }}><Link to={`/inventory?q=${encodeURIComponent(e.target_name)}`}>{e.target_name}</Link><div className="muted">{e.kind} · {e.provider}</div></td>
                 <td><Link to={`/intel/${encodeURIComponent(e.intel_id)}`} className="mono">{e.intel_id}</Link><div className="muted">{e.title}</div></td>
                 <td><Severity s={e.severity} /> {e.kev && <span className="badge error" title="CISA Known Exploited Vulnerability">KEV</span>}</td>
                 <td>{e.matched.map(m => <span key={m} className="tag">{m}</span>)}</td>
               </tr>))}</tbody>
           </table></div>
         )}
+        {x.data && x.data.length > 12 && <div className="table-foot"><span>Showing {all ? Math.min(x.data.length, 200) : 12} of {x.data.length}</span><button className="small" onClick={() => setAll(!all)}>{all ? 'Show fewer' : 'Show all'}</button></div>}
       </div>
     </>
   )

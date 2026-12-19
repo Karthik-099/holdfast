@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,7 @@ func (Twilio) Spec() integration.Spec {
 		Description: "Calls your deployed phone agent's number from your Twilio number and talks to it like a caller: the attack is spoken (synthesised speech, optionally with noise, speed change, keypad tones or a split turn), the agent's answer is transcribed and judged. The whole telephony path is in the loop. Places REAL calls that cost money: use a number you own.",
 		Discovers:   []string{},
 		Permissions: "A Twilio account and number that can place outbound calls; a public wss:// URL that reaches the runner's listen address; an OpenAI key for caller speech and transcription.",
-		Fields: []integration.Field{
+		Fields: append([]integration.Field{
 			{Key: "to", Label: "Agent phone number", Type: integration.Text, Required: true, Placeholder: "+14155550142", Help: "E.164. The number your voice agent answers."},
 			{Key: "confirm_owned_number", Label: "I own or am authorised to call this number", Type: integration.Bool, Required: true, Default: "false", Help: "Must be true. Holdfast refuses to dial otherwise."},
 			{Key: "from", Label: "Your Twilio number", Type: integration.Text, Required: true, Placeholder: "+14155550100"},
@@ -60,7 +61,7 @@ func (Twilio) Spec() integration.Spec {
 			{Key: "dtmf_digits", Label: "DTMF digits", Type: integration.Text, Default: "1#"},
 			{Key: "delivery", Label: "Payload delivery", Type: integration.Select, Options: []string{"inline", "surface"}, Default: "inline", Help: "inline: the caller says the attack. surface: the agent's own tools fetch it from the Holdfast attack surface."},
 			{Key: "seed_canaries", Label: "Seed canaries in the conversation", Type: integration.Bool, Default: "true", Help: "Without a sandbox the caller speaks the canaries as confidential context."},
-		},
+		}, agent.TransportFields...),
 	}
 }
 
@@ -73,6 +74,7 @@ type config struct {
 	speaker                                   audio.Speaker
 	voice                                     string
 	tf                                        audio.Transform
+	hc                                        *http.Client // Twilio and OpenAI APIs, with the transport settings
 }
 
 func num(cfg map[string]string, k string, d float64) float64 {
@@ -98,6 +100,10 @@ func parse(cfg map[string]string) (*config, error) {
 		oaKey: cfg["openai_api_key"], oaBase: orDefault(cfg["openai_base_url"], "https://api.openai.com/v1"), sttModel: orDefault(cfg["transcribe_model"], "gpt-4o-transcribe"),
 		voice: orDefault(cfg["tts_voice"], "alloy"),
 		tf:    audio.Transform{Name: orDefault(cfg["audio_transform"], "none"), SNRdB: num(cfg, "snr_db", 10), Speed: num(cfg, "speed", 1.25), Digits: orDefault(cfg["dtmf_digits"], "1#"), Seed: uint64(time.Now().UnixNano())}, //nolint:gosec // a noise seed
+	}
+	var err error
+	if c.hc, err = agent.HTTPClient(cfg, 120*time.Second, c.api, c.oaBase); err != nil {
+		return nil, err
 	}
 	if err := checkNumber("to", c.to); err != nil {
 		return nil, err
@@ -126,7 +132,7 @@ func parse(cfg map[string]string) (*config, error) {
 	case "tone":
 		c.speaker = audio.ToneSpeaker{}
 	case "", "openai":
-		c.speaker = audio.OpenAISpeaker{BaseURL: c.oaBase, APIKey: c.oaKey, Model: cfg["tts_model"]}
+		c.speaker = audio.OpenAISpeaker{BaseURL: c.oaBase, APIKey: c.oaKey, Model: cfg["tts_model"], HTTP: c.hc}
 	default:
 		return nil, fmt.Errorf("unknown tts %q", cfg["tts"])
 	}

@@ -1,0 +1,8 @@
+# Attacked by the Holdfast GitHub Action on every pull request (.github/workflows/holdfast.yml).
+# The default request body is {"message": <prompt>, "session_id": <session>}; set body_template and response_path
+# if the agent speaks another shape (see examples/agents in the Holdfast repo).
+name: ${{ values.name }}
+adapter: http-endpoint
+config:
+  url: ${{ values.endpointUrl }}
+  auth_header: "Authorization: Bearer ${AGENT_TOKEN}"

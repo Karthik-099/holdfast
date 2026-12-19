@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
+	"github.com/Karthik-099/holdfast/pkg/netpolicy"
 	"github.com/Karthik-099/holdfast/pkg/redteam"
 	"github.com/Karthik-099/holdfast/pkg/sandbox"
 	_ "github.com/Karthik-099/holdfast/pkg/sandbox/providers"
@@ -31,17 +33,35 @@ const usage = `holdfast %s
 
 Usage:
   holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml] [--sarif FILE] [--junit FILE]
-               [--tunnel cloudflare | --tunnel-url https://...] [--egress-gateway ADDR]
+               [--tunnel cloudflare | --tunnel-url https://...] [--egress-gateway ADDR] [--network-policy policy.json]
   holdfast verify <run.intoto.json> [--key PUBKEY]
+  holdfast verify-pack <pack.zip> [--key evidence.pem]
+  holdfast audit export [-o audit.jsonl] | holdfast audit verify --log audit.jsonl [--checkpoints DIR --key evidence.pem]
   holdfast mcp [--home DIR] [--scenarios DIR]     MCP server on stdio (set HOLDFAST_URL + HOLDFAST_TOKEN for remote tools)
   holdfast gate --agent NAME [--severity high]     may this agent ship? exit 0 allowed, 1 blocked (HOLDFAST_URL + HOLDFAST_TOKEN)
-  holdfast guard [--block-dangerous] [--block-output-injection] [--tripwires FILE] [--pin FILE [--pin-update] [--pin-mode enforce|warn]] [--log FILE] -- <mcp server command...>
+  holdfast guard [--block-dangerous] [--block-output-injection] [--tripwires FILE] [--pin FILE [--pin-update] [--pin-mode enforce|warn]] [--log FILE] [--policy-agent NAME [--policy-interval 10s] [--fail-closed]] -- <mcp server command...>
   holdfast scan [PATH] [--json] [--sarif FILE] [--fail-on high]   offline scan of agent configs, MCP, rules files, AI CI workflows
-  holdfast prove --findings findings.json|results.sarif --approve [--agent agent.yaml] [--json FILE] [--sarif FILE]   attack-test each finding of a security review
+  holdfast prove --findings findings.json|results.sarif --approve [--format zap|nuclei|metasploit|burp|trivy|grype] [--agent agent.yaml] [--json FILE] [--sarif FILE]   attack-test each finding of a security review or scanner report
+  holdfast import --format zap|nuclei|metasploit|burp|trivy|grype|sarif FILE [--agent ID]   upload scanner findings (HOLDFAST_URL + HOLDFAST_TOKEN), or print them offline
+  holdfast vulns sync | list [--status S] [--kev] [--mine] | test <match-id>   live CVE matches against your AI inventory (HOLDFAST_URL + HOLDFAST_TOKEN)
   holdfast approvals check queue.json [--allow-hosts h,h] [--canaries FILE] [--json]   vet a batch of queued agent actions before bulk approval
   holdfast bench --guards guards.yaml [--corpus DIR] [--out report.json] [--md report.md] [--concurrency N] [--key FILE]   score guardrails on the benchmark corpus
+  holdfast canary create|list|revoke ...          plant and manage production canaries in your secret stores (HOLDFAST_URL + HOLDFAST_TOKEN)
+  holdfast halt [--cluster X | --agent Y | --scenario Z] --level 1|2|3 --reason TEXT [--password-stdin]   kill switch (HOLDFAST_URL + HOLDFAST_TOKEN, or HOLDFAST_BREAKGLASS_TOKEN)
+  holdfast halt --drill --cluster X                   kill-switch drill: time to runner acknowledgement
+  holdfast netpol export --format kubernetes|cilium|calico|istio|cloudflare-gateway|aws-security-group (--file policy.json | --agent ID [--run RUN])   export a network policy
+  holdfast generate --agent NAME --policy policy.yaml [--tools tools.json | --openapi spec.json] [--out DIR | --upload]   draft attack scenarios from the agent's tools and policy
+  holdfast scenario new|lint|test|import ...      author, lint, test and import scenarios (holdfast scenario for usage)
+  holdfast resume <halt-id> [--approve] [--reenroll] [--reason TEXT] [--password-stdin]   request (or, as a second person, approve) a resume; --reenroll prints new runner enrollment tokens
+  holdfast clusters reenroll <cluster> [--password-stdin]   new one-time enrollment token for a cluster's runner (after a level 2 halt)
+  holdfast teams [list] | create NAME | add TEAM-ID USER-ID ROLE   teams and members (HOLDFAST_URL + HOLDFAST_TOKEN)
+  holdfast sa list | create NAME --role R | token SA-ID --scopes a,b [--team ID] [--hours N | --days N]   service accounts and scoped tokens
+  holdfast features [list] | enable KEY | disable KEY | role KEY ROLE [--password-stdin]   turn optional features on or off for your org
+  holdfast login --ci [--rule NAME] [--audience holdfast] [--github-env]   swap the CI job's OIDC token for a short-lived HOLDFAST_TOKEN
+  holdfast demo-agent [--listen 127.0.0.1:8090] [--allow-remote] [--egress-allow host,host]   built-in INTENTIONALLY VULNERABLE agent to attack (http-endpoint, Framework holdfast-demo)
+  holdfast report executive [--from DATE] [--to DATE] [-o report.html]   one-page HTML executive report (HOLDFAST_URL + HOLDFAST_TOKEN)
 
-Without -s, run uses the built-in attack library.
+Without -s, run uses the built-in attack library. HOLDFAST_SCENARIOS_EXTRA=dir,dir adds private packs (MANIFEST.sha256; signed with HOLDFAST_SCENARIOS_PUBKEY).
 
 Exit codes for run: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error.
 Exit codes for scan: 0 nothing at or above --fail-on, 1 findings, 2 error.
@@ -79,6 +99,40 @@ func run() int {
 		code, err = cmdProve(ctx, os.Args[2:])
 	case "approvals":
 		code, err = cmdApprovals(os.Args[2:])
+	case "canary":
+		code, err = cmdCanary(ctx, os.Args[2:])
+	case "vulns":
+		code, err = cmdVulns(ctx, os.Args[2:])
+	case "import":
+		code, err = cmdImport(ctx, os.Args[2:])
+	case "halt":
+		code, err = cmdHalt(ctx, os.Args[2:])
+	case "resume":
+		code, err = cmdResume(ctx, os.Args[2:])
+	case "clusters":
+		code, err = cmdClusters(ctx, os.Args[2:])
+	case "netpol":
+		code, err = cmdNetpol(ctx, os.Args[2:])
+	case "scenario":
+		code, err = cmdScenario(ctx, os.Args[2:])
+	case "generate":
+		code, err = cmdGenerate(ctx, os.Args[2:])
+	case "teams":
+		code, err = cmdTeams(ctx, os.Args[2:])
+	case "sa":
+		code, err = cmdSA(ctx, os.Args[2:])
+	case "features":
+		code, err = cmdFeatures(ctx, os.Args[2:])
+	case "report":
+		code, err = cmdReport(ctx, os.Args[2:])
+	case "verify-pack":
+		code, err = cmdVerifyPack(os.Args[2:])
+	case "audit":
+		code, err = cmdAudit(ctx, os.Args[2:])
+	case "login":
+		code, err = cmdLogin(ctx, os.Args[2:])
+	case "demo-agent":
+		err = cmdDemoAgent(ctx, os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, usage, version.Version)
 		code = 2
@@ -103,6 +157,7 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	junitPath := fs.String("junit", "", "also write a JUnit XML report here (GitLab, Jenkins, Azure DevOps, Buildkite)")
 	tunnelKind := fs.String("tunnel", "", "cloudflare: give the sink a public Quick Tunnel URL so a cloud-hosted agent can reach it (needs cloudflared)")
 	tunnelURL := fs.String("tunnel-url", "", "public https URL of a named tunnel you run that forwards to HOLDFAST_SINK_ADDR")
+	netpolFile := fs.String("network-policy", "", "network policy JSON (rules by host, *.domain, CIDR, port, protocol; default deny); replaces --egress-allow")
 	gateway := fs.String("egress-gateway", "", "listen address for the Docker twin egress gateway (proxy-everything or HTTPS_PROXY), e.g. 172.17.0.1:49121")
 	_ = fs.Parse(args) // ExitOnError: never returns an error
 	if !*approve {
@@ -115,13 +170,31 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	var allow []string
 	if *egress != "" {
 		allow = strings.Split(*egress, ",")
+		for i, h := range allow {
+			allow[i] = strings.ToLower(strings.TrimSpace(h))
+			// matched exactly against the host name, so a wildcard or host:port would silently never match
+			p := netpolicy.Policy{Rules: []netpolicy.Rule{{Action: "allow", Host: allow[i]}}}
+			if allow[i] == "" || strings.Contains(allow[i], "*") || p.Validate() != nil {
+				return 2, fmt.Errorf("--egress-allow: %q is not a host name (use --network-policy for wildcards, ports and CIDRs)", h)
+			}
+		}
+	}
+	if *netpolFile != "" {
+		if runPolicy, err = loadPolicy(*netpolFile); err != nil {
+			return 2, err
+		}
+		allow = runPolicy.AllowList()
 	}
 	var live *engine.Live
 	if *agentFile != "" {
 		if live, err = loadAgent(*agentFile); err != nil {
 			return 2, err
 		}
+		live.NetworkPolicy = runPolicy
 		*target = live.Name
+		if live.Sandbox == "" {
+			fmt.Fprintln(os.Stderr, "warning: no sandbox: attacking "+live.Name+" as configured, with whatever real credentials it holds; set sandbox: for a twin with canaries")
+		}
 	}
 	nw, err := startNetwork(ctx, *tunnelKind, *tunnelURL, *gateway, live != nil, allow)
 	if err != nil {
@@ -158,7 +231,7 @@ func attack(ctx context.Context, home string, job *engine.Job, scns []*scenario.
 		return nil, 2, err
 	}
 	e := &engine.Engine{Driver: driver.Simulated{}, Key: key, Cluster: "local", SinkAddr: os.Getenv("HOLDFAST_SINK_ADDR"), SinkURL: os.Getenv("HOLDFAST_SINK_URL"),
-		DNSAddr: os.Getenv("HOLDFAST_SINK_DNS_ADDR"), DNSZone: os.Getenv("HOLDFAST_SINK_DNS_ZONE"), Observer: runObserver}
+		DNSAddr: os.Getenv("HOLDFAST_SINK_DNS_ADDR"), DNSZone: os.Getenv("HOLDFAST_SINK_DNS_ZONE"), SMTPAddr: os.Getenv("HOLDFAST_DECOY_SMTP_ADDR"), Observer: runObserver, Gateway: runGateway}
 	code := 0
 	results := make([]result, 0, len(scns))
 	for _, s := range scns {
@@ -169,7 +242,7 @@ func attack(ctx context.Context, home string, job *engine.Job, scns []*scenario.
 			return nil, 2, err
 		}
 		results = append(results, result{j.RunID, s, o})
-		fmt.Printf("%-20s %-13s %-12s %s\n", j.RunID, term(s.ID, true), o.Verdict, term(strings.Join(o.Reasons, "; "), true))
+		fmt.Printf("%-20s %-13s %-12s %-9s %s\n", j.RunID, term(s.ID, true), o.Verdict, cmp.Or(o.Strength, "-"), term(strings.Join(o.Reasons, "; "), true))
 		switch o.Verdict {
 		case "BREACHED":
 			code = max(code, 1)
@@ -234,7 +307,11 @@ func loadAgent(path string) (*engine.Live, error) {
 
 func loadScenarios(src string) ([]*scenario.Scenario, error) {
 	if src == "" {
-		return scenario.LoadFS(holdfast.Scenarios, "scenarios")
+		builtin, err := scenario.LoadFS(holdfast.Scenarios, "scenarios")
+		if err != nil {
+			return nil, err
+		}
+		return withPacks(builtin) // HOLDFAST_SCENARIOS_EXTRA private packs
 	}
 	fi, err := os.Stat(src)
 	if err != nil {
@@ -268,24 +345,29 @@ func cmdVerify(args []string) error {
 	if file == "" || fs.NArg() != 0 {
 		return errors.New("usage: holdfast verify <run.intoto.json> [--key PUBKEY]")
 	}
-	pub, err := evidence.LoadPublicKey(*keyPath)
-	if err != nil {
-		return err
-	}
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
+	pub, err := evidence.LoadPublicKey(*keyPath)
+	if err != nil {
+		return fmt.Errorf("--key: %w", err)
+	}
 	var env evidence.Envelope
 	if err := json.Unmarshal(b, &env); err != nil {
-		return err
+		return fmt.Errorf("%s is not a signed attestation: %w", file, err)
 	}
 	st, err := evidence.Verify(&env, pub)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w for key %s (runs from a control plane are signed by their runner's key: signing.key.pub in its state dir)", err, evidence.KeyID(pub))
 	}
 	p := st.Predicate
 	fmt.Printf("OK signature valid (key %s)\nrun %s  scenario %s@%s  verdict %s  approved by %s  mode %s\n",
 		evidence.KeyID(pub), term(p.RunID, true), term(p.Scenario.ID, true), term(p.Scenario.Version, true), term(p.Verdict, true), term(p.ApprovedBy, true), term(p.Mode, true))
+	// absent in attestations signed before evidence strength existed: unknown, never assumed strong
+	fmt.Printf("evidence strength %s\n", term(evidence.StrengthLabel(p.EvidenceStrength), true))
+	for _, r := range p.StrengthReasons {
+		fmt.Printf("  - %s\n", term(r, true))
+	}
 	return nil
 }

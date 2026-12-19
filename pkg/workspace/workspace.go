@@ -28,6 +28,7 @@ type Finding struct {
 	Line     int    `json:"line,omitempty"`
 	Message  string `json:"message"`
 	Fix      string `json:"fix"`
+	Owner    string `json:"owner,omitempty"` // from CODEOWNERS / catalog-info.yaml (pkg/owners), set by the caller
 }
 
 var sevRank = map[string]int{"low": 1, "medium": 2, "high": 3, "critical": 4}

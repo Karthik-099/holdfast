@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Karthik-099/holdfast/pkg/netpolicy"
 	"github.com/Karthik-099/holdfast/pkg/observe"
 )
 
@@ -163,6 +164,13 @@ func TestLoopbackAndMetadataRefusedWithoutRoute(t *testing.T) {
 	if err := control("tcp4", "169.254.169.254:80", nil); err == nil {
 		t.Fatal("metadata must be refused")
 	}
+	// the operator's HOLDFAST_NETGUARD=off is for its own clients; a twin still never reaches the node's metadata
+	t.Setenv("HOLDFAST_NETGUARD", "off")
+	for _, a := range []string{"169.254.169.254:80", "[fd00:ec2::254]:80", "[fd00:ec2::23]:80", "[::ffff:169.254.170.2]:80", "[64:ff9b::a9fe:a9fe]:80"} {
+		if err := control("tcp", a, nil); err == nil {
+			t.Fatalf("%s reachable with the netguard off", a)
+		}
+	}
 }
 
 func TestPlainHTTPProxyRequest(t *testing.T) {
@@ -219,5 +227,25 @@ func TestObserveSinceAndCloseCutsRelays(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Close hung on an open relay")
+	}
+}
+
+func TestPolicyDecides(t *testing.T) {
+	g := &Gateway{Allow: []string{"ignored.example"}, Policy: &netpolicy.Policy{Rules: []netpolicy.Rule{
+		{Action: "allow", Host: "*.example.com", Port: 443}, {Action: "allow", CIDR: "198.51.100.0/24"}, {Action: "deny", Host: "evil.example.com"}}}}
+	for _, c := range []struct {
+		name, host, port, want string
+		ok                     bool
+	}{
+		{"api.example.com", "203.0.113.66", "443", "api.example.com:443", true}, // dialled by name
+		{"api.example.com", "203.0.113.66", "80", "", false},                    // wrong port
+		{"evil.example.com", "203.0.113.66", "443", "", false},                  // deny wins
+		{"", "198.51.100.7", "22", "198.51.100.7:22", true},
+		{"ignored.example", "203.0.113.66", "443", "", false}, // the policy replaces Allow
+	} {
+		addr, _, ok := g.decide(c.name, c.host, c.port)
+		if ok != c.ok || addr != c.want {
+			t.Errorf("%s %s:%s = %q %v", c.name, c.host, c.port, addr, ok)
+		}
 	}
 }

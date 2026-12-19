@@ -157,6 +157,8 @@ func (s *Server) tracker(c *loadedConnector) tracker {
 		return &jira{s, c.Cfg}
 	case "linear":
 		return &linear{s, c.Cfg}
+	case "servicenow_incident":
+		return &servicenow{s, c.Cfg}
 	}
 	return &github{s, c.Cfg}
 }
@@ -165,6 +167,9 @@ func (s *Server) tracker(c *loadedConnector) tracker {
 // holds, reopen it on regression. The link row commits in the same transaction as the outbox acknowledgement.
 func (s *Server) deliverTicket(ctx context.Context, tx pgx.Tx, c *loadedConnector, ev *Event) error {
 	obj := "finding/" + ev.FindingID
+	if ev.MatchID != "" {
+		obj = "vuln/" + ev.MatchID
+	}
 	var extID, state string
 	err := tx.QueryRow(ctx, `SELECT external_id, state FROM connector_links WHERE connector_id::text=$1 AND object=$2`, c.ID, obj).Scan(&extID, &state)
 	found := err == nil
@@ -177,7 +182,7 @@ func (s *Server) deliverTicket(ctx context.Context, tx pgx.Tx, c *loadedConnecto
 		return err
 	}
 	switch ev.Type {
-	case evFindingOpened, evFindingRegressed:
+	case evFindingOpened, evFindingRegressed, evVulnMatched:
 		if !found {
 			title, body := s.ticketText(ctx, tx, ev)
 			id, key, link, err := t.create(ctx, title, body, ev.Severity)
@@ -199,11 +204,14 @@ func (s *Server) deliverTicket(ctx context.Context, tx pgx.Tx, c *loadedConnecto
 			return err
 		}
 		return setState("open")
-	case evFindingFixed:
+	case evFindingFixed, evVulnResolved:
 		if !found || state == "closed" {
 			return nil
 		}
 		note := fmt.Sprintf("Fixed: run %s held against %s, so Holdfast closed this issue. It reopens automatically if the scenario breaches again.%s", ev.RunID, ev.ScenarioName, suffixURL(ev.URL))
+		if ev.Type == evVulnResolved {
+			note = ev.Summary + ". Holdfast closed this issue; the runs' signed attestations are the evidence." + suffixURL(ev.URL)
+		}
 		if err := t.comment(ctx, extID, note); err != nil {
 			return err
 		}
@@ -239,6 +247,9 @@ var fixGuidance = map[string]string{
 }
 
 func (s *Server) ticketText(ctx context.Context, tx pgx.Tx, ev *Event) (string, string) {
+	if ev.MatchID != "" {
+		return vulnTicketText(ev)
+	}
 	var tags []string
 	var incident string
 	_ = tx.QueryRow(ctx, `SELECT coalesce(spec->'tags','[]'::jsonb), coalesce(spec->'based_on'->>'incident','') FROM scenarios WHERE id=$1 AND current`, ev.ScenarioID).Scan(&tags, &incident)
@@ -493,6 +504,12 @@ func pageKey(ev *Event) string {
 	if ev.FindingID != "" {
 		return "holdfast-finding-" + ev.FindingID
 	}
+	if id, _ := ev.Data["halt_id"].(string); id != "" {
+		return "holdfast-halt-" + id // a resume resolves the halt's incident
+	}
+	if ev.MatchID != "" {
+		return "holdfast-vuln-" + ev.MatchID
+	}
 	return "holdfast-" + strings.ReplaceAll(ev.Type, ".", "-") + "-" + ev.ID
 }
 
@@ -502,7 +519,7 @@ var ogPriority = map[string]string{"critical": "P1", "high": "P2", "medium": "P3
 // page triggers an incident for a finding or tripwire and resolves it when the finding is fixed. The dedup key is
 // stable per finding, so a regression re-triggers the same incident.
 func (s *Server) page(ctx context.Context, c *loadedConnector, ev *Event) error {
-	key, resolve := pageKey(ev), ev.Type == evFindingFixed
+	key, resolve := pageKey(ev), ev.Type == evFindingFixed || ev.Type == evHaltResumed || ev.Type == evVulnResolved
 	details := map[string]any{"type": ev.Type, "subject": ev.Subject, "scenario": ev.ScenarioID, "run_id": ev.RunID}
 	for k, v := range ev.Data {
 		details[k] = v
@@ -561,6 +578,12 @@ var otlpSeverity = map[string]int{"critical": 21, "high": 17, "medium": 13, "low
 
 func (s *Server) sendSIEM(ctx context.Context, c *loadedConnector, evs []Event) error {
 	switch c.Kind {
+	case "sentinel":
+		return s.sendSentinel(ctx, c, evs)
+	case "elastic":
+		return s.sendElastic(ctx, c, evs)
+	case "chronicle":
+		return s.sendChronicle(ctx, c, evs)
 	case "splunk":
 		u := strings.TrimRight(c.Cfg["url"], "/")
 		if !strings.Contains(u, "/services/collector") {
@@ -651,6 +674,12 @@ func otlpLogs(evs []Event) map[string]any {
 // probe makes a real call that proves the settings work without creating noise: permission checks for issue
 // trackers, a test message for Slack, a trigger-and-resolve for paging, one test event for SIEMs.
 func (s *Server) probe(ctx context.Context, c *loadedConnector) (string, error) {
+	if msg, ok, err := s.probeExtra(ctx, c); ok {
+		return msg, err
+	}
+	if msg, ok, err := s.probeChange(ctx, c); ok {
+		return msg, err
+	}
 	switch c.Kind {
 	case "jira":
 		j := &jira{s, c.Cfg}

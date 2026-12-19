@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/prove"
+	"github.com/Karthik-099/holdfast/pkg/scanimport"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
@@ -28,6 +30,7 @@ func cmdProve(ctx context.Context, args []string) (int, error) {
 	approver := fs.String("approver", os.Getenv("USER"), "name recorded as approver")
 	jsonPath := fs.String("json", "", "also write the report as JSON here")
 	sarifPath := fs.String("sarif", "", "also write the report as SARIF 2.1.0 here (GitHub code scanning)")
+	format := fs.String("format", "", "scanner report format instead of findings.json/SARIF: zap, nuclei, metasploit, burp, trivy, grype")
 	_ = fs.Parse(args) // ExitOnError: never returns an error
 	if *findings == "" {
 		return 2, errors.New("usage: holdfast prove --findings findings.json|results.sarif --approve [--agent agent.yaml]")
@@ -36,8 +39,16 @@ func cmdProve(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	fds, err := prove.Parse(b)
-	if err != nil {
+	var fds []prove.Finding
+	if *format != "" { // scanner findings: only those in an agent attack class are attacked, the rest are reported
+		sf, err := scanimport.Parse(*format, bytes.NewReader(b))
+		if err != nil {
+			return 2, err
+		}
+		for i := range sf {
+			fds = append(fds, sf[i].Prove())
+		}
+	} else if fds, err = prove.Parse(b); err != nil {
 		return 2, err
 	}
 	all, err := loadScenarios(*src)

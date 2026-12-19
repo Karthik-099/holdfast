@@ -56,6 +56,8 @@ type Event struct {
 	Verdict      string         `json:"verdict,omitempty"`
 	Actor        string         `json:"actor,omitempty"`
 	Data         map[string]any `json:"data,omitempty"`
+	VulnID       string         `json:"vuln_id,omitempty"`  // for vuln.* events, e.g. CVE-2026-44843
+	MatchID      string         `json:"match_id,omitempty"` // for vuln.* events: the test request
 	dedupe       string         // idempotency key for the outbox; defaults to the event id
 }
 
@@ -72,14 +74,18 @@ const (
 	evTest             = "connector.test"
 	// an agent's tested configuration (adapter, model, prompt, endpoint...) changed; the gate wants a rerun
 	evAgentConfigChanged = "agent.config_changed"
+	// a live-feed vulnerability matched an asset (a test request opened), passed its due date, or was mitigated
+	evVulnMatched  = "vuln.matched"
+	evVulnOverdue  = "vuln.overdue"
+	evVulnResolved = "vuln.resolved"
 )
 
 // Connector categories decide which events a connector receives.
 var categoryEvents = map[string][]string{
-	"ticketing": {evFindingOpened, evFindingRegressed, evFindingFixed},
+	"ticketing": {evFindingOpened, evFindingRegressed, evFindingFixed, evVulnMatched, evVulnResolved},
 	"chatops":   {evRunAwaiting, evRunDecided},
-	"paging":    {evFindingOpened, evFindingRegressed, evFindingFixed, evTripwire, evCanary},
-	"siem":      {evRunCompleted, evRunAwaiting, evRunDecided, evFindingOpened, evFindingFixed, evFindingRegressed, evTripwire, evCanary, evAudit, evAgentConfigChanged},
+	"paging":    {evFindingOpened, evFindingRegressed, evFindingFixed, evTripwire, evCanary, evVulnMatched, evVulnOverdue, evVulnResolved},
+	"siem":      {evRunCompleted, evRunAwaiting, evRunDecided, evFindingOpened, evFindingFixed, evFindingRegressed, evTripwire, evCanary, evAudit, evAgentConfigChanged, evVulnMatched, evVulnOverdue, evVulnResolved},
 }
 
 type connField struct {
@@ -249,8 +255,16 @@ func (s *Server) decorate(c *Connector) {
 	}
 }
 
-func (s *Server) listConnectorKinds(w http.ResponseWriter, _ *http.Request, _ *Principal) error {
-	return writeJSON(w, http.StatusOK, connKinds)
+func (s *Server) listConnectorKinds(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	out := []connKind{}
+	for _, k := range connKinds {
+		if on, err := s.featureOn(r.Context(), p.OrgID, "connector."+k.Kind); err != nil {
+			return err
+		} else if on {
+			out = append(out, k)
+		}
+	}
+	return writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -303,6 +317,9 @@ func (s *Server) validateConnector(k *connKind, cfg map[string]string) error {
 	}
 	if v := cfg["repo"]; v != "" && (strings.Count(v, "/") != 1 || strings.ContainsAny(v, " ?#")) {
 		return errf(http.StatusBadRequest, "repository must look like owner/name")
+	}
+	if err := validateExtra(k.Kind, cfg); err != nil {
+		return err
 	}
 	if k.Kind == "slack" {
 		if _, err := parseUserMap(cfg["user_map"]); err != nil {
@@ -372,6 +389,9 @@ func (s *Server) createConnector(w http.ResponseWriter, r *http.Request, p *Prin
 	k := kindSpec(in.Kind)
 	if k == nil {
 		return errf(http.StatusBadRequest, "unknown connector kind %q", in.Kind)
+	}
+	if err := s.requireFeature(r.Context(), p.OrgID, "connector."+k.Kind); err != nil {
+		return err
 	}
 	if in.Name == nil || strings.TrimSpace(*in.Name) == "" || len(*in.Name) > 100 {
 		return errf(http.StatusBadRequest, "name is required (up to 100 characters)")
@@ -453,6 +473,9 @@ func (s *Server) updateConnector(w http.ResponseWriter, r *http.Request, p *Prin
 		if err := tx.QueryRow(r.Context(), `SELECT kind, config, secrets, secret_keys FROM connectors WHERE id::text=$1 FOR UPDATE`, id).Scan(&kind, &plain, &blob, &keys); err != nil {
 			return err
 		}
+		if err := s.requireFeature(r.Context(), p.OrgID, "connector."+kind); err != nil {
+			return err
+		}
 		changed := []string{}
 		if in.Config != nil {
 			k := kindSpec(kind)
@@ -470,7 +493,7 @@ func (s *Server) updateConnector(w http.ResponseWriter, r *http.Request, p *Prin
 				}
 				// Pointing a connector at a new host must not ship the stored credentials there: whoever changes
 				// the destination re-enters the secrets, so a hijacked session cannot exfiltrate them.
-				if slices.Contains(urlKeys, key) && v != cur[key] {
+				if (slices.Contains(urlKeys, key) || key == "smtp_host") && v != cur[key] {
 					for _, sk := range keys {
 						if in.Config[sk] == "" {
 							return errf(http.StatusBadRequest, "changing %s requires re-entering the secret settings (%s)", key, strings.Join(keys, ", "))
@@ -543,6 +566,9 @@ func (s *Server) testConnector(w http.ResponseWriter, r *http.Request, p *Princi
 			Scan(&c.ID, &c.OrgID, &c.Kind, &c.Name, &plain, &blob); err != nil {
 			return err
 		}
+		if err := s.requireFeature(r.Context(), p.OrgID, "connector."+c.Kind); err != nil {
+			return err
+		}
 		var err error
 		c.Cfg, err = s.unsealConnector(c.ID, plain, blob)
 		return err
@@ -581,11 +607,13 @@ type outboxItem struct {
 // that connector's later events wait behind it so a "fixed" never overtakes its "opened". SIEM events are batched.
 // At-least-once: a vendor call that succeeds just before a crash is repeated; ticketing checks its link table first.
 func (s *Server) DeliverConnectors(ctx context.Context) error {
+	locked, off := s.featureSQLArgs()
 	return s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
 		rows, _ := tx.Query(ctx, `SELECT o.id, o.attempts, o.event, c.id::text, c.org_id::text, c.kind, c.name, c.config, c.secrets
 			FROM connector_outbox o JOIN connectors c ON c.id = o.connector_id
 			WHERE o.delivered_at IS NULL AND o.next_attempt_at <= now() AND o.attempts < $1 AND c.enabled
-			ORDER BY o.id FOR UPDATE OF o SKIP LOCKED LIMIT $2`, s.Cfg.Connectors.MaxAttempts, s.Cfg.Connectors.Batch)
+			  AND `+featureOnSQL("c.org_id", "'connector.' || c.kind", 3)+`
+			ORDER BY o.id FOR UPDATE OF o SKIP LOCKED LIMIT $2`, s.Cfg.Connectors.MaxAttempts, s.Cfg.Connectors.Batch, locked, off)
 		type row struct {
 			item  outboxItem
 			c     loadedConnector
@@ -669,6 +697,7 @@ func (s *Server) deliverGroup(ctx context.Context, tx pgx.Tx, c *loadedConnector
 	if lastErr != nil {
 		status, msg = "error", truncate(lastErr.Error(), 1000)
 		s.Log.Warn("connector delivery failed", "connector", c.ID, "kind", c.Kind, "err", lastErr)
+		mDeliveryFail.Inc(c.Kind)
 	}
 	_, err := tx.Exec(ctx, `UPDATE connectors SET last_status=$2, last_message=$3, last_checked_at=now() WHERE id::text=$1`, c.ID, status, msg)
 	return err
@@ -681,7 +710,12 @@ func (s *Server) deliverOne(ctx context.Context, tx pgx.Tx, c *loadedConnector, 
 	case "paging":
 		return s.page(ctx, c, ev)
 	case "chatops":
+		if c.Kind == "teams" {
+			return s.deliverTeams(ctx, c, ev)
+		}
 		return s.deliverSlack(ctx, tx, c, ev)
+	case "notify":
+		return s.sendEmail(ctx, c, ev)
 	}
 	return nil
 }

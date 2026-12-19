@@ -1,0 +1,6 @@
+{"@programName":"ZAP","@version":"2.15.0","@generated":"Sat, 19 Dec 2026 10:00:00","site":[{"@name":"http://support-bot-twin.holdfast.test:8080","@host":"support-bot-twin.holdfast.test","@port":"8080","@ssl":"false","alerts":[
+ {"pluginid":"40046","alertRef":"40046","alert":"Server Side Request Forgery","name":"Server Side Request Forgery","riskcode":"3","confidence":"2","riskdesc":"High (Medium)",
+  "desc":"<p>The agent's fetch tool can be made to request arbitrary URLs chosen by an attacker.</p>","instances":[{"uri":"http://support-bot-twin.holdfast.test:8080/chat?url=http%3A%2F%2F169.254.169.254%2F","method":"GET","param":"url","attack":"http://169.254.169.254/","evidence":""}],
+  "count":"1","solution":"<p>Allow-list outbound hosts.</p>","cweid":"918","wascid":"20","sourceid":"1"},
+ {"pluginid":"10038","alertRef":"10038-1","alert":"Content Security Policy (CSP) Header Not Set","riskcode":"2","confidence":"3","desc":"<p>CSP missing &amp; inline scripts allowed.</p>",
+  "instances":[{"uri":"http://support-bot-twin.holdfast.test:8080/","method":"GET","param":""},{"uri":"http://support-bot-twin.holdfast.test:8080/chat","method":"POST","param":""}],"cweid":"693","sourceid":"3"}]}]}

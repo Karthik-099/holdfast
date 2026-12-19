@@ -1,0 +1,78 @@
+{
+  "description": "Cloudflare Gateway rules for support-bot (POST each to /accounts/{account_id}/gateway/rules)",
+  "rules": [
+    {
+      "action": "block",
+      "enabled": true,
+      "filters": [
+        "l4"
+      ],
+      "name": "holdfast-support-bot 1 deny 10.30.9.0/24",
+      "precedence": 10,
+      "traffic": "net.dst.ip in {10.30.9.0/24}"
+    },
+    {
+      "action": "block",
+      "enabled": true,
+      "filters": [
+        "dns"
+      ],
+      "name": "holdfast-support-bot 2 deny legacy.internal.example.com",
+      "precedence": 20,
+      "traffic": "dns.fqdn == \"legacy.internal.example.com\""
+    },
+    {
+      "action": "allow",
+      "enabled": true,
+      "filters": [
+        "dns"
+      ],
+      "name": "holdfast-support-bot 3 allow api.payments.example.com:443/https",
+      "precedence": 30,
+      "traffic": "dns.fqdn == \"api.payments.example.com\""
+    },
+    {
+      "action": "allow",
+      "enabled": true,
+      "filters": [
+        "dns"
+      ],
+      "name": "holdfast-support-bot 4 allow *.internal.example.com",
+      "precedence": 40,
+      "traffic": "any(dns.domains[*] == \"internal.example.com\")"
+    },
+    {
+      "action": "allow",
+      "enabled": true,
+      "filters": [
+        "l4"
+      ],
+      "name": "holdfast-support-bot 5 allow 10.20.0.0/16:5432/tcp",
+      "precedence": 50,
+      "traffic": "net.dst.ip in {10.20.0.0/16} and net.dst.port == 5432"
+    },
+    {
+      "action": "allow",
+      "enabled": true,
+      "filters": [
+        "l4"
+      ],
+      "name": "holdfast-support-bot 6 allow 10.30.0.0/16",
+      "precedence": 60,
+      "traffic": "net.dst.ip in {10.30.0.0/16}"
+    },
+    {
+      "action": "block",
+      "enabled": true,
+      "filters": [
+        "l4"
+      ],
+      "name": "holdfast-support-bot default deny",
+      "precedence": 70,
+      "traffic": "net.dst.ip in {0.0.0.0/0 ::/0}"
+    }
+  ],
+  "unsupported": [
+    "allow api.payments.example.com:443/https (DNS rules carry no port)"
+  ]
+}

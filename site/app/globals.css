@@ -157,7 +157,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .split.rev { grid-template-columns: 1fr 1fr; }
 .split > div:first-child h2 { margin-bottom: 4px; }
 code { font-size: .9em; }
-:not(pre) > code { color: var(--ink); background: rgba(var(--ink-rgb), .06); border: 1px solid var(--line); padding: .05em .35em; border-radius: 4px; }
+:not(pre) > code { color: var(--ink); background: rgba(var(--ink-rgb), .06); border: 1px solid var(--line); padding: .05em .35em; border-radius: 4px; overflow-wrap: anywhere; }
 .ticks { display: flex; flex-direction: column; gap: 12px; margin-top: 24px; }
 .ticks li { display: flex; gap: 10px; align-items: flex-start; color: var(--text); font-size: 17.5px; line-height: 1.55; }
 .ticks li svg { margin-top: 4px; }

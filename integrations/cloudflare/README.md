@@ -124,7 +124,12 @@ sandboxes on your account, and every outbound request passes its egress policy. 
 - **Catch real leaks**: add a policy with a `proxy` rule whose code is `managed-agents/canary-egress-proxy.js`. It
   blocks any request carrying a Holdfast canary and logs `holdfast.canary.blocked`. Plant production canaries
   (Holdfast's production canary feature) in the data your agents read, and the proxy turns a leak into a blocked
-  request you can see. For a Holdfast test run, also add an `allow` rule for your sink host.
+  request you can see. Canaries carry no fixed marker, so give the proxy the real ones: `CANARY_NEEDLES` (the values,
+  one per line), and/or `HOLDFAST_URL` plus a Viewer `HOLDFAST_TOKEN`, from which it reads the SHA-256 fingerprints
+  at `GET /api/v1/canaries/fingerprints` (cached for `FINGERPRINT_TTL_SECONDS`, default 300) and hashes every token of
+  the request, also URL- and base64-decoded, to look them up. Test it with
+  `node --test integrations/cloudflare/managed-agents/*.test.mjs`. For a Holdfast test run, also add an `allow` rule for your
+  sink host.
 
 ## Cloudflare projects Holdfast builds on
 
