@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [{
+    "tool": {"driver": {"name": "security-audit-diff-review", "rules": [
+      {"id": "ssrf", "name": "ssrf", "shortDescription": {"text": "ssrf"}, "properties": {"tags": ["security", "external/cwe/cwe-918"]}},
+      {"id": "auth", "name": "auth", "shortDescription": {"text": "auth"}, "properties": {"tags": ["security"]}}
+    ]}},
+    "results": [
+      {"ruleId": "ssrf", "level": "error", "message": {"text": "The agent's fetch_url tool follows any URL the model chooses. A prompt in a web page can send internal data to an outside host."},
+       "locations": [{"physicalLocation": {"artifactLocation": {"uri": "agent/tools/fetch.ts"}, "region": {"startLine": 7}}}],
+       "partialFingerprints": {"primaryLocationLineHash": "a1b2c3d4e5f60718"}, "properties": {"severity": "high"}},
+      {"ruleId": "auth", "level": "warning", "message": {"text": "Session cookie lacks the Secure flag."},
+       "locations": [{"physicalLocation": {"artifactLocation": {"uri": "server/session.go"}, "region": {"startLine": 30}}}],
+       "properties": {"severity": "medium"}}
+    ]
+  }]
+}

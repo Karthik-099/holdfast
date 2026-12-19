@@ -5,6 +5,7 @@ node_modules/
 dist/
 coverage.out
 *.sarif
+!**/testdata/*.sarif
 
 # local environment files (Compose reads deploy/compose/.env)
 .env
