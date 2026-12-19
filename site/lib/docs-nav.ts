@@ -3,7 +3,8 @@ export interface DocLink { slug: string; title: string; blurb: string }
 
 export const docGroups: { title: string; pages: DocLink[] }[] = [
   { title: 'Start', pages: [
-    { slug: 'getting-started', title: 'Getting started', blurb: 'Install the CLI, run the library, read the verdict.' },
+    { slug: 'getting-started', title: 'Getting started', blurb: 'Three paths: try it in a minute, Docker Compose, or Helm.' },
+    { slug: 'what-it-tests', title: 'What Holdfast tests', blurb: 'Attack classes, the scenarios behind them and where each is covered.' },
     { slug: 'cli', title: 'CLI', blurb: 'Every command, flag and exit code.' },
   ] },
   { title: 'Test agents', pages: [

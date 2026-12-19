@@ -69,15 +69,12 @@ const narrow = () => matchMedia('(max-width: 960px)').matches
 function Guide({ size = 40 }: { size?: number }) {
   return (
     <span className="tour-avatar" style={{ width: size, height: size }} aria-hidden="true">
-      <svg viewBox="0 0 64 64" width={size * 0.56} height={size * 0.56}>
-        <defs>
-          <linearGradient id="tgL" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stopColor="#c26bf7" /><stop offset="1" stopColor="#6d28d9" /></linearGradient>
-          <linearGradient id="tgR" x1=".6" y1="0" x2=".2" y2="1"><stop offset="0" stopColor="#38bdf8" /><stop offset="1" stopColor="#2563eb" /></linearGradient>
-          <linearGradient id="tgB" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#b04cf0" /><stop offset=".45" stopColor="#5b5ff2" /><stop offset="1" stopColor="#22d3ee" /></linearGradient>
-        </defs>
-        <path d="M24.5 4.5V60L8.2 50.3C6.2 49.1 5 47.6 5 45.2V19.3c0-2.4 1.2-3.9 3.2-5.1z" fill="url(#tgL)" />
-        <path d="M39.5 4.5l16.3 9.7c2 1.2 3.2 2.7 3.2 5.1v25.9c0 2.4-1.2 3.9-3.2 5.1L39.5 60z" fill="url(#tgR)" />
-        <path d="M10 36.6C24 30.6 38 24.2 53 18.3c3.6-1.4 6 .6 6 3.9v4.1c0 2-1.4 3.4-3.5 4C40 35 25 41.2 11 47.6c-3.5 1.5-6-.9-6-4.1v-3c0-1.9 1.6-3.1 5-3.9z" fill="url(#tgB)" stroke="#fff" strokeWidth="2.4" strokeLinejoin="round" />
+      <svg viewBox="0 0 64 64" width={size} height={size}>
+        <rect width="64" height="64" rx="14" fill="#15130f" />
+        <rect x="15" y="13" width="9" height="38" rx="2" fill="#fbf9f4" />
+        <rect x="40" y="13" width="9" height="38" rx="2" fill="#fbf9f4" />
+        <path d="M11.5 37.5 52.5 22v10L11.5 47.5z" fill="#f2c230" stroke="#15130f" strokeWidth="3" strokeLinejoin="round" />
+        <circle cx="52" cy="14" r="3.2" fill="#c2361d" />
       </svg>
     </span>
   )

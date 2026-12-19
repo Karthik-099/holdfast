@@ -176,10 +176,8 @@ a.ledger-row:hover { background: rgba(242, 194, 48, .14); }
 .ra-path code { font: .875em var(--mono); }
 
 /* ---------- how we ship it ---------- */
-.ship { margin: 0; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 40px; align-items: start; }
-.ship-img { background: var(--paper); border: 1px solid var(--line-2); border-radius: 6px; padding: 20px; overflow-x: auto; }
-.ship-img img { display: block; width: 100%; min-width: 560px; height: auto; }
-.ship figcaption ul { border-top: 2px solid var(--ink); }
+.ship { margin: 0; display: grid; gap: 36px; }
+.ship figcaption ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); column-gap: 32px; border-top: 2px solid var(--ink); }
 .ship figcaption li { padding: 11px 0 11px 26px; border-bottom: 1px solid var(--line-2); position: relative; color: var(--text); }
 .ship figcaption li::before { content: ''; position: absolute; left: 2px; top: 1.05em; width: 10px; height: 6px; border-left: 2px solid var(--green); border-bottom: 2px solid var(--green); transform: rotate(-45deg); }
 .ship figcaption .text-link { display: inline-block; margin-top: 18px; }
@@ -187,7 +185,7 @@ a.ledger-row:hover { background: rgba(242, 194, 48, .14); }
 /* ---------- Cloudflare strip (names only) ---------- */
 
 @media (max-width: 1000px) {
-  .ra, .ship { grid-template-columns: 1fr; }
+  .ra { grid-template-columns: 1fr; }
 }
 .ra .code pre { padding-right: 84px; }
 @media (max-width: 720px) { .ra .code pre { padding: 56px 18px 20px; } }

@@ -1,0 +1,342 @@
+[
+ {
+  "t": "Continuous integration",
+  "when": "every push and pull request",
+  "start": 0,
+  "items": [
+   {
+    "t": "Commit",
+    "d": "Every action pinned to a commit SHA.",
+    "tools": [
+     [
+      "GitHub",
+      "github.svg"
+     ],
+     [
+      "GitHub Actions",
+      "github-actions.svg"
+     ]
+    ],
+    "job": "ci.yml › on: push, pull_request"
+   },
+   {
+    "t": "Secret scan",
+    "d": "Every commit in the history.",
+    "tools": [
+     [
+      "gitleaks"
+     ]
+    ],
+    "job": "security.yml › gitleaks"
+   },
+   {
+    "t": "Lint & SAST",
+    "d": "Style, security rules, data flow.",
+    "tools": [
+     [
+      "golangci-lint"
+     ],
+     [
+      "gosec"
+     ],
+     [
+      "CodeQL"
+     ]
+    ],
+    "job": "ci.yml › lint · security.yml › codeql"
+   },
+   {
+    "t": "Test & build",
+    "d": "Race tests on real Postgres; console, site, SDKs.",
+    "tools": [
+     [
+      "Go",
+      "go.svg"
+     ],
+     [
+      "PostgreSQL",
+      "postgresql.svg"
+     ],
+     [
+      "Node.js",
+      "nodejs.svg"
+     ]
+    ],
+    "job": "ci.yml › test, modules, web, packages"
+   },
+   {
+    "t": "Code quality",
+    "d": "Quality gate on new code and coverage.",
+    "tools": [
+     [
+      "SonarQube Cloud",
+      "sonarqube-cloud.svg"
+     ]
+    ],
+    "job": "ci.yml › sonar"
+   },
+   {
+    "t": "Dependencies",
+    "d": "CVEs, licence gate, CycloneDX SBOM.",
+    "tools": [
+     [
+      "govulncheck",
+      "go.svg"
+     ],
+     [
+      "Trivy",
+      "trivy.svg"
+     ]
+    ],
+    "job": "ci.yml › dependencies · security.yml › trivy-fs"
+   },
+   {
+    "t": "Image scan",
+    "d": "Fixable HIGH or CRITICAL fails the build.",
+    "tools": [
+     [
+      "Docker",
+      "docker.svg"
+     ],
+     [
+      "Trivy",
+      "trivy.svg"
+     ]
+    ],
+    "job": "ci.yml › image · security.yml › trivy-image"
+   },
+   {
+    "gate": "CI passed: required check",
+    "job": "ci.yml › ci-passed"
+   }
+  ]
+ },
+ {
+  "t": "Performance & e2e",
+  "when": "pull requests and nightly",
+  "start": 0,
+  "items": [
+   {
+    "t": "Load test",
+    "d": "p95 under 250 ms, errors under 1%.",
+    "tools": [
+     [
+      "Go",
+      "go.svg"
+     ],
+     [
+      "PostgreSQL",
+      "postgresql.svg"
+     ]
+    ],
+    "job": "load.yml › load (test/load)"
+   },
+   {
+    "t": "Rate-limit proof",
+    "d": "A burst of bad sign-ins must get 429.",
+    "tools": [
+     [
+      "Go",
+      "go.svg"
+     ]
+    ],
+    "job": "load.yml › load (test/load)"
+   },
+   {
+    "t": "Policy tests",
+    "d": "Admission policies tested offline.",
+    "tools": [
+     [
+      "Kyverno",
+      "kyverno.png"
+     ]
+    ],
+    "job": "e2e.yml › kyverno-cli"
+   },
+   {
+    "t": "kind e2e",
+    "d": "Charts, gate webhook, operator, Gatekeeper.",
+    "tools": [
+     [
+      "kind",
+      "kind.svg"
+     ],
+     [
+      "Helm",
+      "helm.svg"
+     ],
+     [
+      "OPA Gatekeeper",
+      "opa.png"
+     ]
+    ],
+    "job": "e2e.yml › kind"
+   },
+   {
+    "t": "Posture",
+    "d": "Repository security score, weekly.",
+    "tools": [
+     [
+      "OpenSSF Scorecard"
+     ]
+    ],
+    "job": "scorecard.yml › analysis"
+   }
+  ]
+ },
+ {
+  "t": "Publish image",
+  "when": "green main and release tags",
+  "start": 8,
+  "items": [
+   {
+    "t": "Build by digest",
+    "d": "amd64 and arm64, pushed with no tag.",
+    "tools": [
+     [
+      "Docker",
+      "docker.svg"
+     ]
+    ],
+    "job": "image-publish.yml › publish"
+   },
+   {
+    "t": "Trivy gate",
+    "d": "A fixable HIGH or CRITICAL stops here.",
+    "tools": [
+     [
+      "Trivy",
+      "trivy.svg"
+     ]
+    ],
+    "job": "image-publish.yml › publish"
+   },
+   {
+    "t": "Sign",
+    "d": "Keyless signature, logged in Rekor.",
+    "tools": [
+     [
+      "cosign",
+      "sigstore-mark.svg"
+     ]
+    ],
+    "job": "image-publish.yml › publish"
+   },
+   {
+    "t": "Attest",
+    "d": "SLSA provenance and SBOM.",
+    "tools": [
+     [
+      "GitHub",
+      "github.svg"
+     ],
+     [
+      "SLSA"
+     ]
+    ],
+    "job": "image-publish.yml › publish"
+   },
+   {
+    "gate": "No tag moves until scanned, signed and attested",
+    "job": "image-publish.yml › publish"
+   },
+   {
+    "t": "Tag",
+    "d": "GHCR, plus Docker Hub when configured.",
+    "tools": [
+     [
+      "GitHub",
+      "github.svg"
+     ],
+     [
+      "Docker",
+      "docker.svg"
+     ]
+    ],
+    "job": "image-publish.yml › publish"
+   }
+  ]
+ },
+ {
+  "t": "Release",
+  "when": "a v* tag",
+  "start": 14,
+  "items": [
+   {
+    "t": "Verify tag",
+    "d": "Semver, vet, tests, govulncheck.",
+    "tools": [
+     [
+      "Go",
+      "go.svg"
+     ]
+    ],
+    "job": "release.yml › verify"
+   },
+   {
+    "t": "Binaries",
+    "d": "Reproducible CLI, server, runner, provider, .vsix.",
+    "tools": [
+     [
+      "Go",
+      "go.svg"
+     ],
+     [
+      "Terraform",
+      "terraform.svg"
+     ],
+     [
+      "VS Code",
+      "vscode.svg"
+     ]
+    ],
+    "job": "release.yml › binaries, vsix"
+   },
+   {
+    "t": "Checksums & SBOM",
+    "d": "Signed checksums, SPDX and CycloneDX.",
+    "tools": [
+     [
+      "cosign",
+      "sigstore-mark.svg"
+     ],
+     [
+      "GitHub",
+      "github.svg"
+     ]
+    ],
+    "job": "release.yml › publish"
+   },
+   {
+    "t": "Helm charts",
+    "d": "Pushed to GHCR as OCI, then signed.",
+    "tools": [
+     [
+      "Helm",
+      "helm.svg"
+     ],
+     [
+      "cosign",
+      "sigstore-mark.svg"
+     ]
+    ],
+    "job": "release.yml › charts"
+   },
+   {
+    "t": "Marketplaces",
+    "d": "VS Code Marketplace and Open VSX.",
+    "tools": [
+     [
+      "VS Code",
+      "vscode.svg"
+     ],
+     [
+      "Open VSX",
+      "open-vsx.svg"
+     ]
+    ],
+    "job": "release.yml › marketplace"
+   }
+  ]
+ }
+]

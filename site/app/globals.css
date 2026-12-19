@@ -766,7 +766,10 @@ pre { max-width: 100%; }
 .contact .eyebrow { margin-bottom: 14px; }
 .contact h2 { font-size: clamp(40px, 5.4vw, 72px); line-height: 1; }
 .contact h2 em { font-style: normal; background: linear-gradient(transparent 62%, rgba(242, 194, 48, .6) 62%, rgba(242, 194, 48, .6) 92%, transparent 92%); }
-.contact-copy > p:last-child { margin-top: 18px; font-size: clamp(17px, 1.5vw, 19px); color: var(--muted); max-width: 30em; }
+.contact-copy > p:not(.eyebrow) { margin-top: 18px; font-size: clamp(17px, 1.5vw, 19px); color: var(--text); max-width: 34em; }
+.contact-copy > p b { color: var(--ink); }
+.contact-copy > .contact-note { display: inline-flex; align-items: center; gap: 10px; margin-top: 14px; font: 600 14px var(--mono); color: var(--ink); }
+.contact-note::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #1f9d55; box-shadow: 0 0 0 4px rgba(31, 157, 85, .18); }
 .contact-act { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .contact-mail { display: flex; align-items: stretch; border: 1px solid var(--ink); border-radius: var(--r-lg); background: var(--paper); overflow: hidden; transition: box-shadow .2s var(--ease), transform .2s var(--ease); }
 .contact-mail:hover, .contact-mail:focus-within { box-shadow: 4px 4px 0 var(--canary); transform: translate(-2px, -2px); }

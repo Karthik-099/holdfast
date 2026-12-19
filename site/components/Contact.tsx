@@ -22,11 +22,12 @@ export default function Contact() {
       <div className="contact-copy">
         <p className="eyebrow">Reach out</p>
         <h2 id="contact-h">Let&rsquo;s build <em>together</em>.</h2>
-        <p>Questions, feedback or collaboration ideas? I&rsquo;d love to hear from you.</p>
+        <p>I built Holdfast end to end: the Go control plane, the attack engine, Kubernetes and cloud integrations, CI/CD and this site. If your team ships AI agents, platform or security infrastructure, I&rsquo;d love to talk about <b>roles and opportunities</b>, collaborations, or feedback on Holdfast.</p>
+        <p className="contact-note">Open to full-time roles in platform, DevOps and AI security engineering. I usually reply within a day.</p>
       </div>
       <div className="contact-act">
         <div className="contact-mail">
-          <a href={`mailto:${email}?subject=Holdfast`}>
+          <a href={`mailto:${email}?subject=${encodeURIComponent('Opportunity / Holdfast')}`}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6" /></svg>
             <span>{email}</span>
           </a>

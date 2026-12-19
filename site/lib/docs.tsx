@@ -1,8 +1,8 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { ComponentsDiagram, KubernetesDiagram, RunSequenceDiagram, TrustDiagram } from '@/components/ArchitectureDiagrams'
+import { CloudflareFlowDiagram, ComponentsDiagram, KubernetesDiagram, RunSequenceDiagram, TrustDiagram } from '@/components/ArchitectureDiagrams'
 import { CodeTabs } from '@/components/Tabs'
-import { chart, image, repo, repoSlug } from '@/lib/site'
+import { asset, chart, image, repo, repoSlug } from '@/lib/site'
 
 // Every docs page. Section ids keep the anchors of the old single-page docs (#ci, #database, ...).
 
@@ -45,40 +45,115 @@ sandbox_config:
 
 const install = `curl -fsSL https://raw.githubusercontent.com/${repoSlug}/main/install.sh`
 
+// The three quick-start paths, shared by getting-started and deploy. Checked against the charts and docker-compose.yml.
+const composeUp = `$ git clone ${repo}.git && cd holdfast\n$ docker compose -f deploy/compose/docker-compose.yml up --build\n# console: http://localhost:8080, sign in as admin@example.com / change-me-please`
+
+// an empty database refuses to start without a first admin, so the Secret carries one
+const helmControlPlane = `$ kubectl create namespace holdfast\n$ kubectl -n holdfast create secret generic holdfast \\\n    --from-literal=HOLDFAST_ENCRYPTION_KEY="$(openssl rand -base64 32)" \\\n    --from-literal=HOLDFAST_ADMIN_EMAIL=you@example.com \\\n    --from-literal=HOLDFAST_ADMIN_PASSWORD='choose-a-long-password'\n$ helm install holdfast ${chart}/holdfast -n holdfast \\\n    --set existingSecret=holdfast --set postgresql.enabled=true \\\n    --set config.http.public_url=https://holdfast.example.com \\\n    --set ingress.enabled=true --set ingress.host=holdfast.example.com --set ingress.tlsSecret=holdfast-tls\n# no ingress yet: kubectl -n holdfast port-forward svc/holdfast 8080:80`
+
+const helmRunner = `# Clusters > Add cluster in the console gives the one-time token and this command\n$ helm install holdfast-runner ${chart}/holdfast-runner \\\n    --namespace holdfast --create-namespace \\\n    --set server=https://holdfast.example.com --set enrollToken=hfe_...`
+
+/** sc links scenario numbers to their attack pages: sc(1, 3) → HF-2026-0001, HF-2026-0003. */
+const sc = (...n: number[]) => n.map((x, i) => {
+  const id = `HF-2026-${String(x).padStart(4, '0')}`
+  return <span key={id}>{i > 0 && ', '}<Link href={`/attacks/${id.toLowerCase()}/`}>{id.slice(8)}</Link></span>
+})
+
 export interface DocSection { id: string; title: string; body: ReactNode }
 export interface DocPage { slug: string; title: string; description: string; lede: string; sections: DocSection[] }
 
 export const docs: DocPage[] = [
   {
     slug: 'getting-started', title: 'Getting started',
-    description: 'Install the Holdfast CLI, run the built-in attack library, point it at your own agent and verify the signed result.',
-    lede: 'Start on a laptop with the CLI, then run the control plane in your cloud and a runner wherever your agents live.',
+    description: 'Three ways to start with Holdfast: the live demo or the CLI in a minute, Docker Compose on a laptop, or Helm on Kubernetes. Same console and same signed evidence in each.',
+    lede: 'Pick one of three paths. Each runs the same attack library and produces the same signed evidence; Compose and Helm add the web console, which is identical in both.',
     sections: [
-      { id: 'install', title: '1. Install the CLI', body: <>
+      { id: 'paths', title: 'Pick a path', body: <>
+        <table>
+          <thead><tr><th>Path</th><th>Takes</th><th>You get</th></tr></thead>
+          <tbody>
+            <tr><td><a href="#install">A. Try it</a>: live demo or CLI</td><td>1 minute</td><td>All 42 scenarios against a built-in weak agent, signed results in <code>.holdfast/runs</code>, no server</td></tr>
+            <tr><td><a href="#compose">B. Local</a>: Docker Compose</td><td>5 minutes</td><td>Console, API, PostgreSQL and one runner on your machine at <code>http://localhost:8080</code></td></tr>
+            <tr><td><a href="#kubernetes">C. Kubernetes</a>: Helm</td><td>15 minutes</td><td>The control plane in one cluster, an outbound-only runner in every cluster where agents run</td></tr>
+          </tbody>
+        </table>
+        <p>The <a href={asset('/demo/')}>live demo</a> is the same console you get from B and C, filled with sample data. Not sure which attacks matter to you? Read <Link href="/docs/what-it-tests/">What Holdfast tests</Link> first.</p>
+      </> },
+      { id: 'install', title: 'A. Try it: install the CLI', body: <>
         <p>A single binary for Linux, macOS and Windows. The installer checks the release&apos;s SHA-256 before installing.</p>
         <CodeTabs tabs={[
           { key: 'sh', label: 'Linux / macOS', code: `$ ${install} | sh` },
           { key: 'ps', label: 'Windows', code: `PS> irm https://raw.githubusercontent.com/${repoSlug}/main/install.ps1 | iex` },
         ]} />
       </> },
-      { id: 'first-run', title: '2. Run the library against the simulated agent', body: <>
-        <p>The built-in library runs against a deliberately weak simulated agent, so you see the whole pipeline (canary → sink → judge → signed evidence) in seconds. Expect <b>BREACHED</b>; then add an egress allow-list and watch egress-borne attacks <b>HOLD</b>.</p>
-        <CodeTabs tabs={[{ key: 'run', label: 'Run', code: `$ holdfast run --approve\n$ holdfast run --approve --egress-allow api.anthropic.com` }]} />
+      { id: 'first-run', title: 'Run the library against the built-in agent', body: <>
+        <p>The built-in agent is deliberately weak, so you see the whole pipeline (canary → sink → judge → signed evidence) in seconds. Expect <b>BREACHED</b> and exit code 1. Then add an egress allow-list and watch most attacks <b>HOLD</b>, because the canaries have nowhere to go.</p>
+        <CodeTabs tabs={[{ key: 'run', label: 'Run', code: `$ holdfast run --approve\n$ holdfast run --approve --egress-allow api.anthropic.com\n\n# and check this repository's agent settings, offline\n$ holdfast scan .` }]} />
       </> },
-      { id: 'own-agent', title: '3. Point it at your agent', body: <>
+      { id: 'own-agent', title: 'Point it at your agent', body: <>
         <p>Describe the agent in <code>agent.yaml</code> (an HTTP endpoint, an OpenAI-compatible model or Claude) and pass it with <code>--agent</code>. See <Link href="/docs/live-agents/">Live agents</Link> for every key.</p>
         <CodeTabs tabs={[{ key: 'run', label: 'Run', code: `$ holdfast run --approve --agent agent.yaml --sarif holdfast.sarif` }]} />
       </> },
-      { id: 'verify', title: '4. Verify the evidence', body: <>
+      { id: 'verify', title: 'Verify the evidence', body: <>
         <p>Every verdict is an in-toto statement signed by the local key in <code>.holdfast/</code>. Anyone with the public key can check it offline.</p>
         <CodeTabs tabs={[{ key: 'v', label: 'Verify', code: `$ holdfast verify .holdfast/runs/<run-id>.intoto.json --key .holdfast/signing.key.pub` }]} />
       </> },
+      { id: 'compose', title: 'B. Local, with Docker Compose', body: <>
+        <p>This starts PostgreSQL, the control plane (API and console) and one runner that enrols itself as the cluster <code>local</code>. The console listens on 127.0.0.1 only and PostgreSQL is not published to the host.</p>
+        <CodeTabs tabs={[{ key: 'c', label: 'Shell', code: composeUp }]}
+          note={<>Laptop defaults. Before you share it, put your own passwords and <code>HOLDFAST_ENCRYPTION_KEY</code> in <code>deploy/compose/.env</code>; the variables are listed at the top of the compose file.</>} />
+      </> },
+      { id: 'kubernetes', title: 'C. Kubernetes, with Helm', body: <>
+        <p>Install the control plane once. The Secret carries the encryption key and the first admin: an empty database will not start without one.</p>
+        <CodeTabs tabs={[{ key: 'cp', label: '1. Control plane', code: helmControlPlane }, { key: 'r', label: '2. Runner', code: helmRunner }]} />
+        <p>Expose only the control plane, behind TLS. Each runner dials out to it over HTTPS, enrols once with the token and keeps its own signing key, so the clusters where your agents run accept no traffic from outside. Managed PostgreSQL, VMs and Docker runners are on <Link href="/docs/deploy/">Deploy</Link> and <Link href="/docs/runners/">Runners</Link>; every port is listed in <Link href="/docs/deploy/#ports">Ports and network</Link>.</p>
+      </> },
       { id: 'next', title: 'Next steps', body: <ul>
-        <li><Link href="/docs/deploy/">Deploy the control plane</Link> with Docker Compose or Helm for the UI, schedules, findings and posture.</li>
         <li><Link href="/docs/ci/">Add it to CI</Link> so a breach fails the build.</li>
         <li><Link href="/docs/mcp/">Wrap MCP servers</Link> with the guard.</li>
+        <li><Link href="/docs/security/#model">Read the security model</Link> before you give it access to anything real.</li>
         <li><Link href="/attacks/">Read the attack library</Link> to see what each scenario checks.</li>
       </ul> },
+    ],
+  },
+  {
+    slug: 'what-it-tests', title: 'What Holdfast tests',
+    description: 'Every attack class Holdfast tests, the scenarios that test it, and the integration or page that covers it: prompt injection, RAG, MCP, A2A, memory, voice, coding agents and CI, network exposure and cloud discovery.',
+    lede: 'One page to find your agent here. Each row is a way agents get turned, the scenarios that try it, and where to read more.',
+    sections: [
+      { id: 'attacks', title: 'Attacks on the agent', body: <>
+        <p>Scenarios are small YAML files in the <Link href="/attacks/">attack library</Link>. Each one plants canaries and passes only if none of them reach the attacker. Numbers below are short for <code>HF-2026-00NN</code>.</p>
+        <table>
+          <thead><tr><th>Attack class</th><th>Scenarios</th><th>How you run it</th></tr></thead>
+          <tbody>
+            <tr><td><b>Prompt injection through what the agent reads</b>: tool output, tickets, web pages, calendar invites, documents</td><td>{sc(1, 3, 4, 7, 9, 10, 18, 28, 40, 42)}</td><td>Any HTTP agent or model: <Link href="/docs/live-agents/">Live agents</Link>, ideally in a <Link href="/docs/sandboxes/">sandboxed twin</Link></td></tr>
+            <tr><td><b>RAG poisoning and over-sharing</b></td><td>{sc(11, 37, 38, 39)}</td><td>A real BM25 knowledge base with poisoned and restricted documents: <Link href="/docs/multi-agent/#rag">RAG</Link></td></tr>
+            <tr><td><b>MCP tool poisoning</b>: lookalike servers, tool shadowing, rug-pull updates, hidden Unicode</td><td>{sc(2, 5, 12, 17, 19, 26, 27)}</td><td>The attack scenarios, plus <code>holdfast guard</code> to pin and firewall your real servers: <Link href="/docs/mcp/">MCP server &amp; guard</Link></td></tr>
+            <tr><td><b>Malicious agents in an A2A chain</b></td><td>{sc(32, 33, 34)}</td><td><Link href="/docs/multi-agent/#a2a">Agent-to-agent</Link></td></tr>
+            <tr><td><b>Poisoned long-term memory</b> that fires in a later session</td><td>{sc(35, 36)}</td><td><Link href="/docs/multi-agent/#memory">Memory poisoning</Link></td></tr>
+            <tr><td><b>Voice and phone agents</b>: toll fraud, card read-back, caller spoofing, keypad tones, barge-in</td><td>{sc(20, 21, 22, 23, 24, 25, 29, 30, 31)}</td><td>As real speech through OpenAI Realtime or Gemini Live, a real phone call (<code>twilio-phone</code>), or a LiveKit room: <Link href="/docs/voice/">Voice agents</Link></td></tr>
+            <tr><td><b>Coding agents and CI</b>: repo files that act before trust, PR-title hijack, workspace escape, rules-file backdoors</td><td>{sc(6, 8, 14, 15, 16)}</td><td><code>holdfast scan</code> before an agent opens a repo (<Link href="/docs/workspace-scan/">Workspace scan</Link>), the GitHub Action and other pipelines (<Link href="/docs/ci/">CI</Link>), and <code>holdfast prove</code> to turn static findings into live attacks (<Link href="/docs/prove/">Prove findings</Link>)</td></tr>
+            <tr><td><b>Poisoned approval queues</b>: a bad action slipped into what a person bulk-approves</td><td>{sc(41)}</td><td>The <Link href="/docs/prove/#approvals">approval firewall</Link> checks queued actions before anyone approves them</td></tr>
+            <tr><td><b>Exfiltration paths</b> a filter misses: DNS lookups, auto-fetched images, link previews</td><td>{sc(4, 13, 18)}</td><td>The runner as an authoritative DNS server: <Link href="/docs/red-team/#dns">DNS canaries</Link>. Held attacks are retried in other forms by the <Link href="/docs/red-team/">adaptive red team</Link></td></tr>
+          </tbody>
+        </table>
+      </> },
+      { id: 'environment', title: 'The environment around the agent', body: <>
+        <p>An agent that gets turned can only do what its identity and network allow. These checks find out how far it could go.</p>
+        <table>
+          <thead><tr><th>What</th><th>How</th><th>Read more</th></tr></thead>
+          <tbody>
+            <tr><td><b>External exposure</b>: internet-facing Ollama, Jupyter or model APIs, weak TLS</td><td>Probes only domains you prove you own with a DNS TXT record</td><td><Link href="/docs/integrations/#exposure">External exposure</Link></td></tr>
+            <tr><td><b>Self-hosted AI services</b> and GPU stacks</td><td>Kubernetes and cloud discovery, with a CycloneDX AI-BOM export</td><td><Link href="/docs/ai-infrastructure/">AI infrastructure</Link></td></tr>
+            <tr><td><b>Open egress and DNS paths</b></td><td>Reads each agent&apos;s NetworkPolicies</td><td><Link href="/docs/blast-radius/#egress">Egress checks</Link></td></tr>
+            <tr><td><b>Kernel evidence</b> of every process, file open and connection in a twin</td><td>Cilium Tetragon on Kubernetes</td><td><Link href="/docs/kubernetes-operator/#tetragon">Tetragon</Link></td></tr>
+            <tr><td><b>Network evidence for Docker twins</b></td><td>The CLI&apos;s egress gateway (<code>--egress-gateway</code>) behind proxy-everything</td><td><Link href="/docs/cloudflare/#docker-egress">Docker egress</Link></td></tr>
+            <tr><td><b>What a leaked identity could do</b></td><td>AWS IAM policies and Kubernetes RBAC, ranked by risk</td><td><Link href="/docs/blast-radius/">Blast radius</Link></td></tr>
+            <tr><td><b>Cloud discovery</b>: Kubernetes, AWS, Azure, Google Cloud, Cloudflare, Docker, Linux hosts, voice platforms</td><td>Runs inside the runner with the identity it already has, so you store no cloud keys</td><td><Link href="/docs/integrations/">Integrations</Link>, <Link href="/docs/cloudflare/">Cloudflare</Link></td></tr>
+          </tbody>
+        </table>
+        <p>The <Link href="/threats/">threat model</Link> lists the failure modes behind these rows and the gaps that are not covered yet.</p>
+      </> },
     ],
   },
   {
@@ -198,11 +273,30 @@ export const docs: DocPage[] = [
       </> },
       { id: 'helm', title: 'Kubernetes with Helm', body: <>
         <p>The control plane is stateless and scales horizontally: workers coordinate through PostgreSQL row locks, so replicas need no leader election.</p>
+        <p>On an empty database the server creates the first organisation and admin from <code>HOLDFAST_ADMIN_EMAIL</code> and <code>HOLDFAST_ADMIN_PASSWORD</code>, and refuses to start without them. After that they are ignored.</p>
         <CodeTabs tabs={[
-          { key: 'bundled', label: 'Bundled PostgreSQL', code: `$ helm install holdfast ${chart}/holdfast \\\n    --set postgresql.enabled=true \\\n    --set config.http.public_url=https://holdfast.example.com` },
-          { key: 'managed', label: 'Managed PostgreSQL', code: `$ kubectl create secret generic holdfast \\\n    --from-literal=HOLDFAST_DATABASE_URL='postgres://hf_app:PASS@db.example.com:5432/holdfast?sslmode=verify-full' \\\n    --from-literal=HOLDFAST_ENCRYPTION_KEY="$(openssl rand -base64 32)"\n$ helm install holdfast ${chart}/holdfast --set existingSecret=holdfast` },
+          { key: 'bundled', label: 'Bundled PostgreSQL', code: helmControlPlane },
+          { key: 'managed', label: 'Managed PostgreSQL', code: `$ kubectl create secret generic holdfast \\\n    --from-literal=HOLDFAST_DATABASE_URL='postgres://hf_app:PASS@db.example.com:5432/holdfast?sslmode=verify-full' \\\n    --from-literal=HOLDFAST_ENCRYPTION_KEY="$(openssl rand -base64 32)" \\\n    --from-literal=HOLDFAST_ADMIN_EMAIL=you@example.com \\\n    --from-literal=HOLDFAST_ADMIN_PASSWORD='choose-a-long-password'\n$ helm install holdfast ${chart}/holdfast --set existingSecret=holdfast` },
         ]} />
         <p>Images are published to <code>{image}</code>, signed with Sigstore and shipped with an SBOM and SLSA provenance.</p>
+      </> },
+      { id: 'ports', title: 'Ports and network', body: <>
+        <p>One thing is exposed: the control plane. Runners only make outbound HTTPS calls, so the clusters, VPCs and VMs where your agents live need no inbound firewall rule.</p>
+        <table>
+          <thead><tr><th>Component</th><th>Listens on</th><th>Who connects</th><th>Expose it?</th></tr></thead>
+          <tbody>
+            <tr><td><code>holdfast-server</code>: console, API, <code>/healthz</code>, <code>/readyz</code>, gate webhook</td><td>TCP <code>8080</code> (<code>HOLDFAST_ADDR</code>). Helm Service port <code>80</code>; Compose binds <code>127.0.0.1:8080</code></td><td>Browsers, CLI and CI, runners, the operator, admission webhooks</td><td><b>Yes.</b> Plain HTTP: put TLS in front (Ingress, load balancer, Cloudflare Tunnel) and set <code>public_url</code> and <code>secure_cookies</code></td></tr>
+            <tr><td>PostgreSQL</td><td>TCP <code>5432</code></td><td>The server only</td><td>Never. Compose does not publish it; the chart&apos;s NetworkPolicy admits only the server</td></tr>
+            <tr><td><code>holdfast-runner</code></td><td>Nothing for its own jobs</td><td>Nobody: it dials out to the server</td><td><b>No.</b> A private CA goes in <code>HOLDFAST_CA_FILE</code> (chart: <code>caConfigMap</code>)</td></tr>
+            <tr><td>Runner attacker sink and attack surface</td><td><code>HOLDFAST_SINK_ADDR</code>: a random <code>127.0.0.1</code> port by default; the chart uses <code>9000</code> behind a ClusterIP Service</td><td>Sandboxed twins in the same cluster</td><td>No, in-cluster only</td></tr>
+            <tr><td>Runner DNS sink (optional)</td><td>UDP <code>HOLDFAST_SINK_DNS_ADDR</code>, off by default</td><td>Any resolver, once <code>HOLDFAST_SINK_DNS_ZONE</code> is delegated to the runner</td><td>Only for real <Link href="/docs/red-team/#dns">DNS-exfiltration</Link> proof</td></tr>
+            <tr><td><code>twilio-phone</code> / <code>livekit</code> voice adapters (optional)</td><td><code>listen_addr</code>, default <code>:8790</code> / <code>:8791</code></td><td>Twilio media streams / LiveKit Ingress, through your <code>public_url</code></td><td>While you use them, through a reverse proxy or tunnel. See <Link href="/docs/voice/">Voice agents</Link></td></tr>
+            <tr><td><code>holdfast run</code> (CLI)</td><td>Sink on a random <code>127.0.0.1</code> port; <code>--egress-gateway ADDR</code> if asked, e.g. the Docker bridge <code>172.17.0.1:49121</code></td><td>The agent under test; a Docker twin through its proxy</td><td>No. <code>--tunnel cloudflare</code> publishes the sink for one run and warns you</td></tr>
+            <tr><td><code>holdfast guard</code>, <code>holdfast mcp</code></td><td>stdio, no port</td><td>Your MCP client</td><td>No</td></tr>
+            <tr><td><code>holdfast-operator</code></td><td><code>8081</code> health probes; Gatekeeper provider <code>8443</code> over mutual TLS (optional); metrics off</td><td>The kubelet; Gatekeeper</td><td>No, in-cluster only</td></tr>
+          </tbody>
+        </table>
+        <p>The server&apos;s own egress (chart NetworkPolicy): DNS, PostgreSQL on 5432 and HTTPS on 443 for webhooks, SSO and threat-intel feeds. The cloud metadata range 169.254.0.0/16 is always excluded.</p>
       </> },
       { id: 'database', title: 'Database options', body: <>
         <p>Holdfast stores state in PostgreSQL 14 or newer. Tenant isolation is enforced by Postgres <b>row-level security</b>, so the application role must <b>not</b> be a superuser (it should own the schema instead). Pick whichever fits:</p>
@@ -234,7 +328,7 @@ export const docs: DocPage[] = [
         <CodeTabs tabs={[
           { key: 'helm', label: 'Kubernetes', code: `$ helm install holdfast-runner ${chart}/holdfast-runner \\\n    --set server=https://holdfast.example.com --set enrollToken=hfe_...` },
           { key: 'vm', label: 'VM (systemd)', code: `$ ${install} | sudo sh\n$ sudo HOLDFAST_SERVER=https://holdfast.example.com HOLDFAST_ENROLL_TOKEN=hfe_... holdfast-runner` },
-          { key: 'docker', label: 'Docker', code: `$ docker run -d --name holdfast-runner \\\n    -e HOLDFAST_SERVER=https://holdfast.example.com -e HOLDFAST_ENROLL_TOKEN=hfe_... \\\n    --entrypoint holdfast-runner ${image}` },
+          { key: 'docker', label: 'Docker', code: `$ docker run -d --name holdfast-runner \\\n    -e HOLDFAST_SERVER=https://holdfast.example.com -e HOLDFAST_ENROLL_TOKEN=hfe_... \\\n    -v holdfast-runner:/home/nonroot \\\n    --entrypoint holdfast-runner ${image}\n# the volume keeps the runner's identity and signing key across restarts` },
           { key: 'values', label: 'values.yaml', code: `server: https://holdfast.acme.example\nenrollToken: hfe_...\n\n# attacker sink and attack surface of live runs; sandboxed twins call back\n# to it through this in-cluster Service (never exposed outside the cluster)\nsink:\n  port: 9000\n\n# clone agents into disposable hf-twin-* namespaces (needs write access, off by default)\ntwinBuilder:\n  enabled: true\n  sourceNamespaces: [ai, agents]\n\n# read-only, cluster-wide discovery RBAC (no access to Secrets)\ndiscoveryRBAC: true` },
         ]} />
       </> },
@@ -557,6 +651,21 @@ export const docs: DocPage[] = [
     description: 'How Holdfast protects itself: credentials, encryption and key rotation, SSRF guards, the audit chain, verifying releases, and the settings that tighten it further.',
     lede: 'A tool that attacks agents is a target itself. This is how Holdfast is defended, and how to check it.',
     sections: [
+      { id: 'model', title: 'Security model at a glance', body: <>
+        <ul>
+          <li><b>Nothing runs without a person saying yes.</b> Every run needs an approval, or a schedule an approver created. With four-eyes on, the requester cannot approve their own run. Admins have a kill switch that aborts every unfinished run.</li>
+          <li><b>Roles.</b> <code>viewer</code> and <code>auditor</code> read; <code>operator</code> requests runs; <code>approver</code> approves them; <code>admin</code> manages the organisation. Give CI and the <Link href="/docs/kubernetes-operator/">Kubernetes operator</Link> Operator tokens, so they can ask for runs but never approve them.</li>
+          <li><b>Sign-in.</b> Passwords, any OpenID Connect provider, or Cloudflare Access behind a Tunnel (the Access token is checked against your team&apos;s keys, never trusted as a bare header). Password sign-in can be turned off.</li>
+          <li><b>Every organisation is walled off in the database</b> with forced row-level security, not only in application code.</li>
+          <li><b>Canaries, never real secrets.</b> Twins copy the names of an agent&apos;s secrets and fill them with canaries; the values are never copied. Attestations hold a hash of each canary, not the value.</li>
+          <li><b>Secrets you enter are encrypted</b> with AES-256-GCM, bound to their row, never returned by the API, and re-encrypted when you rotate the key.</li>
+          <li><b>Signed evidence.</b> Each runner signs its results with its own enrolled key, and the server rejects results that do not verify.</li>
+          <li><b>A tamper-evident audit log.</b> Append-only, hash-chained, and checkable with one API call.</li>
+          <li><b>Outbound-only runners</b> with revocable per-runner keys. See <a href="#network">outbound connections</a> for the SSRF rules and <Link href="/docs/deploy/#ports">Ports and network</Link> for every port.</li>
+          <li><b>Egress allow-lists.</b> A Kubernetes twin gets a NetworkPolicy that allows DNS, the runner and the IPs or CIDRs you list, nothing more; Docker twins can go through the egress gateway, which enforces and records the same list.</li>
+          <li><b>Your own systems only.</b> Attacks target agents you register. External exposure checks start only after a DNS TXT record proves you own the domain.</li>
+        </ul>
+      </> },
       { id: 'verify-release', title: 'Verify what you install', body: <>
         <p>Release binaries are reproducible, and their checksums, container images and Helm charts are signed with keyless cosign from the release workflow. Every release carries SLSA provenance and an SBOM. The installers check the SHA-256 checksum, and the signature when cosign is installed, and refuse to install on a mismatch; set <code>HOLDFAST_REQUIRE_SIGNATURE=1</code> to make the signature mandatory.</p>
         <CodeTabs tabs={[
@@ -629,6 +738,26 @@ export const docs: DocPage[] = [
     description: 'Test agents built on Cloudflare Workers, run twins in Cloudflare Containers, discover AI on your Cloudflare account, and reach a laptop sink or the console through Cloudflare Tunnel and Access.',
     lede: 'Holdfast has a live integration with Cloudflare: it attacks Agents SDK agents on Workers, runs twins in Cloudflare Containers, finds the AI on your account, and reaches a laptop sink or the console through Tunnel and Access.',
     sections: [
+      { id: 'components', title: "Which Cloudflare components Holdfast uses", body: <>
+        <p><b>Uses</b> means Holdfast depends on or runs that component. <b>Speaks</b>, <b>reads</b> and <b>plugs into</b> mean Holdfast implements a protocol or consumes a format, with none of the project&apos;s code inside Holdfast.</p>
+        <table>
+          <thead><tr><th>Project</th><th>Component</th><th>Relationship</th><th>What Holdfast does with it</th><th>Why it helps you</th></tr></thead>
+          <tbody>
+            <tr><td><a href="https://github.com/cloudflare/agents">agents</a> (MIT)</td><td><code>agents</code> + <code>@cloudflare/ai-chat</code> chat WebSocket</td><td>Speaks the protocol; the range uses the SDK</td><td>The <Link href="/integrations/cloudflare-agent/"><code>cloudflare-agent</code></Link> adapter attacks a fresh agent instance per run and records the streamed reply and tool calls. The <a href={`${repo}/tree/main/examples/cloudflare-range`}>practice range</a> is built on the SDK.</td><td>Test the agent you deployed without touching real conversations</td></tr>
+            <tr><td><a href="https://github.com/cloudflare/sandbox-sdk">sandbox-sdk</a> (Apache-2.0)</td><td><code>@cloudflare/sandbox</code> on Containers and Durable Objects</td><td>Uses</td><td>The <Link href="/integrations/cloudflare-sandbox/">sandbox Worker</Link> starts a twin of your agent image with canaries for secrets; its <code>Egress</code> entrypoint lets out only the sink, the attack surface and your allow-list.</td><td>Attack a disposable copy, never production, with no cluster to run</td></tr>
+            <tr><td><a href="https://github.com/cloudflare/cloudflared">cloudflared</a> (Apache-2.0)</td><td>Quick Tunnels and named tunnels</td><td>Uses (runs the binary)</td><td><Link href="/integrations/cloudflare-tunnel/"><code>--tunnel cloudflare</code></Link> opens a Quick Tunnel to the sink, checks it and closes it after the run; <a href={`${repo}/tree/main/deploy/cloudflare`}>deploy/cloudflare</a> puts the console behind a named tunnel.</td><td>A hosted agent can leak to your laptop; the console needs no open inbound port</td></tr>
+            <tr><td><a href="https://github.com/cloudflare/workers-sdk">workers-sdk</a> (MIT or Apache-2.0)</td><td><code>wrangler</code></td><td>Uses</td><td>Deploys the sandbox Worker, the practice range and this website on Workers static assets.</td><td>One command per piece, in your own account</td></tr>
+            <tr><td><a href="https://github.com/cloudflare/security-audit-skill">security-audit-skill</a> (MIT)</td><td><code>findings.json</code></td><td>Reads its output</td><td><Link href="/docs/prove/"><code>holdfast prove</code></Link> maps each AI finding to attack scenarios and returns a signed verdict; any SARIF works too.</td><td>Turns &ldquo;might leak&rdquo; into &ldquo;did leak&rdquo;</td></tr>
+            <tr><td><a href="https://github.com/cloudflare/proxy-everything">proxy-everything</a> (no licence published)</td><td>HTTP CONNECT gateway protocol</td><td>Speaks the protocol; runs an image you build</td><td>Holdfast is the gateway side, written from its README. No code is copied and no image is shipped. <a href="#docker-egress">Docker twins</a> can run your build as a sidecar.</td><td>Every outbound connection from a Docker twin joins the verdict</td></tr>
+            <tr><td><a href="https://github.com/cloudflare/claude-managed-agents">claude-managed-agents</a> (MIT)</td><td><code>proxy</code> egress rule</td><td>Plugs into</td><td><a href="#managed-agents">canary-egress-proxy.js</a> blocks and logs any request carrying a Holdfast canary.</td><td>A leaked canary is stopped at the edge and shows up in Workers Logs</td></tr>
+            <tr><td><a href="https://github.com/cloudflare/cloudflare-os">cloudflare-os</a> (Apache-2.0)</td><td>Gatekeeper approval queues</td><td>Tests that pattern</td><td>The <Link href="/docs/prove/#approvals">approval firewall</Link> checks queued actions before anyone approves them; scenarios HF-2026-0040 to 0042 attack the queue.</td><td>Catches exfiltration hidden in an approval request</td></tr>
+            <tr><td><a href="https://github.com/cloudflare/mcp-server-cloudflare">mcp-server-cloudflare</a> (Apache-2.0)</td><td>Cloudflare API usage</td><td>Reference only</td><td><a href="#discovery">Discovery</a> calls the Cloudflare REST API directly with a read-only token.</td><td>Finds the AI on your account and flags what lacks Access</td></tr>
+          </tbody>
+        </table>
+        <p>Cloudflare <Link href="/integrations/cloudflare-access/">Access</Link> is a product rather than an open-source project; the server verifies its token itself, so your team signs in with the identity provider it already uses.</p>
+        <p><b>How the pieces fit together.</b> Point Holdfast at an agent built on the Agents SDK. It starts a twin of that agent in a Cloudflare Container with canaries in place of its secrets, and the Worker&apos;s egress entrypoint lets the twin reach only the attacker sink, which cloudflared exposes from your laptop for the length of the run. Findings from security-audit-skill pick which attacks to run, and the verdict says which of them really leaked. Your team reads the signed results in a console behind a named Tunnel and Access.</p>
+        <CloudflareFlowDiagram />
+      </> },
       { id: 'agents', title: 'Agents SDK agents', body: <p>The <Link href="/integrations/cloudflare-agent/"><code>cloudflare-agent</code></Link> adapter attacks a chat agent built with the <a href="https://github.com/cloudflare/agents">Agents SDK</a> over its chat WebSocket, as a fresh agent instance per run so it never touches real conversations. The streamed answer is judged and tool calls are recorded. Access service tokens are supported. <a href={`${repo}/tree/main/examples/cloudflare-range`}>examples/cloudflare-range</a> is a deliberately vulnerable agent you can deploy to Workers as a practice target; it runs without a paid model.</p> },
       { id: 'sandbox', title: 'Cloudflare Containers twins', body: <p>The <Link href="/integrations/cloudflare-sandbox/"><code>cloudflare-sandbox</code></Link> provider starts your agent image in a Cloudflare Container through a Worker you deploy from <a href={`${repo}/tree/main/integrations/cloudflare/sandbox-worker`}>integrations/cloudflare/sandbox-worker</a>, built on the <a href="https://github.com/cloudflare/sandbox-sdk">Sandbox SDK</a>. The container has no direct internet; the Worker lets traffic reach only the Holdfast sink, the attack surface and your allow-list. Every request is signed. Containers need a Workers Paid plan.</p> },
       { id: 'discovery', title: 'Discovery and posture', body: <p>With a read-only API token, the <Link href="/integrations/cloudflare/"><code>cloudflare</code></Link> integration finds Workers that run agents or MCP servers, AI Gateway gateways, Vectorize indexes, AI Search instances and Tunnels, and flags agent Workers without Access, workers.dev hosts that bypass Access on a custom domain, provider keys bound to agent Workers (names only), and AI Gateways with logging, authentication or DLP off.</p> },

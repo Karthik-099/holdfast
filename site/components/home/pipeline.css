@@ -1,0 +1,85 @@
+/* CI/CD pipeline (components/home/Pipeline.tsx). Without .run (no JS, reduced motion) every stage shows as passed.
+   With .run each item replays a GitHub Actions style run: item k runs from k*s, checks at (k+.7)*s, and the wire
+   into the next item carries a packet over the last .3*s. */
+.pl { --s: .55s; --gap: 26px; --vgap: 24px; --ok: #2f6b4f;
+  display: grid; gap: 30px; padding: 28px 28px 30px; background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; box-shadow: 6px 6px 0 var(--ink); }
+
+.pl-lane + .pl-lane { padding-top: 26px; border-top: 2px dashed var(--line-2); }
+.pl-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.pl .pl-head h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); }
+.pl-head span { font: 500 .75rem var(--mono); letter-spacing: .04em; color: var(--muted); text-transform: uppercase; }
+
+.pl-row { display: grid; column-gap: var(--gap); list-style: none; margin: 0; padding: 0; }
+.pl-item { position: relative; display: flex; min-width: 0; }
+
+.pl-card { position: relative; isolation: isolate; flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px 12px 13px;
+  background: var(--surface); border: 2px solid var(--ink); border-radius: 8px; color: var(--text); text-decoration: none; transition: transform .2s var(--ease); }
+/* the running highlight is a pseudo-element so only its opacity animates */
+.pl-card::before { content: ''; position: absolute; inset: -6px; z-index: -1; border-radius: 12px; background: var(--canary); opacity: 0; }
+.pl-card:hover, .pl-card:focus-visible { transform: translate(-2px, -2px); }
+.pl-card:focus-visible, .pl-gate a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+.pl-logos { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; min-height: 26px; margin-bottom: 4px; }
+.pl-logos img { width: auto; height: 24px; max-width: 40px; object-fit: contain; }
+.pl-chip { padding: 2px 4px; border: 1.5px solid var(--ink); border-radius: 4px; background: var(--bg); font: 700 .625rem var(--mono); color: var(--ink); white-space: nowrap; }
+.pl-card strong { display: flex; align-items: center; gap: 6px; font-size: .875rem; hyphens: auto; font-weight: 700; line-height: 1.2; color: var(--ink); }
+.pl-tools { font: 500 .6875rem/1.35 var(--mono); color: var(--muted); }
+.pl-d { font-size: .8125rem; line-height: 1.4; color: var(--text); }
+
+/* status: an empty ring, a spinning canary arc while running, a green check once passed */
+.pl-st { position: relative; flex: none; width: 18px; height: 18px; border: 2px solid var(--line-2); border-radius: 50%; }
+.pl-st i { position: absolute; inset: -2px; border-radius: 50%; }
+.pl-run { border: 2.5px solid transparent; border-top-color: var(--ink); border-right-color: var(--canary); opacity: 0; }
+.pl-ok { background: var(--ok); }
+.pl-ok::after { content: ''; position: absolute; left: 5px; top: 5px; width: 8px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(-45deg); }
+
+.pl-gate { align-items: center; }
+.pl-gate a { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: 2px solid var(--red); border-radius: 10px; background: #fff;
+  font: 700 .6875rem/1.35 var(--mono); color: var(--ink); text-decoration: none; }
+
+/* wire into an item: a grey track, an ink fill that grows, a canary packet riding its tip, an arrowhead */
+.pl-wire { position: absolute; left: calc(-1 * var(--gap)); top: 22px; width: var(--gap); height: 10px; }
+.pl-gate .pl-wire { top: calc(50% - 5px); }
+.pl-wire::before { content: ''; position: absolute; left: 2px; right: 4px; top: 4px; height: 2px; background: var(--line-2); }
+.pl-wire::after { content: ''; position: absolute; right: 0; top: 1px; border: 4px solid transparent; border-left: 6px solid var(--ink); border-right: 0; }
+.pl-wire span:first-child { position: absolute; left: 2px; right: 4px; top: 4px; height: 2px; background: var(--ink); transform-origin: left; }
+.pl-wire span:last-child { position: absolute; left: 0; top: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--canary); border: 2px solid var(--ink); opacity: 0; }
+
+.pl-job { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 3; max-width: min(320px, 90vw); padding: 5px 8px; border-radius: 4px; background: var(--ink); color: var(--paper);
+  font: 500 .6875rem/1.4 var(--mono); opacity: 0; pointer-events: none; transform: translateY(4px); transition: opacity .15s, transform .15s; }
+.pl-item:last-child .pl-job { left: auto; right: 0; }
+.pl-item:hover .pl-job, .pl-item:focus-within .pl-job { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pl.run .pl-run { animation: pl-window calc(var(--s) * .7) linear calc(var(--k) * var(--s)) both, pl-spin .7s linear infinite; }
+  .pl.run .pl-card::before { animation: pl-glow calc(var(--s) * .7) linear calc(var(--k) * var(--s)) both; }
+  .pl.run .pl-ok { animation: pl-pop .3s var(--ease) calc((var(--k) + .7) * var(--s)) both; }
+  .pl.run .pl-wire span:first-child { animation: pl-fill calc(var(--s) * .3) linear calc((var(--k) - .3) * var(--s)) both; }
+  .pl.run .pl-wire span:last-child { animation: pl-ride calc(var(--s) * .3) linear calc((var(--k) - .3) * var(--s)) both; }
+}
+@keyframes pl-window { 0%, 100% { opacity: 0 } 8%, 92% { opacity: 1 } }
+@keyframes pl-glow { 0%, 100% { opacity: 0 } 15%, 85% { opacity: .55 } }
+@keyframes pl-spin { to { transform: rotate(1turn) } }
+@keyframes pl-pop { from { opacity: 0; transform: scale(.3) } to { opacity: 1; transform: none } }
+@keyframes pl-fill { from { transform: scaleX(0) } to { transform: none } }
+@keyframes pl-ride { 0% { opacity: 0; transform: none } 15%, 85% { opacity: 1 } 100% { opacity: 0; transform: translateX(calc(var(--gap) - 10px)) } }
+@keyframes pl-ride-y { 0% { opacity: 0; transform: none } 15%, 85% { opacity: 1 } 100% { opacity: 0; transform: translateY(calc(var(--vgap) - 10px)) } }
+@keyframes pl-fill-y { from { transform: scaleY(0) } to { transform: none } }
+
+/* below desktop every lane becomes a vertical list: two lanes side by side, then one */
+@media (max-width: 1099px) {
+  .pl { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+  .pl-lane + .pl-lane { padding-top: 0; border-top: 0; }
+  .pl-lane:nth-child(n + 3) { padding-top: 26px; border-top: 2px dashed var(--line-2); }
+  .pl-row { display: flex; flex-direction: column; gap: var(--vgap); }
+  .pl-wire { left: 22px; top: calc(-1 * var(--vgap)); width: 10px; height: var(--vgap); }
+  .pl-gate .pl-wire { top: calc(-1 * var(--vgap)); }
+  .pl-wire::before, .pl-wire span:first-child { left: 4px; right: auto; top: 2px; bottom: 5px; width: 2px; height: auto; transform-origin: top; }
+  .pl-wire::after { right: auto; left: 1px; top: auto; bottom: 0; border: 4px solid transparent; border-top: 6px solid var(--ink); border-bottom: 0; }
+  .pl.run .pl-wire span:first-child { animation-name: pl-fill-y; }
+  .pl.run .pl-wire span:last-child { animation-name: pl-ride-y; }
+}
+@media (max-width: 699px) {
+  .pl { grid-template-columns: minmax(0, 1fr); padding: 20px 16px 22px; box-shadow: 4px 4px 0 var(--ink); }
+  .pl-lane:nth-child(n + 2) { padding-top: 24px; border-top: 2px dashed var(--line-2); }
+}

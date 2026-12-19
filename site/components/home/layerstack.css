@@ -1,5 +1,5 @@
-/* How it works (LayerStack.tsx): a dark card with a stepper and an isometric rack of glass planes.
-   Base rules are the static layout (phones, reduced motion, no JS): every step open with its own small scene.
+/* How it works (LayerStack.tsx): a dark card with a stepper and a 3D rack of glass cards.
+   Base rules are the static layout (phones, reduced motion, no JS): every step open with its own card drawn flat.
    The sticky, scroll-driven layout is layered on at the bottom for wide screens with JS and motion. */
 
 .hw { --hw-bg: #0a0a0b; --hw-line: #222225; --hw-fg: #f5f5f4; --hw-mute: #8b8b92; --hw-p: 1; padding: 96px 0 24px; }
@@ -21,74 +21,83 @@
 .hw-links a { display: inline-flex; gap: 6px; padding: 9px 16px; border: 1px solid #3a3a40; border-radius: 999px; font: 600 .8125rem var(--mono); letter-spacing: .04em; color: var(--hw-fg); text-decoration: none; transition: border-color .2s, background-color .2s; }
 .hw-links a:hover { border-color: var(--hw-fg); background: #17171a; }
 
-/* ---------- the scene: an orthographic isometric floor with planes standing in a rack along its y axis ---------- */
-.hw-scene { --G: 118px; --W: 270px; --H: 172px; --z: 1; position: relative; height: 100%; min-height: 300px; overflow: hidden; }
-.hw-iso { position: absolute; left: 50%; top: 58%; width: 0; height: 0; transform-style: preserve-3d; transform: scale(var(--z)) rotateX(58deg) rotateZ(-42deg); }
-.hw-floor { position: absolute; left: -900px; top: -900px; width: 1800px; height: 1800px; transform: translateY(calc(var(--f) * -1 * var(--G))); }
+/* ---------- the scene: glass cards standing on a dashed floor, evenly spaced along one depth axis ----------
+   --X/--Z: step between cards across and into the screen; --a and --L are that step's angle and length
+   (atan(Z/X), hypot(X, Z)), kept as literals so the connectors line up without runtime maths. */
+.hw-scene { --W: 300px; --H: 196px; --X: 150px; --Z: 96px; --a: 32.6deg; --L: 178.1px; position: relative; height: 100%; min-height: 300px; overflow: hidden; perspective: 1600px; perspective-origin: 50% 35%;
+  mask: linear-gradient(90deg, transparent, #000 90px); }
+.hw-iso { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; transform: rotateX(-14deg) rotateY(22deg); }
+.hw-floor { position: absolute; left: -1200px; top: calc(var(--H) / 2 - 1200px); width: 2400px; height: 2400px;
+  transform: translate3d(calc(var(--f) * var(--X) * -1), 0, calc(var(--f) * var(--Z))) rotateX(90deg); }
 /* each grid direction is its own layer so a stripe mask can break it into dashes */
-.hw-floor::before, .hw-floor::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(255, 255, 255, .14) 1px, transparent 1px) 0 0 / 64px 64px;
-  mask: repeating-linear-gradient(#000 0 3px, transparent 3px 8px), radial-gradient(closest-side, #000, transparent 70%); mask-composite: intersect; }
-.hw-floor::after { background: linear-gradient(rgba(255, 255, 255, .14) 1px, transparent 1px) 0 0 / 64px 64px;
-  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 8px), radial-gradient(closest-side, #000, transparent 70%); mask-composite: intersect; }
+.hw-floor::before, .hw-floor::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(255, 255, 255, .13) 1px, transparent 1px) 0 0 / 60px 60px;
+  mask: repeating-linear-gradient(#000 0 4px, transparent 4px 10px), radial-gradient(closest-side, #000, transparent 75%); mask-composite: intersect; }
+.hw-floor::after { background: linear-gradient(rgba(255, 255, 255, .13) 1px, transparent 1px) 0 0 / 60px 60px;
+  mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 10px), radial-gradient(closest-side, #000, transparent 75%); mask-composite: intersect; }
 
-.hw-slot { position: absolute; left: 0; top: 0; transform-style: preserve-3d; transform: translateY(calc((var(--i) - var(--f)) * var(--G))); }
-.hw-plane { position: absolute; left: calc(var(--W) / -2); bottom: 0; width: var(--W); height: var(--H); box-sizing: border-box; padding: 14px 16px; border: 1px solid rgba(255, 255, 255, .5); border-radius: 12px;
-  background: rgba(14, 14, 16, .78); transform-origin: 50% 100%; transform: rotateX(-90deg); opacity: .22; }
-.hw-slot.on .hw-plane { border-color: #fff; opacity: 1; transform: translate3d(-26px, 0, 18px) rotateX(-90deg); box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 0 40px rgba(255, 255, 255, .06); }
-.hw-label { position: absolute; left: calc(var(--W) / -2); top: 14px; white-space: nowrap; font: 600 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--hw-fg); opacity: .3; }
-.hw-slot.on .hw-label { opacity: 1; color: var(--canary); }
-.hw-slot.far .hw-plane { opacity: .06; }
-.hw-slot.far .hw-label { opacity: 0; }
+/* a card's place in the rack; opacity lives on its children because opacity on a 3D parent flattens it */
+.hw-card3 { position: absolute; left: 0; top: 0; transform-style: preserve-3d; transform: translate3d(calc((var(--i) - var(--f)) * var(--X)), 0, calc((var(--f) - var(--i)) * var(--Z))); }
+.hw-plane { position: absolute; left: calc(var(--W) / -2); top: calc(var(--H) / -2); width: var(--W); height: var(--H); box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px;
+  border: 1px solid rgba(255, 255, 255, .3); border-radius: 14px; background: #121215; color: var(--hw-fg); backface-visibility: hidden; opacity: .3;
+  box-shadow: 4px 4px 0 -1px #0c0c0e, 4px 4px 0 0 rgba(255, 255, 255, .14); }
+/* the lit card slides toward the viewer and lifts; the one it replaces settles back into the rack */
+.hw-card3.on .hw-plane { opacity: 1; border-color: #fff; transform: translate3d(0, -16px, 110px); box-shadow: 4px 4px 0 -1px #0c0c0e, 4px 4px 0 0 rgba(255, 255, 255, .45), 0 0 0 6px rgba(242, 194, 48, .07); }
+.hw-card3.far .hw-plane, .hw-card3.far .hw-shadow { opacity: 0; }
+.hw-shadow { position: absolute; left: calc(var(--W) / -2); top: calc(var(--H) / 2 - 50px); width: var(--W); height: 100px; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 255, 255, .07), transparent); transform: rotateX(90deg); }
+.hw-card3.on .hw-shadow { background: radial-gradient(closest-side, rgba(242, 194, 48, .2), transparent); transform: translateZ(110px) rotateX(90deg); }
+.hw-label { font: 600 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--hw-mute); }
+.hw-card3.on .hw-label { color: var(--canary); }
 
-/* plane contents: thin line art, mono text */
-.hw-plane svg { width: 22px; height: 22px; }
-.hw-tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; height: 100%; }
-.hw-tiles span { display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, .35); border-radius: 8px; }
-.hw-twin { display: grid; grid-template-columns: 70px 1fr; gap: 14px; height: 100%; }
-.hw-dots { background: radial-gradient(rgba(255, 255, 255, .55) 1.2px, transparent 1.6px) 0 0 / 10px 10px; border-radius: 6px; }
-.hw-twin ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; align-content: center; }
-.hw-twin li { display: flex; justify-content: space-between; gap: 6px; padding: 6px 8px; border: 1px solid rgba(255, 255, 255, .3); border-radius: 6px; font: 500 11px var(--mono); }
-.hw-twin li b { color: var(--canary); font-weight: 600; }
-.hw-doc { display: flex; flex-direction: column; gap: 7px; height: 100%; font: 500 11px var(--mono); }
-.hw-docname { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; font-weight: 600; }
-.hw-docname svg { width: 16px; height: 16px; }
-.hw-ln { height: 5px; width: 92%; border-radius: 3px; background: rgba(255, 255, 255, .16); }
-.hw-ln.s { width: 64%; }
-.hw-doc mark { padding: 4px 6px; border-radius: 4px; background: rgba(242, 194, 48, .16); color: var(--canary); border: 1px dashed rgba(242, 194, 48, .6); line-height: 1.4; }
-.hw-src { display: flex; gap: 8px; margin-top: auto; color: var(--hw-mute); }
-.hw-src svg { width: 18px; height: 18px; }
-.hw-term { margin: 0; height: 100%; padding: 12px; border-radius: 8px; background: #000; border: 1px solid rgba(255, 255, 255, .2); font: 500 11px/1.9 var(--mono); color: var(--hw-mute); white-space: pre; overflow: hidden; }
-.hw-term b { color: #ff6a4d; font-weight: 600; }
-.hw-proof { display: flex; flex-direction: column; justify-content: space-between; height: 100%; font: 500 11px/1.6 var(--mono); }
-.hw-proof p { margin: 0; color: var(--hw-mute); }
-.hw-stamp { align-self: flex-start; padding: 4px 12px; border: 2px solid #ff5a3c; border-radius: 4px; color: #ff5a3c; font: 700 18px var(--mono); letter-spacing: .14em; text-transform: uppercase; transform: rotate(-4deg); }
-.hw-gate { color: var(--hw-fg) !important; }
-.hw-gate::before { content: '■ '; color: #ff5a3c; }
-
-.hw-dest { --W: 62px; --H: 62px; display: grid; place-items: center; padding: 0; border-radius: 10px; transform: translateX(calc((var(--k) - 2) * 5px)) rotateX(-90deg); }
-.hw-dest img { filter: brightness(0) invert(1); }
-.hw-dests:not(.on) .hw-dest, .hw-dests:not(.on) .hw-label { opacity: 0; }
-.hw-dests.on .hw-dest { transform: translate3d(calc((var(--k) - 2) * 76px), 0, 18px) rotateX(-90deg); }
-.hw-dests .hw-label { left: -190px; }
-
-/* the wire runs along the floor from the attack plane to the sink */
-.hw-wire { position: absolute; left: calc(var(--W) / -2 - 40px); top: 0; width: 0; height: var(--G); border-left: 1px dashed rgba(255, 255, 255, .25); transform: translateY(calc((2 - var(--f)) * var(--G))); }
-.hw-wire i { position: absolute; left: -5px; top: -4px; width: 9px; height: 9px; border-radius: 50%; background: var(--canary); box-shadow: 0 0 12px var(--canary); opacity: 0; }
-.hw-wire.on { border-left-color: var(--canary); }
+/* connectors along the floor, in front of the cards, pointing the way the data moves */
+.hw-wire { position: absolute; left: 0; top: calc(var(--H) / 2 - 1px); width: calc(var(--d) * var(--L)); height: 0; border-top: 2px dashed rgba(255, 255, 255, .2); transform-origin: 0 0; transform: translateZ(140px) rotateY(var(--a)); }
+.hw-wire::after { content: ''; position: absolute; right: -2px; top: -7px; border: 6px solid transparent; border-right: 0; border-left: 10px solid rgba(255, 255, 255, .3); }
+.hw-wire i { position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--canary); box-shadow: 0 0 10px var(--canary); opacity: 0; }
+.hw-wire.on { border-top-color: var(--canary); }
+.hw-wire.on::after { border-left-color: var(--canary); }
 .hw-wire.on i { opacity: 1; }
+.hw-card3.far .hw-wire { opacity: 0; }
 
-/* static layout: one small scene under each step */
+/* card contents: line art and mono text, nothing under 13px */
+.hw-plane svg { width: 24px; height: 24px; }
+.hw-tiles { flex: 1; display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.hw-tiles span { display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, .35); border-radius: 10px; }
+.hw-keys { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.hw-keys li { display: flex; justify-content: space-between; padding: 7px 10px; border: 1px solid rgba(255, 255, 255, .28); border-radius: 8px; font: 500 13px var(--mono); }
+.hw-keys b { color: var(--canary); font-weight: 600; }
+.hw-doc { flex: 1; display: flex; flex-direction: column; gap: 9px; font: 500 13px/1.45 var(--mono); }
+.hw-docname { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
+.hw-docname svg { width: 18px; height: 18px; }
+.hw-ln { height: 6px; width: 80%; border-radius: 3px; background: rgba(255, 255, 255, .16); }
+.hw-doc mark { padding: 6px 8px; border-radius: 6px; background: rgba(242, 194, 48, .14); color: var(--canary); border: 1px dashed rgba(242, 194, 48, .65); }
+.hw-src { display: flex; gap: 10px; margin-top: auto; color: var(--hw-mute); }
+.hw-src svg { width: 20px; height: 20px; }
+.hw-term { flex: 1; margin: 0; padding: 12px 14px; border-radius: 10px; background: #000; border: 1px solid rgba(255, 255, 255, .2); font: 500 13px/1.6 var(--mono); color: var(--hw-mute); white-space: pre; overflow: hidden; }
+.hw-term b { color: #ff6a4d; font-weight: 600; }
+.hw-proof { flex: 1; display: flex; flex-direction: column; justify-content: space-between; font: 500 13px/1.6 var(--mono); }
+.hw-proof p { margin: 0; color: var(--hw-mute); }
+.hw-stamp { align-self: flex-start; padding: 4px 14px; border: 2px solid #ff5a3c; border-radius: 6px; color: #ff5a3c; font: 700 20px var(--mono); letter-spacing: .14em; text-transform: uppercase; transform: rotate(-3deg); }
+.hw-proof .hw-gate { color: var(--hw-fg); }
+.hw-gate::before { content: '■ '; color: #ff5a3c; }
+.hw-card3:last-child { --W: 204px; }
+.hw-dests { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.hw-dests span { display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, .35); border-radius: 10px; opacity: .45; transform: translateY(8px); }
+.hw-card3.on .hw-dests span { opacity: 1; transform: none; }
+.hw-dests img { filter: brightness(0) invert(1); }
+
+/* static layout (phones, reduced motion, no JS): each step shows its own lit card, flat */
 .hw-big { display: none; }
-/* the small scene spans the rail too, and covers it */
-.hw-steps .hw-scene { --z: .66; height: 260px; margin: 18px 0 0 -52px; z-index: 2; background: var(--hw-bg); border: 1px solid var(--hw-line); border-radius: 16px; }
-@media (max-width: 480px) { .hw-steps .hw-scene { --z: .58; height: 230px; } }
+.hw-steps .hw-scene { height: auto; min-height: 0; margin-top: 16px; overflow: visible; perspective: none; mask: none; }
+.hw-steps .hw-iso { position: static; transform: none; display: flex; flex-wrap: wrap; gap: 12px; }
+.hw-steps :is(.hw-floor, .hw-shadow, .hw-wire), .hw-steps .hw-card3:not(.on) { display: none; }
+.hw-steps .hw-card3 { position: static; transform: none; flex: 1 1 240px; }
+.hw-steps .hw-card3 .hw-plane { position: static; width: auto; height: auto; min-height: 176px; transform: none; opacity: 1; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hw-slot, .hw-floor, .hw-wire { transition: transform .9s var(--ease); }
-  .hw-plane { transition: transform .9s var(--ease), opacity .6s, border-color .6s; }
-  .hw-label { transition: opacity .6s, color .6s; }
-  .hw-wire.on i { animation: hw-ride 1.6s var(--ease) infinite; }
-  @keyframes hw-ride { from { transform: translateY(0); } to { transform: translateY(var(--G)); } }
+  .hw-card3, .hw-floor, .hw-shadow { transition: transform .9s var(--ease), opacity .6s; }
+  .hw-plane { transition: transform .9s var(--ease), opacity .6s, border-color .6s, box-shadow .6s; }
+  .hw-label, .hw-wire, .hw-wire::after, .hw-dests span { transition: color .5s, border-color .5s, opacity .5s, transform .6s var(--ease); }
+  .hw-wire.on i { animation: hw-ride 1.5s linear infinite; }
+  @keyframes hw-ride { from { transform: translateX(0); } to { transform: translateX(calc(var(--d) * var(--L))); } }
 }
 
 /* ---------- wide screens with JS and motion: the card sticks and scrolling walks the steps ---------- */
@@ -108,21 +117,16 @@
   .js .hw-steps > li.on .hw-d { grid-template-rows: 1fr; opacity: 1; }
   .js .hw-steps { --hw-p: var(--p, 0); }
 }
-@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
-  .js .hw-big .hw-scene { --z: .86; }
-  .js .hw-big .hw-iso { left: 47%; top: 54%; }
-}
-@media (min-width: 901px) and (max-width: 1100px) { .js .hw-big .hw-scene { --z: .72; } }
+@media (min-width: 901px) and (max-width: 1100px) { .hw-big .hw-scene { --W: 250px; --H: 176px; --X: 125px; --Z: 80px; --L: 148.4px; } }
 /* short laptop screens: tighten the left column so the pills stay inside the sticky card */
 @media (min-width: 901px) and (max-height: 820px) and (prefers-reduced-motion: no-preference) {
   .js .hw-card { padding-block: 36px; }
   .js .hw h2 { font-size: clamp(2.2rem, 3.4vw, 3rem); margin-bottom: 26px; }
   .js .hw-steps > li { padding-bottom: 14px; }
   .js .hw-big { margin-block: -36px; }
-  .js .hw-big .hw-scene { --z: .74; }
 }
 
-/* reduced motion on wide screens: the four steps sit in a 2x2 grid, each with its scene */
+/* reduced motion on wide screens: the four steps sit in a 2x2 grid */
 @media (min-width: 901px) and (prefers-reduced-motion: reduce) {
   .hw-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 40px; }
   .hw-steps::before, .hw-steps::after { display: none; }

@@ -134,3 +134,32 @@ export function KubernetesDiagram() {
     </DiagramFigure>
   )
 }
+
+// /docs/cloudflare/#components: how the Cloudflare pieces combine in one run.
+export function CloudflareFlowDiagram() {
+  return (
+    <DiagramFigure label="Cloudflare flow diagram" min={780} caption="One run: findings pick the attacks, the twin runs in a Cloudflare Container, its traffic can only reach the sink, and the team reads the signed verdict behind Access.">
+      <BoxDiagram id="cf-flow" w={1040} h={430} title="Holdfast with Cloudflare, end to end" desc="security-audit-skill findings feed holdfast prove, which picks attacks. Holdfast attacks an Agents SDK agent twin in a Cloudflare Container over its chat WebSocket. Every outbound request from the twin goes through the sandbox Worker's Egress entrypoint, which lets only the sink through. The sink on the laptop is public through a cloudflared Quick Tunnel and reports canary sightings. The signed verdict goes to the console behind a named Tunnel and Access."
+        groups={[
+          { x: 20, y: 20, w: 330, h: 395, label: 'Your laptop or runner' },
+          { x: 420, y: 20, w: 600, h: 395, label: 'Cloudflare' },
+        ]}
+        nodes={[
+          { id: 'audit', x: 45, y: 60, w: 280, h: 70, title: 'security-audit-skill', sub: ['findings.json → holdfast prove'] },
+          { id: 'eng', x: 45, y: 180, w: 280, h: 90, title: 'Holdfast', sub: ['picks attacks · plants canaries', 'judges · signs the verdict'] },
+          { id: 'sink', x: 45, y: 320, w: 280, h: 70, title: 'Attacker sink', sub: ['public via cloudflared'], tone: 'canary' },
+          { id: 'twin', x: 450, y: 180, w: 260, h: 90, title: 'Agent twin', sub: ['Agents SDK agent in a', 'Container, canaries for secrets'] },
+          { id: 'egress', x: 450, y: 320, w: 260, h: 70, title: 'Egress entrypoint', sub: ['sandbox Worker + Durable Object'], tone: 'red' },
+          { id: 'access', x: 760, y: 40, w: 235, h: 80, title: 'Tunnel + Access', sub: ['console, team signs in'] },
+        ]}
+        edges={[
+          { from: 'audit', to: 'eng', label: 'picks attacks' },
+          { from: 'eng', to: 'twin', label: 'chat\nWebSocket' },
+          { from: 'twin', to: 'egress', label: 'all outbound' },
+          { from: 'egress', to: 'sink', label: 'sink only', tone: 'red' },
+          { from: 'sink', to: 'eng', label: 'canary\nsighting', dashed: true },
+          { from: 'eng', to: 'access', via: [[300, 155], [877, 155]], label: 'signed verdict' },
+        ]} />
+    </DiagramFigure>
+  )
+}

@@ -3,6 +3,8 @@ import AttackReplay from '@/components/AttackReplay'
 import CloudflareLive from '@/components/home/CloudflareLive'
 import FlowArch from '@/components/home/FlowArch'
 import LayerStack from '@/components/home/LayerStack'
+import Pipeline from '@/components/home/Pipeline'
+import MethodStrip from '@/components/home/MethodStrip'
 import Pointer from '@/components/home/Pointer'
 import Ribbons, { type Feature } from '@/components/home/Ribbons'
 import { CodeTabs } from '@/components/Tabs'
@@ -66,11 +68,9 @@ export default function Home() {
   const lib = scenarios()
   const install = `curl -fsSL https://raw.githubusercontent.com/${repoSlug}/main/install.sh`
   const anywhere = [
-    { key: 'cli', label: 'CLI', code: `$ ${install} | sh\n\n# the built-in library against a simulated agent\n$ holdfast run --approve\n\n# your own agent, with SARIF for code scanning\n$ holdfast run --approve --agent agent.yaml --sarif holdfast.sarif\n$ holdfast verify .holdfast/runs/<run-id>.intoto.json --key .holdfast/signing.key.pub` },
-    { key: 'compose', label: 'Docker Compose', code: `$ git clone ${repo}.git && cd holdfast\n$ docker compose -f deploy/compose/docker-compose.yml up --build\n\n# console on http://localhost:8080\n# sign in as admin@example.com / change-me-please` },
-    { key: 'helm', label: 'Helm · Kubernetes', code: `$ helm install holdfast ${chart}/holdfast --set postgresql.enabled=true\n\n$ helm install holdfast-runner ${chart}/holdfast-runner \\\n    --set server=https://holdfast.acme.example --set enrollToken=$TOKEN \\\n    --set twinBuilder.enabled=true --set 'twinBuilder.sourceNamespaces={ai}'` },
-    { key: 'gha', label: 'GitHub Actions', code: `permissions: { contents: read, pull-requests: write, security-events: write }\nsteps:\n  - uses: actions/checkout@v4\n  - uses: ${repoSlug}@main\n    with:\n      agent: agent.yaml\n      fail-on: breached          # breached | inconclusive | never\n      upload-sarif: true` },
-    { key: 'gitlab', label: 'GitLab CI', code: `agent-security:\n  image: alpine:3.21\n  script:\n    - apk add --no-cache curl\n    - ${install} | HOLDFAST_INSTALL_DIR=$PWD/bin sh\n    - bin/holdfast run --approve --approver "gitlab:$GITLAB_USER_LOGIN#$CI_PIPELINE_ID" --agent agent.yaml --junit holdfast.xml --home .holdfast\n  artifacts:\n    when: always\n    reports:\n      junit: holdfast.xml\n    paths: [.holdfast/runs]` },
+    { key: 'laptop', label: 'Laptop', code: `# 1 minute: the CLI against its built-in weak agent\n$ ${install} | sh\n$ holdfast run --approve\n$ holdfast scan .\n\n# the full console, API and a runner on this machine\n$ git clone ${repo}.git && cd holdfast\n$ docker compose -f deploy/compose/docker-compose.yml up --build\n# open http://localhost:8080, sign in as admin@example.com / change-me-please` },
+    { key: 'k8s', label: 'Kubernetes', code: `# control plane: the Secret carries the encryption key and the first admin\n$ kubectl create namespace holdfast\n$ kubectl -n holdfast create secret generic holdfast \\\n    --from-literal=HOLDFAST_ENCRYPTION_KEY="$(openssl rand -base64 32)" \\\n    --from-literal=HOLDFAST_ADMIN_EMAIL=you@example.com \\\n    --from-literal=HOLDFAST_ADMIN_PASSWORD='choose-a-long-password'\n$ helm install holdfast ${chart}/holdfast -n holdfast \\\n    --set existingSecret=holdfast --set postgresql.enabled=true\n# console: kubectl -n holdfast port-forward svc/holdfast 8080:80, or add an Ingress with TLS\n\n# a runner in each cluster with agents (token: Clusters > Add cluster)\n$ helm install holdfast-runner ${chart}/holdfast-runner -n holdfast \\\n    --set server=https://holdfast.example.com --set enrollToken=hfe_...` },
+    { key: 'ci', label: 'CI', code: `# .github/workflows/agent-security.yml\npermissions: { contents: read, pull-requests: write, security-events: write }\nsteps:\n  - uses: actions/checkout@v4\n  - uses: ${repoSlug}@main\n    with:\n      agent: agent.yaml\n      fail-on: breached          # breached | inconclusive | never\n      upload-sarif: true` },
   ]
   return (
     <div className="cf">
@@ -104,14 +104,7 @@ export default function Home() {
         </figure>
       </section>
 
-      <section className="cf-strip" aria-label="The method">
-        <div className="wrap strip">
-          <p><b>Plant</b> canaries where real secrets live.</p>
-          <p><b>Attack</b> with incidents that already happened.</p>
-          <p><b>Observe</b> what leaves, not what the model claims.</p>
-          <p><b>Sign</b> the verdict so an auditor can check it.</p>
-        </div>
-      </section>
+      <MethodStrip />
 
       <LayerStack />
 
@@ -197,17 +190,17 @@ export default function Home() {
 
       <section className="cf-sec wrap" id="install" aria-labelledby="install-h">
         <header className="cf-head">
-          <span className="eyebrow">Run it anywhere</span>
+          <span className="eyebrow">Run it your way</span>
           <h2 id="install-h">From a laptop to <em>every cluster.</em></h2>
-          <p>The same engine, scenarios and signed evidence everywhere. One binary for a quick look, Compose or Helm for the console and the team, and a pipeline step that fails the build when an agent breaches.</p>
+          <p>Start with one command on your laptop. When the team needs it, run the same thing on Kubernetes. Both give you the same console, the same 42 attacks and the same signed evidence; only where it runs changes.</p>
         </header>
         <div className="ra">
-          <CodeTabs tabs={anywhere} note={<>Exit codes: 0 all held, 1 any breach, 2 inconclusive or error. <Link href="/docs/ci/">Jenkins, Azure DevOps and Buildkite</Link> are in the docs.</>} />
+          <CodeTabs tabs={anywhere} note={<>Exit codes: 0 all held, 1 any breach, 2 inconclusive or error. Step by step, with an Ingress and managed PostgreSQL: <Link href="/docs/getting-started/">Getting started</Link>. <Link href="/docs/ci/">GitLab, Jenkins, Azure DevOps and Buildkite</Link> are in the docs.</>} />
           <ol className="ra-path" aria-label="What each path gives you">
-            <li><b>CLI</b><span>Local runs, signed results in <code>.holdfast/runs</code>, offline verify.</span></li>
-            <li><b>Compose</b><span>Control plane, console and a runner on one machine.</span></li>
-            <li><b>Helm</b><span>Server replicas plus one outbound-only runner per cluster.</span></li>
-            <li><b>CI</b><span>SARIF or JUnit, a PR comment, and the deploy gate.</span></li>
+            <li><b>Laptop</b><span>The CLI with signed results in <code>.holdfast/runs</code>, or the whole product with Docker Compose.</span></li>
+            <li><b>Kubernetes</b><span>The control plane once, then a runner per cluster. Runners only dial out: no inbound ports in your clusters.</span></li>
+            <li><b>CI</b><span>A failed build on a breach, a PR comment, SARIF for code scanning.</span></li>
+            <li><b>Same console</b><span>Compose, Helm and the <a href={asset('/demo/')}>live demo</a> run the same UI.</span></li>
           </ol>
         </div>
       </section>
@@ -219,7 +212,7 @@ export default function Home() {
           <p>A security tool is part of your supply chain. Every change to Holdfast goes through the same pipeline, and every release can be verified before you install it.</p>
         </header>
         <figure className="ship">
-          <div className="ship-img"><img src={asset('/pipeline.svg')} alt="Holdfast's CI/CD pipeline: lint, tests, builds and security scans on every change, then signed, reproducible releases." loading="lazy" decoding="async" /></div>
+          <Pipeline />
           <figcaption>
             <ul>{shipping.map(t => <li key={t}>{t}</li>)}</ul>
             <a className="text-link" href={`${repo}/tree/main/.github/workflows`}>Read the workflows</a>

@@ -1,0 +1,29 @@
+/* Method strip arrow (components/home/MethodStrip.tsx). Layout of the strip itself lives in home.css. */
+.ms { position: relative; }
+.ms-step { position: relative; }
+.ms .ms-step b { width: fit-content; position: relative; z-index: 0; }
+.ms-ic { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-bottom: 10px; border: 2px solid var(--ink); border-radius: 50%; color: var(--ink); background: var(--paper); position: relative; }
+.ms-track { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ms.live .ms-track { display: block; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; pointer-events: none; }
+  .ms-fill { position: absolute; inset: 0; background: var(--ink); transform-origin: left; transform: scaleX(0); }
+  .ms-head { position: absolute; left: -14px; top: -13px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+    background: var(--canary); border: 2px solid var(--ink); color: var(--ink); font: 700 15px/1 var(--sans); will-change: transform; }
+
+  .ms.live .ms-step b { transition: opacity .35s ease; opacity: .45; }
+  .ms.live .ms-step.on b, .ms.live .ms-step.done b { opacity: 1; }
+  /* the canary highlighter sweeps in under the active title */
+  .ms .ms-step b::after { content: ''; position: absolute; z-index: -1; left: -.06em; right: -.06em; bottom: .08em; height: .38em; background: rgba(242, 194, 48, .65); transform: scaleX(0); transform-origin: left; transition: transform .45s var(--ease); }
+  .ms.live .ms-step.on b::after { transform: scaleX(1); }
+
+  .ms.live .ms-ic { transition: background .3s ease; }
+  .ms.live .ms-step.on .ms-ic { background: var(--canary); }
+  .ms-ic::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--red); opacity: 0; }
+  .ms.live .ms-step.on .ms-ic::after { animation: ms-blink 1.1s ease-out 3; }
+}
+@keyframes ms-blink { from { transform: scale(1); opacity: .9; } to { transform: scale(1.9); opacity: 0; } }
+
+@media (max-width: 720px) {
+  .ms-head { display: none; }
+}
