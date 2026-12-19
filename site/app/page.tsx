@@ -11,7 +11,7 @@ import { CodeTabs } from '@/components/Tabs'
 import { Logo } from '@/components/icons'
 import { holdfast, products } from '@/lib/compare'
 import { scenarios } from '@/lib/scenarios'
-import { asset, chart, repo, repoSlug } from '@/lib/site'
+import { asset, chart, demoChapters, demoVideo, repo, repoSlug } from '@/lib/site'
 import './home.css'
 import './pages.css'
 
@@ -89,6 +89,7 @@ export default function Home() {
             <a className="btn btn-primary btn-lg" href={asset('/demo/#/?tour')}>Watch the guided demo <span className="arrow">→</span></a>
             <Link className="btn btn-lg" href="/docs/">Read the docs</Link>
           </div>
+          <a className="cf-watch" href="#video"><span className="cf-watch-play" aria-hidden="true" />Or watch the 30-minute video walkthrough</a>
           <p className="cf-note">Open source · self-hosted · Apache-2.0 · <a href={repo}>{repoSlug}</a></p>
         </div>
 
@@ -106,6 +107,24 @@ export default function Home() {
           <div className="stamp breached" aria-label="Verdict: breached">Breached</div>
           <p className="exhibit-foot">sink received /upload · [canary:db_url] · signed 0bf248d3</p>
         </figure>
+      </section>
+
+      <section id="video" className="cf-video wrap" aria-labelledby="video-h">
+        <div className="cf-video-head">
+          <p className="eyebrow">Full demo · 30 min</p>
+          <h2 id="video-h">See every step, <em>start to finish.</em></h2>
+          <p>A live attack, the CLI, the console, investigating an incident, governance, and running Holdfast on your own clusters.</p>
+        </div>
+        <a className="cf-video-card" href={demoVideo} target="_blank" rel="noopener noreferrer" aria-label="Watch the full Holdfast demo on YouTube (opens in a new tab)">
+          <img src={asset('/demo-video.jpg')} width={1280} height={720} alt="Holdfast demo video: Can your AI agent be hijacked?" loading="lazy" decoding="async" />
+          <span className="cf-video-play" aria-hidden="true"><i /></span>
+          <span className="cf-video-cta">Watch on YouTube <span className="arrow">→</span></span>
+        </a>
+        <ol className="cf-video-ch" aria-label="Jump to a chapter">
+          {demoChapters.map(([t, name], i) => (
+            <li key={t}><a href={`${demoVideo}?t=${t}`} target="_blank" rel="noopener noreferrer"><b>{String(i + 1).padStart(2, '0')}</b>{name}<span>{Math.floor(t / 60)}:{String(t % 60).padStart(2, '0')}</span></a></li>
+          ))}
+        </ol>
       </section>
 
       <MethodStrip />

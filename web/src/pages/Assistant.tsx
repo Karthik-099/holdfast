@@ -20,7 +20,7 @@ export default function Assistant() {
   const act = useAction()
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { getMeta().then(m => setEnabled(m.assistant_enabled)).catch(() => setEnabled(false)) }, [])
-  useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [turns])
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [turns]) // braces: scrollIntoView may return a Promise, which React would call as a cleanup
 
   const ask = async (e?: FormEvent, text = q) => {
     e?.preventDefault()

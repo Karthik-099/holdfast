@@ -48,7 +48,7 @@ function seed(db: Db) {
         resume_requested_by: 'sam.okafor@acme.example', resume_requested_at: ago(70 * min), resume_reason: 'Node pool rebuilt from a clean image.',
         resumed_at: ago(60 * min), resumed_by: 'sam.okafor@acme.example', resume_approved_by: me,
         revoked_clusters: [{ cluster_id: staging.id, cluster_name: staging.name, needs_reenroll: true, enrolled: false }] },
-      { ...blank(), id: uid(), scope_kind: 'agent', scope_id: agent.id, scope_name: agent.name, reason: 'halted by tripwire "prod-billing-decoy"', via: 'tripwire',
+      { ...blank(), id: uid(), scope_kind: 'agent', scope_id: agent.id, scope_name: agent.name, reason: 'halted by tripwire "billing-key-support-env"', via: 'tripwire',
         halted_by: 'auto-halt', halted_at: ago(42 * min), runs_aborted: 2, acks: ack(ago(42 * min - 1620), 1620),
         resume_requested_by: 'priya.raman@acme.example', resume_requested_at: ago(9 * min),
         resume_reason: 'Decoy read traced to an approved red-team scenario; support-copilot egress tightened.' },

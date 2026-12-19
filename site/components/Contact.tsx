@@ -23,7 +23,7 @@ export default function Contact() {
         <p className="eyebrow">Reach out</p>
         <h2 id="contact-h">Let&rsquo;s build <em>together</em>.</h2>
         <p>I built Holdfast end to end: the Go control plane, the attack engine, Kubernetes and cloud integrations, CI/CD and this site. If your team ships AI agents, runs platform or security infrastructure, or just wants to compare notes, I&rsquo;d love to <b>connect, collaborate</b> and hear your feedback on Holdfast.</p>
-        <p className="contact-note">Always happy to talk platform engineering, DevOps and AI security, swap ideas or build something together. I usually reply within a day.</p>
+        <p className="contact-note">Open to collaboration, feedback and new connections. I&rsquo;ll reply within a day.</p>
       </div>
       <div className="contact-act">
         <div className="contact-mail">

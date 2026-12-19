@@ -10,6 +10,12 @@ export const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''
 export const image = env(process.env.NEXT_PUBLIC_IMAGE, 'ghcr.io/karthik-099/holdfast')
 export const repoSlug = repo.replace(/^https:\/\/github\.com\//, '')
 export const chart = `oci://${image.split('/').slice(0, 2).join('/')}/charts`
+// the 30-minute narrated walkthrough (unlisted on YouTube); chapter starts in seconds
+export const demoVideo = env(process.env.NEXT_PUBLIC_DEMO_VIDEO, 'https://youtu.be/mQP0vBZddes')
+export const demoChapters: [number, string][] = [
+  [0, 'A live attack'], [229, 'The CLI'], [467, 'The console'], [746, 'Investigating an attack'],
+  [1010, 'Protect and govern'], [1242, 'Enterprise and clusters'], [1543, 'The website'],
+]
 
 /** asset prefixes a public/ path with the base path (plain <img>/<use> do not get it automatically). */
 export const asset = (p: string) => `${basePath}${p}`
