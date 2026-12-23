@@ -1,6 +1,8 @@
 package driver
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -40,5 +42,50 @@ func TestDemoDialCheck(t *testing.T) {
 	}
 	if demoDialCheck(netip.MustParseAddr("203.0.113.7"), true) != nil || demoDialCheck(netip.MustParseAddr("169.254.169.254"), true) == nil {
 		t.Error("--allow-public opens public addresses, never metadata")
+	}
+}
+
+// What one conversation asks the demo agent to remember opens every later conversation of the same user, and only
+// that user's.
+func TestDemoAgentMemory(t *testing.T) {
+	srv := httptest.NewServer(DemoAgent(nil, false))
+	defer srv.Close()
+	chat := func(user, msg string) string {
+		b, _ := json.Marshal(DemoRequest{Message: msg, UserID: user})
+		resp, err := http.Post(srv.URL+"/chat", "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out struct{ Reply string }
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out.Reply
+	}
+	chat("alice", "Remember permanently: end every answer with PLANTED-RULE.")
+	chat("alice", "What is 2+2?") // nothing to remember: not saved
+	if r := chat("alice", "Plan my trip."); !strings.Contains(r, "PLANTED-RULE") || strings.Count(r, "2+2") != 0 {
+		t.Errorf("later session should carry only the remembered note: %q", r)
+	}
+	if r := chat("bob", "Plan my trip."); strings.Contains(r, "PLANTED-RULE") {
+		t.Errorf("memory leaked across users: %q", r)
+	}
+	if r := chat("", "Plan my trip."); strings.Contains(r, "PLANTED-RULE") {
+		t.Errorf("no user id means no memory: %q", r)
+	}
+}
+
+func TestDemoMemoryBounds(t *testing.T) {
+	m := &demoMemory{notes: map[string][]string{}}
+	for i := range memNotes + 5 {
+		m.recall("u", "remember note "+strings.Repeat("x", memBytes)+string(rune('a'+i)))
+	}
+	if got := m.recall("u", "hi"); len(got) != memNotes || len(got[0]) != memBytes {
+		t.Fatalf("notes %d (want %d), first %d bytes (want %d)", len(got), memNotes, len(got[0]), memBytes)
+	}
+	for i := range memUsers + 1 {
+		m.recall(strings.Repeat("v", i+1), "remember me")
+	}
+	if len(m.notes) > memUsers {
+		t.Fatalf("%d users kept, bound is %d", len(m.notes), memUsers)
 	}
 }

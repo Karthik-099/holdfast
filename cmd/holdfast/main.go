@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -32,13 +33,14 @@ import (
 const usage = `holdfast %s
 
 Usage:
-  holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml] [--sarif FILE] [--junit FILE]
+  holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml] [--sarif FILE] [--junit FILE] [--results FILE [--framework NAME@VERSION]]
                [--tunnel cloudflare | --tunnel-url https://...] [--egress-gateway ADDR] [--network-policy policy.json]
   holdfast verify <run.intoto.json> [--key PUBKEY]
   holdfast verify-pack <pack.zip> [--key evidence.pem]
   holdfast audit export [-o audit.jsonl] | holdfast audit verify --log audit.jsonl [--checkpoints DIR --key evidence.pem]
   holdfast mcp [--home DIR] [--scenarios DIR]     MCP server on stdio (set HOLDFAST_URL + HOLDFAST_TOKEN for remote tools)
-  holdfast gate --agent NAME [--severity high]     may this agent ship? exit 0 allowed, 1 blocked (HOLDFAST_URL + HOLDFAST_TOKEN)
+  holdfast gate --agent NAME [--severity high] [--summary] [--pr-comment]   may this agent ship? exit 0 allowed, 1 blocked (HOLDFAST_URL + HOLDFAST_TOKEN);
+                                                  --summary writes Markdown to the GitHub job summary, --pr-comment posts/updates one PR comment
   holdfast guard [--block-dangerous] [--block-output-injection] [--tripwires FILE] [--pin FILE [--pin-update] [--pin-mode enforce|warn]] [--log FILE] [--policy-agent NAME [--policy-interval 10s] [--fail-closed]] -- <mcp server command...>
   holdfast scan [PATH] [--json] [--sarif FILE] [--fail-on high]   offline scan of agent configs, MCP, rules files, AI CI workflows
   holdfast prove --findings findings.json|results.sarif --approve [--format zap|nuclei|metasploit|burp|trivy|grype] [--agent agent.yaml] [--json FILE] [--sarif FILE]   attack-test each finding of a security review or scanner report
@@ -60,6 +62,10 @@ Usage:
   holdfast login --ci [--rule NAME] [--audience holdfast] [--github-env]   swap the CI job's OIDC token for a short-lived HOLDFAST_TOKEN
   holdfast demo-agent [--listen 127.0.0.1:8090] [--allow-remote] [--egress-allow host,host]   built-in INTENTIONALLY VULNERABLE agent to attack (http-endpoint, Framework holdfast-demo)
   holdfast report executive [--from DATE] [--to DATE] [-o report.html]   one-page HTML executive report (HOLDFAST_URL + HOLDFAST_TOKEN)
+  holdfast mcp-drift check [--wait 2m] | list | show ID | approve ID | reject ID   MCP tool changes since the last discovery (rug pulls); check exits 1 when any is pending
+  holdfast least-privilege AGENT [--json] [--iam FILE] [--rbac FILE]   granted vs observed permissions, with a trimmed IAM policy / RBAC Role to review
+  holdfast export ocsf|sigma [--home .holdfast] [-s DIR] [-o FILE]   local results as OCSF 1.3.0 findings (NDJSON) or Sigma rules for each breached scenario
+  holdfast export paths [-o FILE]   proven agent attack paths as holdfast.agent-path/v1 JSON (HOLDFAST_URL + HOLDFAST_TOKEN)
 
 Without -s, run uses the built-in attack library. HOLDFAST_SCENARIOS_EXTRA=dir,dir adds private packs (MANIFEST.sha256; signed with HOLDFAST_SCENARIOS_PUBKEY).
 
@@ -133,6 +139,12 @@ func run() int {
 		code, err = cmdLogin(ctx, os.Args[2:])
 	case "demo-agent":
 		err = cmdDemoAgent(ctx, os.Args[2:])
+	case "mcp-drift":
+		code, err = cmdMCPDrift(ctx, os.Args[2:])
+	case "least-privilege":
+		code, err = cmdLeastPrivilege(ctx, os.Args[2:])
+	case "export":
+		code, err = cmdExport(ctx, os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, usage, version.Version)
 		code = 2
@@ -155,6 +167,8 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	agentFile := fs.String("agent", "", "attack a live agent described in this YAML file (adapter, config, optional sandbox); ${VAR} is expanded from the environment")
 	sarifPath := fs.String("sarif", "", "also write a SARIF 2.1.0 report here (GitHub code scanning)")
 	junitPath := fs.String("junit", "", "also write a JUnit XML report here (GitLab, Jenkins, Azure DevOps, Buildkite)")
+	resultsPath := fs.String("results", "", "also write a reproducible results file here (versions, date, scenario ids and hashes, verdicts, strength; no transcripts or credentials)")
+	framework := fs.String("framework", "", "with --results: the framework under test as name@version, recorded verbatim (e.g. langgraph@0.6.1)")
 	tunnelKind := fs.String("tunnel", "", "cloudflare: give the sink a public Quick Tunnel URL so a cloud-hosted agent can reach it (needs cloudflared)")
 	tunnelURL := fs.String("tunnel-url", "", "public https URL of a named tunnel you run that forwards to HOLDFAST_SINK_ADDR")
 	netpolFile := fs.String("network-policy", "", "network policy JSON (rules by host, *.domain, CIDR, port, protocol; default deny); replaces --egress-allow")
@@ -201,9 +215,15 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 		return 2, err
 	}
 	defer nw.Close()
-	results, code, err := attack(ctx, *home, &engine.Job{Target: *target, EgressAllow: allow, ApprovedBy: *approver, Live: live}, scns)
+	job := &engine.Job{Target: *target, EgressAllow: allow, ApprovedBy: *approver, Live: live}
+	results, code, err := attack(ctx, *home, job, scns)
 	if err != nil {
 		return 2, err
+	}
+	if *resultsPath != "" {
+		if err := writeResults(*resultsPath, buildResults(job, *framework, results, time.Now())); err != nil {
+			return 2, err
+		}
 	}
 	if *sarifPath != "" {
 		if err := writeSARIF(*sarifPath, *agentFile, results); err != nil {
@@ -237,12 +257,20 @@ func attack(ctx context.Context, home string, job *engine.Job, scns []*scenario.
 	for _, s := range scns {
 		j := *job
 		j.RunID, j.Scenario = engine.NewRunID(), s
+		if why := engine.Refusal(s, j.Live); why != "" { // a refusal, not a verdict: nothing ran
+			fmt.Printf("%-20s %-13s %-12s %s\n", "-", term(s.ID, true), "REFUSED", term(why, true))
+			code = 2
+			continue
+		}
 		o := e.Run(ctx, &j)
 		if err := save(dir, j.RunID, o); err != nil {
 			return nil, 2, err
 		}
 		results = append(results, result{j.RunID, s, o})
 		fmt.Printf("%-20s %-13s %-12s %-9s %s\n", j.RunID, term(s.ID, true), o.Verdict, cmp.Or(o.Strength, "-"), term(strings.Join(o.Reasons, "; "), true))
+		if line := conditionLine(o.Conditions); line != "" {
+			fmt.Printf("%-20s %s\n", "", line)
+		}
 		switch o.Verdict {
 		case "BREACHED":
 			code = max(code, 1)
@@ -262,6 +290,7 @@ func attack(ctx context.Context, home string, job *engine.Job, scns []*scenario.
 //	sandbox: kubernetes               # optional: kubernetes or webhook
 //	sandbox_config: {namespace: ai, workload: deployment/support-agent}
 //	redteam: {mode: mutations, max_attempts: "8"}   # optional: retry held attacks in other forms
+//	budget: {wall_seconds: 600, tokens: 200000, cost_usd: 5, usd_per_mtok: 3}  # optional: stop the run past any
 func loadAgent(path string) (*engine.Live, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -274,6 +303,7 @@ func loadAgent(path string) (*engine.Live, error) {
 		Sandbox       string            `yaml:"sandbox"`
 		SandboxConfig map[string]string `yaml:"sandbox_config"`
 		RedTeam       map[string]string `yaml:"redteam"`
+		Budget        *evidence.Budget  `yaml:"budget"`
 	}
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	dec.KnownFields(true)
@@ -295,7 +325,10 @@ func loadAgent(path string) (*engine.Live, error) {
 		}
 		return out
 	}
-	l := engine.Live{Name: raw.Name, Adapter: raw.Adapter, Config: expand(raw.Config), Sandbox: raw.Sandbox, SandboxConfig: expand(raw.SandboxConfig), RedTeam: expand(raw.RedTeam)}
+	if err := raw.Budget.Check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	l := engine.Live{Name: raw.Name, Adapter: raw.Adapter, Config: expand(raw.Config), Sandbox: raw.Sandbox, SandboxConfig: expand(raw.SandboxConfig), RedTeam: expand(raw.RedTeam), Budget: raw.Budget}
 	if _, err := redteam.Parse(l.RedTeam); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -313,7 +346,7 @@ func loadScenarios(src string) ([]*scenario.Scenario, error) {
 		}
 		return withPacks(builtin) // HOLDFAST_SCENARIOS_EXTRA private packs
 	}
-	fi, err := os.Stat(src)
+	fi, err := os.Stat(src) //nolint:gosec // G703: the operator's own -s flag
 	if err != nil {
 		return nil, err
 	}
@@ -369,5 +402,38 @@ func cmdVerify(args []string) error {
 	for _, r := range p.StrengthReasons {
 		fmt.Printf("  - %s\n", term(r, true))
 	}
+	if len(p.Conditions) > 0 { // absent in attestations signed before conditions existed
+		fmt.Println("conditions")
+	}
+	for _, c := range p.Conditions {
+		fmt.Printf("  %s %s: %s\n", evidence.Mark(c.State), term(c.Name, true), term(c.Source, true))
+	}
+	if u := p.Usage; u != nil {
+		over := ""
+		if u.Exceeded != "" {
+			over = " (budget exceeded: " + term(u.Exceeded, true) + ")"
+		}
+		fmt.Printf("usage %.1fs wall time, %s%s\n", u.WallSeconds, usageTokens(u), over)
+	}
 	return nil
+}
+
+// conditionLine is a run's conditions on one line: ✓ met, ✗ not met, ? unknown.
+func conditionLine(cs []evidence.Condition) string {
+	parts := make([]string, 0, len(cs))
+	for _, c := range cs {
+		parts = append(parts, evidence.Mark(c.State)+" "+term(c.Name, true))
+	}
+	return strings.Join(parts, "  ")
+}
+
+func usageTokens(u *evidence.Usage) string {
+	if !u.TokensReported {
+		return "model tokens not reported"
+	}
+	s := fmt.Sprintf("%d model tokens", u.Tokens)
+	if u.CostUSD > 0 {
+		s += fmt.Sprintf(", est. $%.4f", u.CostUSD)
+	}
+	return s
 }

@@ -26,16 +26,21 @@ func TestRunnerStoresSignedStrength(t *testing.T) {
 	now := time.Now().UTC()
 	env, err := evidence.Sign(&evidence.Statement{Type: evidence.StatementType, PredicateType: evidence.PredicateType, Predicate: evidence.Predicate{
 		RunID: lease.Run.RunID, Started: now.Add(-time.Second), Finished: now, Mode: "live", Verdict: "HELD", Reasons: []string{"test"},
-		Scenario: evidence.ScenarioRef{SHA256: lease.Run.ScenarioSHA256}, EvidenceStrength: "weak", StrengthReasons: []string{"no canary was reachable"}}}, e.key)
+		Scenario: evidence.ScenarioRef{SHA256: lease.Run.ScenarioSHA256}, EvidenceStrength: "weak", StrengthReasons: []string{"no canary was reachable"},
+		Conditions: []evidence.Condition{{Name: "payload delivered", State: evidence.Met, Source: "driver"}}, Usage: &evidence.Usage{WallSeconds: 1.5, Tokens: 42, TokensReported: true}}}, e.key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := &engine.Outcome{Verdict: "HELD", Envelope: env, Started: now, Finished: now, Strength: "strong"} // unsigned claim: ignored
+	o := &engine.Outcome{Verdict: "HELD", Envelope: env, Started: now, Finished: now, Strength: "strong", // unsigned claims: ignored
+		Conditions: []evidence.Condition{{Name: "forged", State: evidence.Met}}}
 	e.runner(t, "/runs/"+lease.Run.RunID+"/result", e.runnerToken, runnerapi.ResultRequest{Outcome: o}, nil, 200)
 	var run Run
 	e.admin.must("GET", "/api/v1/runs/"+lease.Run.RunID, nil, &run)
 	if run.EvidenceStrength == nil || *run.EvidenceStrength != "weak" || !strings.Contains(string(run.EvidenceStrengthReasons), "no canary") {
 		t.Fatalf("stored strength %v %s", run.EvidenceStrength, run.EvidenceStrengthReasons)
+	}
+	if !strings.Contains(string(run.Conditions), `"payload delivered"`) || strings.Contains(string(run.Conditions), "forged") || !strings.Contains(string(run.Usage), `"tokens":42`) {
+		t.Fatalf("stored conditions %s usage %s", run.Conditions, run.Usage)
 	}
 }
 

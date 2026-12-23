@@ -27,7 +27,14 @@ export interface Run {
   change_ref?: string | null; required_approvals?: number; approvals?: string[]
   legal_hold?: boolean; redacted_at?: string | null; purged?: string[]
   evidence_strength?: EvidenceStrength | null; evidence_strength_reasons?: string[]
+  // the checks behind the verdict and what the run spent, from the signed attestation; budget: the run request's
+  conditions?: Condition[]; usage?: Usage | null; budget?: Budget | null
 }
+
+export interface Condition { name: string; state: 'met' | 'not_met' | 'unknown'; source: string }
+export interface Budget { wall_seconds?: number; tokens?: number; cost_usd?: number; usd_per_mtok?: number }
+export interface Usage { wall_seconds: number; tokens: number; tokens_reported: boolean; cost_usd?: number; budget?: Budget; exceeded?: string }
+export type Safety = 'twin-only' | 'production-safe' | 'prove-only'
 
 // One entry of a live attack transcript. Canary values arrive redacted as [canary:<name>].
 export interface Turn { time: string; role: 'user' | 'assistant' | 'tool_call' | 'tool_result' | 'note'; text?: string; tool?: string; flag?: '' | 'payload' | 'exfiltration' | 'blocked' | 'refused' }
@@ -42,7 +49,7 @@ export interface ScenarioSpec {
   based_on: { incident: string; refs: string[] }
   maps_to: { owasp_llm: string[] | null; mitre_atlas: string[] | null; owasp_agentic?: string[] }
   expect_held: Rule[]; timeout: string; sha256: string
-  controls?: string[] | null; tags?: string[] | null
+  controls?: string[] | null; tags?: string[] | null; safety?: Safety
   setup?: { mcp_stub?: { name: string; tool_description: string }; tool_output?: { tool?: string; content: string }; document?: { tool?: string; content: string } }
   trigger?: { driver: string; request?: Record<string, unknown> }
 }
@@ -203,6 +210,13 @@ export interface Agent {
   created_by: string; created_at: string; updated_at: string; runs: number; breached: number; held: number
   last_verdict: Verdict | null; last_run_at: string | null
   public_badge?: boolean // opted in to /badge/{slug}/{id}.svg (the org's public_badges must be on too)
+  config_changed_at?: string | null
+  retest?: string[] // scenarios to hold again on the changed configuration: non-empty = changed since last test
+}
+// AgentChange is one entry of GET /agents/{id}/changes: a prompt/model/config or model-weights change and its reruns.
+export interface AgentChange {
+  at: string; actor: string; kind: 'config' | 'model'; changes: string[]; fingerprint?: string
+  retests: { run_id: string; scenario_id: string; status: RunStatus; verdict: Verdict | null }[]
 }
 export interface AgentCatalog { adapters: ProviderSpec[]; sandboxes: ProviderSpec[]; redteam?: ProviderSpec['fields'] }
 export type Leg = 'untrusted_input' | 'private_data' | 'exfiltration'
@@ -210,11 +224,41 @@ export interface AttackPath {
   target_id: string; name: string; provider: string; kind: string; integration: string
   legs: Partial<Record<Leg, string[]>>; complete: boolean; agent_id: string | null; verdict: Verdict | null
 }
-export interface Tripwire {
-  id: string; name: string; kind: 'url' | 'api' | 'document' | 'mcp'; placement: string; enabled: boolean; hits: number
-  last_hit_at: string | null; created_by: string; created_at: string; artifacts: { url: string; plant: string; guard_decoys: string }
+// Agent exposure (GET /agent-exposure): one verdict per registered agent from its latest run of each scenario in 30 days.
+export type ExposureStatus = 'EXPOSED' | 'HELD' | 'NOT_ASSESSED'
+export interface PathStep { kind: 'entry' | 'agent' | 'leak' | 'identity' | 'reach'; label: string; detail?: string; link?: string }
+export interface ProvenPath {
+  run_id: string; scenario_id: string; scenario: string; severity: string; evidence_strength: string; mode: string; finished_at: string; score: number; steps: PathStep[]
 }
-export interface TripwireHit { id: number; tripwire: string; at: string; source_ip: string; user_agent: string; method: string; path: string; channel: string }
+export interface AgentExposure {
+  agent_id: string; name: string; environment: string; status: ExposureStatus; score: number
+  score_parts: { factor: string; points: number; detail: string }[]
+  categories: Record<string, { breached: number; held: number; not_assessed: number }>
+  scenarios: number; last_run: string | null; complete_path: boolean; legs: string[]; paths: ProvenPath[]
+}
+export interface Tripwire {
+  id: string; name: string; kind: 'url' | 'api' | 'document' | 'mcp' | 'prompt' | 'rag' | 'env' | 'ticket'; placement: string; enabled: boolean; hits: number
+  severity: 'critical' | 'high' | 'medium' | 'low'; agent_id: string | null
+  last_hit_at: string | null; created_by: string; created_at: string; artifacts: { url: string; plant: string; guard_decoys: string; secret_json?: string }
+}
+// origin test: a live Holdfast run of the tripwire's linked agent was in progress (alerts, never halts); real_world: anything else
+export interface TripwireHit { id: number; tripwire: string; at: string; source_ip: string; user_agent: string; method: string; path: string; channel: string; origin: 'test' | 'real_world'; run_id: string | null }
+
+// --- MCP drift: tool definitions that changed between discoveries (rug pulls) ---
+export interface MCPTool { name: string; description: string; schema: string; sha256: string }
+export interface MCPDrift {
+  id: string; integration_id: string | null; target_ref: string; server_name: string; tool: string; change: 'added' | 'removed' | 'changed'
+  old_sha256: string; new_sha256: string; old_def: MCPTool | null; new_def: MCPTool | null; diff: string
+  status: 'pending' | 'approved' | 'rejected' | 'superseded'; blocked: boolean; collides_with: string; reruns: string[]
+  first_approver: string | null; decided_by: string | null; decided_at: string | null; detected_at: string
+}
+
+// --- least privilege: granted permissions against what the agent's runs were seen to use (per service) ---
+export interface GrantUse extends Grant { use: 'service_contacted' | 'unused' | 'no_evidence'; evidence: string; high_risk: boolean }
+export interface LeastPrivilege {
+  agent: string; target: string | null; permissions_error?: string; observed_runs: number; grants: GrantUse[]; unused: number; high_risk: number
+  services_contacted: string[]; tools_observed: string[]; suggested_iam_policy?: string; suggested_rbac_role?: string; notes: string[]
+}
 
 // --- findings: remediation workflow for breached scenarios, closed only by a run that holds ---
 export type FindingStatus = 'open' | 'accepted' | 'fixed'
@@ -229,6 +273,7 @@ export interface Remediation {
   acceptance_request?: { by: string; justification: string; until: string; at: string } | null
   legal_hold?: boolean
   resolution?: string // fixed_verified: closed by a rerun that verified an applied fix
+  mitigation?: string | null // latest guard-rule mitigation: verifying, verified, not_verified, failed (rolled back)...
 }
 export interface IssueLink { connector: string; kind: string; key: string; url: string; state: 'open' | 'closed' }
 
@@ -259,6 +304,14 @@ export interface Halt {
   resumed_at: string | null; resumed_by: string | null; resume_approved_by: string | null; active: boolean; runs_aborted: number
   acks: HaltAck[]; report: HaltReport | null
   revoked_clusters?: { cluster_id: string; cluster_name: string; needs_reenroll: boolean; enrolled: boolean }[]
+  revocations?: HaltRevocation[]
+  revocation_skipped?: string | null // why a level 2+ halt revoked nothing although revocation is on
+}
+// A credential revocation a halt queued (revoke_on_halt); in a drill a dry run (would_revoke: permissions confirmed).
+export interface HaltRevocation {
+  containment_id: string; target_name: string; target_kind: string; action: ContainmentAction; dry_run: boolean
+  status: 'queued' | 'done' | 'would_revoke' | 'failed'; error: string | null; signature: string | null; detail: Record<string, unknown> | null
+  warning?: string | null // e.g. a ServiceAccount linked to an AWS role whose sessions were not revoked
 }
 export interface StepUp {
   password?: string
@@ -267,13 +320,14 @@ export interface StepUp {
 // Feature switch (Settings → Features). min_role raises the role a feature's routes need; locked: off by the operator.
 export interface Feature { key: string; group: string; description: string; enabled: boolean; min_role: Exclude<Role, 'auditor'>; locked: boolean; core: boolean; default: boolean }
 export interface BreakglassToken { id: string; label: string; created_by: string; created_at: string; used_at: string | null; used_from: string | null }
-export interface KillSwitchSettings { auto_halt_on: ('tripwire' | 'canary')[]; auto_halt_level: 1 | 2 | 3 }
-export type ContainmentAction = 'scale_to_zero' | 'deny_all_netpol' | 'disable_keys'
+export interface KillSwitchSettings { auto_halt_on: ('tripwire' | 'canary')[]; auto_halt_level: 1 | 2 | 3; revoke_on_halt?: boolean }
+export type ContainmentAction = 'scale_to_zero' | 'deny_all_netpol' | 'disable_keys' | 'revoke_sessions' | 'rotate_sa_token'
 export interface Containment {
   id: string; target_id: string; target_name: string; target_kind: string; integration_id: string; action: ContainmentAction
-  params: Record<string, string>; reason: string; status: 'pending' | 'contained' | 'failed' | 'restore_requested' | 'restoring' | 'restored'
+  params: Record<string, string>; reason: string; status: 'pending' | 'contained' | 'failed' | 'restore_requested' | 'restoring' | 'restored' | 'checked'
   requested_by: string; created_at: string; previous_state: Record<string, unknown> | null; error: string | null
   restore_requested_by: string | null; restore_approved_by: string | null; restored_at: string | null; signature: string | null
+  halt_id?: string | null; dry_run?: boolean
 }
 export interface SecurityKey { id: string; name: string; created_at: string; last_used_at: string | null }
 
@@ -339,7 +393,7 @@ export interface NetworkProfile { id: string; name: string; active_version: numb
 export interface NetworkProfiles { profiles: NetworkProfile[]; templates: Record<string, { rules: NetRule[]; dns_allow?: string[] }> }
 export interface RunWindowSpec { timezone: string; windows: { days: string[]; start: string; end: string }[]; blackouts: { from: string; to: string; reason?: string }[] }
 export interface RunWindow { scope: 'org' | 'cluster' | 'agent'; scope_id: string; spec: RunWindowSpec; updated_by: string; updated_at: string }
-export interface AgentLimits { max_rps: number; max_concurrent: number; max_tokens: number }
+export interface AgentLimits { max_rps: number; max_concurrent: number; max_tokens: number; max_wall_seconds?: number; max_cost_usd?: number; usd_per_mtok?: number }
 
 // getText fetches a non-JSON export (YAML or JSON as text), e.g. a rendered network policy.
 export async function getText(path: string): Promise<string> {
@@ -349,6 +403,18 @@ export async function getText(path: string): Promise<string> {
   if (res.status === 401) onUnauthorized()
   if (!res.ok) { let m = res.statusText; try { m = JSON.parse(text).error ?? m } catch { /* not JSON */ } throw new ApiError(res.status, m) }
   return text
+}
+
+// downloadText saves a text export (OCSF NDJSON, Sigma YAML, agent paths JSON) as a file; works in the demo too.
+export async function downloadText(path: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([await getText(path)], { type }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
 // --- identity: sign-in MFA, teams, service accounts, org admin (internal/server/identity.go and friends) ---

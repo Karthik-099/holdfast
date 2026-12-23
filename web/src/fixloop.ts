@@ -2,7 +2,7 @@
 // generate.go, traces.go, risk.go).
 
 export type FixKind = 'guard' | 'egress' | 'approval' | 'dlp' | 'prompt'
-export type FixStatus = 'pending_approval' | 'applied' | 'rejected' | 'verifying' | 'verified' | 'failed'
+export type FixStatus = 'pending_approval' | 'applied' | 'rejected' | 'verifying' | 'verified' | 'failed' | 'not_verified'
 
 export interface GuardRuleSpec { kind: 'deny_tool' | 'block_pattern' | 'approval_deny_host' | 'approval_block_pattern'; value: string }
 
@@ -27,6 +27,7 @@ export interface FixesResponse {
 export interface GuardRule {
   id: string; agent: string; kind: string; value: string; status: 'pending' | 'active' | 'rejected' | 'retired'; source: string
   created_by: string; approved_by: string | null; created_at: string; decided_at: string | null
+  mitigation?: FixStatus | null; finding_id?: string | null // the finding fix that added the rule, and its verification
 }
 
 export interface PolicyRule {

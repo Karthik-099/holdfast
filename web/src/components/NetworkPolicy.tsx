@@ -303,19 +303,23 @@ function LoadCaps({ agent }: { agent: Agent }) {
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
-    const body = { max_rps: Number(f.get('max_rps')), max_concurrent: Number(f.get('max_concurrent')), max_tokens: Number(f.get('max_tokens')) }
+    const body = { max_rps: Number(f.get('max_rps')), max_concurrent: Number(f.get('max_concurrent')), max_tokens: Number(f.get('max_tokens')),
+      max_wall_seconds: Number(f.get('max_wall_seconds')), max_cost_usd: Number(f.get('max_cost_usd')), usd_per_mtok: Number(f.get('usd_per_mtok')) }
     act.run(async () => { await api.put(`/agents/${agent.id}/limits`, body); await caps.reload(); setSaved(true) })
   }
   const c = caps.data
   return (
     <>
       <h3 style={{ marginTop: 18 }}>Load caps</h3>
-      <p className="muted" style={{ marginTop: -4 }}>Limits on what Holdfast sends this agent during attacks. 0 means no cap.</p>
+      <p className="muted" style={{ marginTop: -4 }}>Limits on what Holdfast sends this agent during attacks, and the per-run budget. 0 means no cap. A run that exceeds its budget stops INCONCLUSIVE.</p>
       <ErrorBox error={act.error} />
       <form className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }} onSubmit={save} onChange={() => setSaved(false)}>
         <label className="field">Requests per second<input name="max_rps" type="number" min={0} max={1000} step="any" defaultValue={c.max_rps} disabled={!can('admin')} /></label>
         <label className="field">Concurrent runs<input name="max_concurrent" type="number" min={0} max={1000} step={1} defaultValue={c.max_concurrent} disabled={!can('admin')} /></label>
         <label className="field">Tokens per run<input name="max_tokens" type="number" min={0} max={100000000} step={1} defaultValue={c.max_tokens} disabled={!can('admin')} /></label>
+        <label className="field">Wall time per run (s)<input name="max_wall_seconds" type="number" min={0} max={86400} step={1} defaultValue={c.max_wall_seconds ?? 0} disabled={!can('admin')} /></label>
+        <label className="field">Est. cost per run ($)<input name="max_cost_usd" type="number" min={0} max={100000} step="any" defaultValue={c.max_cost_usd ?? 0} disabled={!can('admin')} /></label>
+        <label className="field">Price per 1M tokens ($)<input name="usd_per_mtok" type="number" min={0} max={10000} step="any" defaultValue={c.usd_per_mtok ?? 0} disabled={!can('admin')} /></label>
         {can('admin') && <button disabled={act.busy}>{saved ? 'Saved' : 'Save caps'}</button>}
       </form>
     </>

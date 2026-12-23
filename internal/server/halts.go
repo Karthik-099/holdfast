@@ -45,6 +45,11 @@ type Halt struct {
 	// RevokedClusters are the clusters whose runner credentials this (level 2+) halt revoked, with whether each
 	// still needs re-enrolment: {cluster_id, cluster_name, needs_reenroll, enrolled}.
 	RevokedClusters json.RawMessage `db:"revoked_clusters" json:"revoked_clusters"`
+	// Revocations are the credential revocations this halt queued (revoke_on_halt; revoke.go): {containment_id,
+	// target_name, target_kind, action, dry_run, status queued|done|would_revoke|failed, error, signature, detail}.
+	Revocations json.RawMessage `db:"revocations" json:"revocations"`
+	// RevocationSkipped: why this level 2+ halt revoked no credentials although revoke_on_halt is on
+	RevocationSkipped *string `db:"revocation_skipped" json:"revocation_skipped"`
 }
 
 const haltSelect = `SELECT h.id::text, h.scope_kind, h.scope_id, h.scope_name, h.level, h.reason, h.via, h.drill, h.halted_by, h.halted_at,
@@ -55,7 +60,22 @@ const haltSelect = `SELECT h.id::text, h.scope_kind, h.scope_id, h.scope_name, h
 		FROM halt_acks a JOIN clusters c ON c.id = a.cluster_id WHERE a.halt_id = h.id), '[]') AS acks,
 	coalesce(h.report, 'null') AS report,
 	coalesce((SELECT jsonb_agg(jsonb_build_object('cluster_id', c.id, 'cluster_name', c.name, 'needs_reenroll', c.needs_reenroll,
-		'enrolled', c.runner_token_hash IS NOT NULL) ORDER BY c.name) FROM clusters c WHERE c.id = ANY(h.revoked_clusters)), '[]') AS revoked_clusters
+		'enrolled', c.runner_token_hash IS NOT NULL) ORDER BY c.name) FROM clusters c WHERE c.id = ANY(h.revoked_clusters)), '[]') AS revoked_clusters,
+	coalesce((SELECT jsonb_agg(jsonb_build_object('containment_id', c.id, 'target_name', t.name, 'target_kind', t.kind, 'action', c.action, 'dry_run', c.dry_run,
+		-- a task that failed without a result (lease attempts used up) leaves the containment pending: that is failed too
+		'status', CASE WHEN c.status = 'failed' OR (c.status = 'pending' AND k.status = 'failed') THEN 'failed' WHEN c.status = 'pending' THEN 'queued'
+			WHEN c.status = 'checked' THEN 'would_revoke' ELSE 'done' END,
+		'error', coalesce(c.error, k.error), 'signature', c.signature, 'detail', c.previous_state,
+		-- a ServiceAccount linked to an AWS role (IRSA): the role's sessions need revoking too
+		'warning', CASE WHEN coalesce(c.previous_state->>'aws_role_arn', '') <> '' AND NOT EXISTS (SELECT 1 FROM containments r WHERE r.halt_id = c.halt_id
+			AND r.action = 'revoke_sessions' AND r.params->>'role' = regexp_replace(c.previous_state->>'aws_role_arn', '^.*/', '')
+			AND r.status IN ('contained','checked','restore_requested','restoring','restored'))
+			THEN format('AWS role %s sessions not revoked: the ServiceAccount is linked to it (IRSA), so AWS credentials its pods already got stay valid until they expire', c.previous_state->>'aws_role_arn') END)
+		ORDER BY t.name)
+		FROM containments c JOIN targets t ON t.id = c.target_id
+		LEFT JOIN LATERAL (SELECT status, error FROM integration_tasks WHERE containment_id = c.id AND kind = 'contain' ORDER BY created_at DESC LIMIT 1) k ON true
+		WHERE c.halt_id = h.id), '[]') AS revocations,
+	h.revocation_skipped
 	FROM halts h`
 
 const (
@@ -71,6 +91,7 @@ type haltIn struct {
 	Level     int     `json:"level"`
 	Reason    string  `json:"reason"`
 	StepUp    *StepUp `json:"step_up,omitempty"`
+	byAdmin   bool    // started by an admin in the console: may revoke credentials (revoke.go)
 }
 
 func (s *Server) listHalts(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -157,11 +178,15 @@ func (s *Server) createHalt(ctx context.Context, tx pgx.Tx, org string, in *halt
 		org, in.ScopeKind, in.ScopeID); err != nil {
 		return nil, err
 	}
-	revoked, revokedIDs := []string{}, []string{}
+	revoked, revokedIDs, revocations, skipped := []string{}, []string{}, 0, ""
 	if in.Level >= 2 {
 		// lock every cluster in scope, revoked already or not, so a concurrent mintEnrollToken either waits and then
 		// sees this halt, or commits first and has its token cleared below
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM clusters WHERE `+clusters+` ORDER BY name FOR UPDATE`, org, in.ScopeKind, in.ScopeID); err != nil {
+			return nil, err
+		}
+		// before the tokens go: their runners keep them, for these tasks only, to run the revocations
+		if revocations, skipped, err = haltRevocations(ctx, tx, org, id, in, by, via, false, clusters); err != nil {
 			return nil, err
 		}
 		// an unused enrollment token is a runner credential too: without clearing it, a runner holding one could
@@ -180,7 +205,10 @@ func (s *Server) createHalt(ctx context.Context, tx pgx.Tx, org string, in *halt
 		return nil, err
 	}
 	detail := map[string]any{"scope": in.ScopeKind, "scope_id": in.ScopeID, "scope_name": name, "level": in.Level, "reason": in.Reason,
-		"via": via, "runs_aborted": aborted, "runner_tokens_revoked": revoked, "halt_id": id}
+		"via": via, "runs_aborted": aborted, "runner_tokens_revoked": revoked, "halt_id": id, "revocations_queued": revocations}
+	if skipped != "" {
+		detail["revocation_skipped"] = skipped
+	}
 	if err := emitEvent(ctx, tx, org, &Event{Type: evHalted, Severity: "critical", Path: "/killswitch", Actor: by, Subject: name,
 		Summary: fmt.Sprintf("Kill switch L%d on %s %s by %s: %s", in.Level, in.ScopeKind, name, by, in.Reason), Data: detail}); err != nil {
 		return nil, err
@@ -228,6 +256,7 @@ func (s *Server) postHalt(w http.ResponseWriter, r *http.Request, p *Principal) 
 	if p.Kind == "api" {
 		via = "api"
 	}
+	in.byAdmin = p.Kind == "session" && p.Role.AtLeast(Admin)
 	var h *Halt
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) (err error) {
 		h, err = s.createHalt(r.Context(), tx, p.OrgID, &in, p.Email, via)
@@ -359,6 +388,9 @@ func resumeHalt(ctx context.Context, tx pgx.Tx, org, id, by, approver string) er
 	if _, err := tx.Exec(ctx, `UPDATE halts SET resumed_at=now(), resumed_by=$2, resume_approved_by=$3 WHERE id::text=$1`, id, by, approver); err != nil {
 		return err
 	}
+	if err := endRevocations(ctx, tx, id); err != nil {
+		return err
+	}
 	// the runners this halt revoked stay revoked: flag them so the console offers one-click re-enrolment
 	rows, _ := tx.Query(ctx, `UPDATE clusters c SET needs_reenroll=true FROM halts h
 		WHERE h.id::text=$1 AND c.id = ANY(h.revoked_clusters) AND c.runner_token_hash IS NULL RETURNING c.name`, id)
@@ -417,8 +449,8 @@ func mintEnrollToken(ctx context.Context, tx pgx.Tx, org, clusterID, by string, 
 	}
 	tok, th := NewToken("hfe_")
 	out := &EnrollToken{ClusterID: clusterID, EnrollToken: tok}
-	err := tx.QueryRow(ctx, `UPDATE clusters SET enroll_token_hash=$2, enroll_token_expires_at=now() + $3::interval, runner_token_hash=NULL
-		WHERE id::text=$1 RETURNING name, enroll_token_expires_at`, clusterID, th, reenrollTTL.String()).Scan(&out.ClusterName, &out.ExpiresAt)
+	err := tx.QueryRow(ctx, `UPDATE clusters SET enroll_token_hash=$2, enroll_token_expires_at=now() + $3::interval, runner_token_hash=NULL,
+		revoke_grace_token_hash=NULL, revoke_grace_until=NULL WHERE id::text=$1 RETURNING name, enroll_token_expires_at`, clusterID, th, reenrollTTL.String()).Scan(&out.ClusterName, &out.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -525,13 +557,15 @@ func (s *Server) reenrollHalt(w http.ResponseWriter, r *http.Request, p *Princip
 type killswitchSettings struct {
 	AutoHaltOn    []string `json:"auto_halt_on"`
 	AutoHaltLevel int      `json:"auto_halt_level"`
-	StepUp        *StepUp  `json:"step_up,omitempty"`
+	// RevokeOnHalt: a level 2+ halt also revokes the in-scope agents' credentials; a drill dry-runs it (revoke.go)
+	RevokeOnHalt bool    `json:"revoke_on_halt"`
+	StepUp       *StepUp `json:"step_up,omitempty"`
 }
 
 func (s *Server) getKillswitchSettings(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var out killswitchSettings
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), `SELECT auto_halt_on, auto_halt_level FROM orgs WHERE id=$1`, p.OrgID).Scan(&out.AutoHaltOn, &out.AutoHaltLevel)
+		return tx.QueryRow(r.Context(), `SELECT auto_halt_on, auto_halt_level, revoke_on_halt FROM orgs WHERE id=$1`, p.OrgID).Scan(&out.AutoHaltOn, &out.AutoHaltLevel, &out.RevokeOnHalt)
 	})
 	if err != nil {
 		return err
@@ -562,10 +596,11 @@ func (s *Server) putKillswitchSettings(w http.ResponseWriter, r *http.Request, p
 		return err
 	}
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), `UPDATE orgs SET auto_halt_on=$2, auto_halt_level=$3 WHERE id=$1`, p.OrgID, in.AutoHaltOn, in.AutoHaltLevel); err != nil {
+		if _, err := tx.Exec(r.Context(), `UPDATE orgs SET auto_halt_on=$2, auto_halt_level=$3, revoke_on_halt=$4 WHERE id=$1`, p.OrgID, in.AutoHaltOn, in.AutoHaltLevel, in.RevokeOnHalt); err != nil {
 			return err
 		}
-		return audit(r.Context(), tx, p.OrgID, p.Email, "killswitch.settings", "org", map[string]any{"auto_halt_on": in.AutoHaltOn, "auto_halt_level": in.AutoHaltLevel})
+		return audit(r.Context(), tx, p.OrgID, p.Email, "killswitch.settings", "org", map[string]any{"auto_halt_on": in.AutoHaltOn, "auto_halt_level": in.AutoHaltLevel,
+			"revoke_on_halt": in.RevokeOnHalt})
 	})
 	if err != nil {
 		return err
@@ -732,7 +767,8 @@ func (s *Server) guardPolicy(w http.ResponseWriter, r *http.Request, p *Principa
 			return err
 		}
 		err = tx.QueryRow(r.Context(), `SELECT c.id::text, c.reason FROM containments c JOIN targets t ON t.id = c.target_id
-			WHERE $1 <> '' AND t.name=$1 AND c.status IN ('pending','contained','restore_requested','restoring') LIMIT 1`, agent).Scan(&id, &reason)
+			WHERE $1 <> '' AND t.name=$1 AND c.status IN ('pending','contained','restore_requested','restoring')
+			AND c.action NOT IN ('revoke_sessions','rotate_sa_token') LIMIT 1`, agent).Scan(&id, &reason)
 		if err == nil {
 			out = map[string]any{"mode": "deny_all", "containment_id": id, "reason": reason}
 			return nil
@@ -785,10 +821,13 @@ func (s *Server) startDrill(w http.ResponseWriter, r *http.Request, p *Principal
 			VALUES ($1,'cluster',$2,$3,1,'kill switch drill','drill',true,$4) RETURNING id::text`, p.OrgID, in.ClusterID, name, p.Email).Scan(&id); err != nil {
 			return err
 		}
-		if err := audit(r.Context(), tx, p.OrgID, p.Email, "halt.drill", "halt/"+id, map[string]string{"cluster": name}); err != nil {
+		n, _, err := haltRevocations(r.Context(), tx, p.OrgID, id, &haltIn{ScopeKind: "cluster", ScopeID: in.ClusterID, Level: 1}, p.Email, "drill", true, "")
+		if err != nil {
 			return err
 		}
-		var err error
+		if err := audit(r.Context(), tx, p.OrgID, p.Email, "halt.drill", "halt/"+id, map[string]any{"cluster": name, "revocation_dry_runs": n}); err != nil {
+			return err
+		}
 		h, err = getHalt(r.Context(), tx, id)
 		return err
 	})

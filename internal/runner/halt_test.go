@@ -191,3 +191,20 @@ func TestLocalHaltFile(t *testing.T) {
 		t.Fatal("runner did not lease again after the HALT file was removed")
 	}
 }
+
+// A control-plane halt (or a revoked token) stops runs and tasks but not a containment in flight: a credential
+// revocation queued by the halt must finish.
+func TestStopWorkSparesContainment(t *testing.T) {
+	var f inflight
+	cancelled := map[string]bool{}
+	for _, k := range []string{"run:r1", "task:t1", "contain:c1"} {
+		f.track(k, func() { cancelled[k] = true })
+	}
+	if runs, tasks := f.stopWork(); runs != 1 || tasks != 1 || cancelled["contain:c1"] || !cancelled["run:r1"] || !cancelled["task:t1"] {
+		t.Fatalf("stopWork: %d %d %v", runs, tasks, cancelled)
+	}
+	f.stop(nil) // the local kill switch stops everything
+	if !cancelled["contain:c1"] {
+		t.Fatal("local stop spared the containment")
+	}
+}

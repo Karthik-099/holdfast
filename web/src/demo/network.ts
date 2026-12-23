@@ -60,7 +60,7 @@ function seed(db: Db) {
   if (cl) windows.push({ scope: 'cluster', scope_id: cl.id, updated_by: OTHER, updated_at: ago(3), spec: { timezone: 'UTC', windows: [{ days: ['sat', 'sun'], start: '00:00', end: '24:00' }], blackouts: [] } })
   if (sc) windows.push({ scope: 'agent', scope_id: sc.id, updated_by: me, updated_at: ago(1), spec: { timezone: 'Europe/Berlin', windows: [{ days: ['tue', 'thu'], start: '19:00', end: '23:00' }], blackouts: [] } })
   const limits: Record<string, AgentLimits> = {}
-  for (const a of agents) limits[a.id] = a.environment === 'production' ? { max_rps: 2, max_concurrent: 1, max_tokens: 200000 } : { max_rps: 0, max_concurrent: 0, max_tokens: 0 }
+  for (const a of agents) limits[a.id] = a.environment === 'production' ? { max_rps: 2, max_concurrent: 1, max_tokens: 200000, max_wall_seconds: 600, max_cost_usd: 2, usd_per_mtok: 3 } : { max_rps: 0, max_concurrent: 0, max_tokens: 0 }
   return { pols, windows, limits }
 }
 
@@ -124,7 +124,10 @@ export function handleNetwork(method: string, seg: string[], q: URLSearchParams,
     if (!agent) throw new ApiError(404, 'agent not found')
     if (seg[2] === 'limits') {
       if (method === 'GET') return { ...(st.limits[agent.id] ?? { max_rps: 0, max_concurrent: 0, max_tokens: 0 }) }
-      const l = { max_rps: Number(body.max_rps) || 0, max_concurrent: Number(body.max_concurrent) || 0, max_tokens: Number(body.max_tokens) || 0 }
+      const prev = st.limits[agent.id] ?? { max_rps: 0, max_concurrent: 0, max_tokens: 0 }
+      const l = { max_rps: Number(body.max_rps) || 0, max_concurrent: Number(body.max_concurrent) || 0, max_tokens: Number(body.max_tokens) || 0,
+        max_wall_seconds: Number(body.max_wall_seconds ?? prev.max_wall_seconds) || 0, max_cost_usd: Number(body.max_cost_usd ?? prev.max_cost_usd) || 0, usd_per_mtok: Number(body.usd_per_mtok ?? prev.usd_per_mtok) || 0 }
+      if (l.max_cost_usd > 0 && !l.usd_per_mtok) throw new ApiError(400, 'budget: cost_usd needs usd_per_mtok, the price cost is estimated from')
       if (l.max_rps < 0 || l.max_rps > 1000 || l.max_concurrent < 0 || l.max_concurrent > 1000 || l.max_tokens < 0 || l.max_tokens > 1e8)
         throw new ApiError(400, 'max_rps 0-1000, max_concurrent 0-1000, max_tokens 0-100000000 (0: no cap)')
       return (st.limits[agent.id] = l)

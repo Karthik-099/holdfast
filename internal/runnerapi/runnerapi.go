@@ -3,6 +3,9 @@
 package runnerapi
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/Karthik-099/holdfast/pkg/canary"
 	"github.com/Karthik-099/holdfast/pkg/canary/stores"
 	"github.com/Karthik-099/holdfast/pkg/engine"
@@ -172,13 +175,14 @@ type HaltAckPayload struct {
 // Containment is the work of a contain or restore task.
 type Containment struct {
 	ID       string             `json:"id"`
-	Action   string             `json:"action"` // scale_to_zero | deny_all_netpol | disable_keys
+	Action   string             `json:"action"` // scale_to_zero | deny_all_netpol | disable_keys | revoke_sessions | rotate_sa_token
 	Target   integration.Target `json:"target"`
 	Params   map[string]string  `json:"params,omitempty"`
 	Previous map[string]any     `json:"previous,omitempty"` // restore only: what contain recorded
+	DryRun   bool               `json:"dry_run,omitempty"`  // a drill: check permissions, change nothing
 }
 
-// ContainResult is signed like HaltAck: Payload is JSON {containment_id, kind, action, target, previous, at}.
+// ContainResult is signed like HaltAck: Payload is JSON {containment_id, kind, action, target, previous, dry_run, at}.
 type ContainResult struct {
 	Previous  map[string]any `json:"previous,omitempty"`
 	Payload   string         `json:"payload"`
@@ -192,4 +196,17 @@ type CanaryOp struct {
 	Store  string        `json:"store"`
 	Path   string        `json:"path"`
 	Secret stores.Secret `json:"secret"`
+}
+
+// ProofHeader carries proof that a lease or task-result request comes from the holder of the cluster's signing
+// key: "<unix seconds>.<base64 ASN.1 ECDSA signature over SHA-256 of LeaseProof or ResultProof>". The control plane
+// requires it for a runner token kept only to run a halt's credential revocations.
+const ProofHeader = "X-Holdfast-Proof"
+
+func LeaseProof(clusterID string, t time.Time) string {
+	return fmt.Sprintf("lease|%s|%d", clusterID, t.Unix())
+}
+
+func ResultProof(clusterID, taskID string, t time.Time) string {
+	return fmt.Sprintf("result|%s|%s|%d", clusterID, taskID, t.Unix())
 }

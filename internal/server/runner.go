@@ -14,6 +14,7 @@ import (
 	"github.com/Karthik-099/holdfast/internal/runnerapi"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
+	"github.com/Karthik-099/holdfast/pkg/scenario"
 )
 
 func (s *Server) runnerEnroll(w http.ResponseWriter, r *http.Request) error {
@@ -63,6 +64,7 @@ type runnerIdentity struct {
 	ClusterID, ClusterName, OrgID, PublicKey string
 	Suspended                                bool // the org is suspended: no new work, but halts and results still flow
 	JobSigning                               int  // the signed-job version the runner asked for at lease (2: with a nonce)
+	RevokeOnly                               bool // a halt-revoked token in its grace window: revocation tasks only (revoke.go)
 }
 
 func (s *Server) runnerAuth(r *http.Request, version string) (*runnerIdentity, error) {
@@ -92,7 +94,7 @@ func (s *Server) runnerLease(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	id, err := s.runnerAuth(r, in.Version)
+	id, err := s.runnerAuthRevoke(r, in.Version, "")
 	if err != nil {
 		return err
 	}
@@ -102,7 +104,10 @@ func (s *Server) runnerLease(w http.ResponseWriter, r *http.Request) error {
 	}
 	deadline := time.Now().Add(s.Cfg.Runner.LeaseWait.D())
 	for {
-		job, err := s.lease(r.Context(), id)
+		var job *runnerapi.Job
+		if !id.RevokeOnly {
+			job, err = s.lease(r.Context(), id)
+		}
 		if err != nil {
 			return err
 		}
@@ -116,8 +121,10 @@ func (s *Server) runnerLease(w http.ResponseWriter, r *http.Request) error {
 		if task != nil {
 			return writeJSON(w, http.StatusOK, runnerapi.Lease{Task: task})
 		}
-		if task, err = s.leasePlacement(r.Context(), id); err != nil {
-			return err
+		if !id.RevokeOnly {
+			if task, err = s.leasePlacement(r.Context(), id); err != nil {
+				return err
+			}
 		}
 		if task != nil {
 			return writeJSON(w, http.StatusOK, runnerapi.Lease{Task: task})
@@ -186,11 +193,17 @@ func (s *Server) lease(ctx context.Context, id *runnerIdentity) (job *runnerapi.
 			if j.Live, err = s.liveJob(ctx, tx, agentID, j.RunID); err != nil {
 				return err
 			}
-			if j.Live.NeedsOverride() { // the agent became production or lost its sandbox after approval, or a schedule queued it
-				reason := "refused: production agent without a sandbox and no admin override"
-				reasons, _ := json.Marshal([]string{reason})
-				_, err := tx.Exec(ctx, `UPDATE runs SET status='failed', verdict='INCONCLUSIVE', finished_at=now(), lease_until=NULL, reasons=$2, timeline = timeline || $3 WHERE id=$1`,
-					j.RunID, reasons, timeline(engine.Step{Name: "failed", Time: time.Now().UTC(), Note: reason}))
+			// the agent became production or lost its sandbox after approval, or a schedule queued it: a refusal, not a
+			// verdict (the scenario's safety class does not allow this run), so the run fails with no verdict
+			why := ""
+			if sc, err := scenario.Parse([]byte(j.ScenarioYAML)); err != nil { // fail closed: an unreadable scenario's class is unknown
+				why = "scenario does not parse, so its safety class cannot be checked: " + err.Error()
+			} else {
+				why = engine.Refusal(sc, j.Live)
+			}
+			if why != "" {
+				_, err := tx.Exec(ctx, `UPDATE runs SET status='failed', error=$2, finished_at=now(), lease_until=NULL, timeline = timeline || $3 WHERE id=$1`,
+					j.RunID, "refused: "+why, timeline(engine.Step{Name: "refused", Time: time.Now().UTC(), Note: why}))
 				return err
 			}
 		}
@@ -301,12 +314,21 @@ func (s *Server) runnerResult(w http.ResponseWriter, r *http.Request) error {
 		if len(p.StrengthReasons) > 0 {
 			strengthWhy, _ = json.Marshal(p.StrengthReasons)
 		}
+		conditions := []byte("[]") // like strength: from the signed statement only
+		if len(p.Conditions) > 0 {
+			conditions, _ = json.Marshal(p.Conditions)
+		}
+		var usage []byte
+		if p.Usage != nil {
+			usage, _ = json.Marshal(p.Usage)
+		}
 		if _, err := tx.Exec(r.Context(), `UPDATE runs SET status='completed', verdict=$2, reasons=$3, events=$4, timeline = timeline || $5,
-			started_at=$6, finished_at=$7, lease_until=NULL, transcript=$8, mode=$9, evidence_strength=$10, evidence_strength_reasons=$11 WHERE id=$1`,
-			runID, p.Verdict, reasons, events, steps, p.Started, p.Finished, transcript, mode, strength, strengthWhy); err != nil {
+			started_at=$6, finished_at=$7, lease_until=NULL, transcript=$8, mode=$9, evidence_strength=$10, evidence_strength_reasons=$11,
+			conditions=$12, usage=$13 WHERE id=$1`,
+			runID, p.Verdict, reasons, events, steps, p.Started, p.Finished, transcript, mode, strength, strengthWhy, conditions, usage); err != nil {
 			return err
 		}
-		if err := recordModelDigest(r.Context(), tx, runID, p.ModelDigest, p.Started); err != nil {
+		if err := recordModelDigest(r.Context(), tx, id.OrgID, runID, p.ModelDigest, p.Started); err != nil {
 			return err
 		}
 		env, _ := json.Marshal(o.Envelope)

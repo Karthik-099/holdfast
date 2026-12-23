@@ -496,6 +496,94 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
     verbs: [create, delete]
+  {{- if .Values.containment.revokeServiceAccountTokens }}
+  # rotate_sa_token: recreate the agent's ServiceAccount (which invalidates its tokens), restart the workload.
+  # No access to Secrets: the tokens controller removes legacy token Secrets of a deleted account itself.
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get, create, delete]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [patch]
+  {{- end }}
+{{- if .Values.containment.revokeServiceAccountTokens }}
+{{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- fail "containment.revokeServiceAccountTokens needs ValidatingAdmissionPolicy (Kubernetes 1.30+): without it the runner's ServiceAccount and workload write access cannot be confined. Leave it off on this cluster." }}
+{{- end }}
+---
+# RBAC cannot limit what a patch changes or where ServiceAccounts are written; this policy does for the runner:
+#  - on Deployments and StatefulSets (not their /scale, which scale_to_zero uses) it may set one pod template
+#    annotation, holdfast.dev/restarted-at: the restart. Every other spec field (Deployment and StatefulSet fields
+#    listed below), the pod template's metadata, and the workload's labels, annotations, ownerReferences and
+#    finalizers must stay as they are. Fields Kubernetes adds to these kinds later are not covered until listed.
+#    Never in kube-system or other kube-* namespaces.
+#  - it may not create or delete ServiceAccounts in kube-system, other kube-* namespaces or its own namespace.
+# /scale (scale_to_zero, containment.enabled) is not matched and stays cluster-wide, as before.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-revoke-scope
+  labels: {{- include "runner.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - { apiGroups: [apps], apiVersions: ["*"], operations: [UPDATE], resources: [deployments, statefulsets] }
+      - { apiGroups: [""], apiVersions: ["*"], operations: [CREATE, DELETE], resources: [serviceaccounts] }
+  matchConditions:
+    - name: runner
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ $name }}"
+  variables:
+    - name: restart
+      expression: '"holdfast.dev/restarted-at"'
+    - name: newAnn
+      expression: 'has(object.spec.template.metadata.annotations) ? object.spec.template.metadata.annotations : {}'
+    - name: oldAnn
+      expression: 'has(oldObject.spec.template.metadata.annotations) ? oldObject.spec.template.metadata.annotations : {}'
+  validations:
+    - expression: >-
+        request.resource.resource == "serviceaccounts" ||
+        (!request.namespace.startsWith("kube-") &&
+         (has(object.spec.replicas) == has(oldObject.spec.replicas) && (!has(object.spec.replicas) || object.spec.replicas == oldObject.spec.replicas)) &&
+         (has(object.spec.selector) == has(oldObject.spec.selector) && (!has(object.spec.selector) || object.spec.selector == oldObject.spec.selector)) &&
+         (has(object.spec.strategy) == has(oldObject.spec.strategy) && (!has(object.spec.strategy) || object.spec.strategy == oldObject.spec.strategy)) &&
+         (has(object.spec.minReadySeconds) == has(oldObject.spec.minReadySeconds) && (!has(object.spec.minReadySeconds) || object.spec.minReadySeconds == oldObject.spec.minReadySeconds)) &&
+         (has(object.spec.revisionHistoryLimit) == has(oldObject.spec.revisionHistoryLimit) && (!has(object.spec.revisionHistoryLimit) || object.spec.revisionHistoryLimit == oldObject.spec.revisionHistoryLimit)) &&
+         (has(object.spec.paused) == has(oldObject.spec.paused) && (!has(object.spec.paused) || object.spec.paused == oldObject.spec.paused)) &&
+         (has(object.spec.progressDeadlineSeconds) == has(oldObject.spec.progressDeadlineSeconds) && (!has(object.spec.progressDeadlineSeconds) || object.spec.progressDeadlineSeconds == oldObject.spec.progressDeadlineSeconds)) &&
+         (has(object.spec.serviceName) == has(oldObject.spec.serviceName) && (!has(object.spec.serviceName) || object.spec.serviceName == oldObject.spec.serviceName)) &&
+         (has(object.spec.volumeClaimTemplates) == has(oldObject.spec.volumeClaimTemplates) && (!has(object.spec.volumeClaimTemplates) || object.spec.volumeClaimTemplates == oldObject.spec.volumeClaimTemplates)) &&
+         (has(object.spec.podManagementPolicy) == has(oldObject.spec.podManagementPolicy) && (!has(object.spec.podManagementPolicy) || object.spec.podManagementPolicy == oldObject.spec.podManagementPolicy)) &&
+         (has(object.spec.updateStrategy) == has(oldObject.spec.updateStrategy) && (!has(object.spec.updateStrategy) || object.spec.updateStrategy == oldObject.spec.updateStrategy)) &&
+         (has(object.spec.persistentVolumeClaimRetentionPolicy) == has(oldObject.spec.persistentVolumeClaimRetentionPolicy) && (!has(object.spec.persistentVolumeClaimRetentionPolicy) || object.spec.persistentVolumeClaimRetentionPolicy == oldObject.spec.persistentVolumeClaimRetentionPolicy)) &&
+         (has(object.spec.ordinals) == has(oldObject.spec.ordinals) && (!has(object.spec.ordinals) || object.spec.ordinals == oldObject.spec.ordinals)) &&
+         (has(object.spec.template.spec) == has(oldObject.spec.template.spec) && (!has(object.spec.template.spec) || object.spec.template.spec == oldObject.spec.template.spec)) &&
+         (has(object.spec.template.metadata.labels) == has(oldObject.spec.template.metadata.labels) && (!has(object.spec.template.metadata.labels) || object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels)) &&
+         (has(object.spec.template.metadata.name) == has(oldObject.spec.template.metadata.name) && (!has(object.spec.template.metadata.name) || object.spec.template.metadata.name == oldObject.spec.template.metadata.name)) &&
+         (has(object.spec.template.metadata.generateName) == has(oldObject.spec.template.metadata.generateName) && (!has(object.spec.template.metadata.generateName) || object.spec.template.metadata.generateName == oldObject.spec.template.metadata.generateName)) &&
+         (has(object.spec.template.metadata.finalizers) == has(oldObject.spec.template.metadata.finalizers) && (!has(object.spec.template.metadata.finalizers) || object.spec.template.metadata.finalizers == oldObject.spec.template.metadata.finalizers)) &&
+         (has(object.spec.template.metadata.ownerReferences) == has(oldObject.spec.template.metadata.ownerReferences) && (!has(object.spec.template.metadata.ownerReferences) || object.spec.template.metadata.ownerReferences == oldObject.spec.template.metadata.ownerReferences)) &&
+         (has(object.metadata.labels) == has(oldObject.metadata.labels) && (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels)) &&
+         (has(object.metadata.annotations) == has(oldObject.metadata.annotations) && (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations)) &&
+         (has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences)) &&
+         (has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)) &&
+         variables.newAnn.all(k, k == variables.restart || (k in variables.oldAnn && variables.oldAnn[k] == variables.newAnn[k])) &&
+         variables.oldAnn.all(k, k == variables.restart || k in variables.newAnn))
+      message: the Holdfast runner may only set the holdfast.dev/restarted-at pod template annotation of a workload outside kube-* namespaces (a restart)
+    - expression: >-
+        request.resource.resource != "serviceaccounts" ||
+        !(request.namespace == "kube-system" || request.namespace.startsWith("kube-") || request.namespace == {{ .Release.Namespace | quote }})
+      message: the Holdfast runner may not create or delete ServiceAccounts in kube-system, kube-* or its own namespace
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-revoke-scope
+  labels: {{- include "runner.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}-revoke-scope
+  validationActions: [Deny]
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

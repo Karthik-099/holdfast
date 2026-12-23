@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { api, ApiError, type BreakglassToken, type HaltReenroll, type Containment, type ContainmentAction, type Halt, type HaltScope, type KillSwitchSettings, type SecurityKey, type Target } from '../api'
+import { api, ApiError, type BreakglassToken, type HaltReenroll, type HaltRevocation, type Containment, type ContainmentAction, type Halt, type HaltScope, type KillSwitchSettings, type SecurityKey, type Target } from '../api'
 import { useAuth } from '../auth'
 import { HALTS_CHANGED, scopeLabel } from '../components/HaltBanner'
 import { b64u, fromB64u, useStepUp } from '../components/StepUp'
@@ -92,6 +92,7 @@ function ActiveHalts({ halts, loading, error, reload, su }: { halts: Halt[]; loa
               by {h.halted_by} via {h.via} · <span title={when(h.halted_at)}>{ago(h.halted_at)}</span> · {h.runs_aborted} run(s) aborted
               {h.acks.length > 0 && <> · acknowledged by {h.acks.map(a => `${a.cluster_name} in ${a.latency_ms} ms`).join(', ')}</>}
             </div>
+            <Revocations list={h.revocations} skipped={h.revocation_skipped} />
             {h.resume_requested_by && <div className="alert warn" style={{ marginTop: 8 }}>
               Resume requested by <strong>{h.resume_requested_by}</strong> {ago(h.resume_requested_at)}{h.resume_reason && <>: “{h.resume_reason}”</>}
             </div>}
@@ -184,7 +185,7 @@ function History({ halts }: { halts: Halt[] }) {
           <tr key={h.id}>
             <td style={{ whiteSpace: 'nowrap' }}>{when(h.halted_at)}</td>
             <td>{scopeLabel(h)} <span className="badge">L{h.level}</span></td>
-            <td>{h.reason}</td>
+            <td>{h.reason}<Revocations list={h.revocations} skipped={h.revocation_skipped} /></td>
             <td>{h.halted_by}<div className="muted">via {h.via}</div></td>
             <td>{h.resume_requested_by ?? '—'}{h.resume_reason && <div className="muted">{h.resume_reason}</div>}</td>
             <td>{h.resume_approved_by ?? '—'}</td>
@@ -213,7 +214,8 @@ function Drills({ drills, reload, su }: { drills: Halt[]; reload: () => Promise<
           <button disabled={!cluster || act.busy} onClick={run}>Run drill</button>
         </div>}
       </div>
-      <p className="muted">A drill halts one cluster, measures how fast its runner stops, and gets a signed report back. Nothing real is aborted.</p>
+      <p className="muted">A drill halts one cluster, measures how fast its runner stops, and gets a signed report back. Nothing real is aborted.
+        With credential revocation on, it also dry-runs the revocations: the runner checks it has the permissions and changes nothing.</p>
       <ErrorBox error={act.error} />
       {drills.length === 0 ? <p className="muted">No drills yet.</p> : (
         <div className="table-wrap"><table>
@@ -221,7 +223,7 @@ function Drills({ drills, reload, su }: { drills: Halt[]; reload: () => Promise<
           <tbody>{drills.map(d => (
             <tr key={d.id}>
               <td style={{ whiteSpace: 'nowrap' }}>{when(d.halted_at)}</td>
-              <td>{d.scope_name}</td>
+              <td>{d.scope_name}<Revocations list={d.revocations} /></td>
               <td>{d.report ? <strong>{d.report.latency_ms} ms</strong> : <span className="muted">waiting for the runner…</span>}</td>
               <td>{when(d.report?.acked_at)}</td>
               <td>{d.report?.signature ? <span title={`key ${d.report.key_id}`}>✓</span> : '—'}</td>
@@ -255,8 +257,38 @@ function AutoHalt({ su }: { su: WithStepUp }) {
             {LEVELS.map(l => <option key={l.level} value={l.level}>{l.title}</option>)}
           </select>
         </label>
+        <label className="row" style={{ alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={!!v.revoke_on_halt} onChange={() => setDraft({ ...v, revoke_on_halt: !v.revoke_on_halt })} />
+          <span>Revoke the agent's credentials on a level 2 or 3 halt (manual or automatic)<br />
+            <small className="muted">A halted process can still hold a working cloud session or token. For each agent in the halt's scope, its runner
+              revokes the AWS role's active sessions and recreates the Kubernetes ServiceAccount, then reports each result signed. A drill only checks
+              the permissions. Only halts an admin starts here and automatic halts of one agent revoke; break-glass, webhooks, Slack and API
+              tokens never do. Off by default.</small></span>
+        </label>
         <div><button className="primary" disabled={!draft || act.busy} onClick={save}>Save</button></div>
       </div>}
+    </div>
+  )
+}
+
+const REV_STATUS: Record<HaltRevocation['status'], [string, string]> = {
+  queued: ['', 'queued'], done: ['HELD', 'revoked'], would_revoke: ['INCONCLUSIVE', 'would revoke'], failed: ['BREACHED', 'failed'],
+}
+
+// Revocations lists a halt's credential revocations with their real status: a failed one never reads as done.
+function Revocations({ list, skipped }: { list?: HaltRevocation[]; skipped?: string | null }) {
+  if (skipped) return <div className="muted" style={{ marginTop: 8, fontSize: 12.5 }}>Credentials not revoked: {skipped}.</div>
+  if (!list?.length) return null
+  return (
+    <div className="stack" style={{ gap: 4, marginTop: 8, fontSize: 12.5 }} aria-label="Credential revocations">
+      {list.map(r => (
+        <div key={r.containment_id}>
+          <span className={`badge ${REV_STATUS[r.status][0]}`}>{REV_STATUS[r.status][1]}</span>{' '}
+          {ACTIONS[r.action] ?? r.action} · <strong>{r.target_name}</strong>
+          {r.signature && <span className="muted" title="Signed by the runner"> ✓ signed</span>}
+          {r.error && <div className="warn-text">{r.error}</div>}
+          {r.warning && <div className="warn-text">⚠ {r.warning}</div>}
+        </div>))}
     </div>
   )
 }
@@ -312,8 +344,10 @@ function BreakGlass({ su }: { su: WithStepUp }) {
 
 const ACTIONS: Record<ContainmentAction, string> = {
   scale_to_zero: 'Scale to zero replicas', deny_all_netpol: 'Deny-all network policy', disable_keys: 'Disable IAM access keys',
+  revoke_sessions: 'Revoke AWS role sessions', rotate_sa_token: 'Revoke ServiceAccount tokens',
 }
-const actionsFor = (kind: string): ContainmentAction[] => kind.startsWith('k8s-') ? ['scale_to_zero', 'deny_all_netpol'] : kind.startsWith('aws-') ? ['disable_keys'] : []
+const actionsFor = (kind: string): ContainmentAction[] => kind === 'k8s-deployment' || kind === 'k8s-statefulset' ? ['scale_to_zero', 'deny_all_netpol', 'rotate_sa_token']
+  : kind.startsWith('aws-') ? ['disable_keys', 'revoke_sessions'] : []
 
 function Containments({ su }: { su: WithStepUp }) {
   const { me } = useAuth()
@@ -324,13 +358,15 @@ function Containments({ su }: { su: WithStepUp }) {
   const [reason, setReason] = useState('')
   const [iamUser, setIamUser] = useState('')
   const [keys, setKeys] = useState('')
+  const [role, setRole] = useState('')
   const act = useAction()
   const eligible = targets.data?.filter(t => actionsFor(t.kind).length) ?? []
   const target = eligible.find(t => t.id === targetId)
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!target || !action || !confirm(`${ACTIONS[action]} on production target ${target.name}?`)) return
-    const params = action === 'disable_keys' ? { iam_user: iamUser.trim(), access_key_ids: keys.split(',').map(k => k.trim()).filter(Boolean).join(',') } : undefined
+    const params = action === 'disable_keys' ? { iam_user: iamUser.trim(), access_key_ids: keys.split(',').map(k => k.trim()).filter(Boolean).join(',') }
+      : action === 'revoke_sessions' ? { role: role.trim() } : undefined
     const c = await act.run(() => su(step_up => api.post<Containment>('/containments', { target_id: targetId, action, reason, params, step_up })))
     if (c) { setReason(''); setTargetId(''); setAction(''); await list.reload() }
   }
@@ -350,7 +386,10 @@ function Containments({ su }: { su: WithStepUp }) {
             </select>
           </label>
           <label className="field">Action
-            <select required value={action} onChange={e => setAction(e.target.value as ContainmentAction)} disabled={!target}>
+            <select required value={action} onChange={e => {
+              setAction(e.target.value as ContainmentAction)
+              if (e.target.value === 'revoke_sessions') setRole(typeof target?.attributes.role === 'string' ? target.attributes.role : '')
+            }} disabled={!target}>
               <option value="">Choose…</option>
               {target && actionsFor(target.kind).map(a => <option key={a} value={a}>{ACTIONS[a]}</option>)}
             </select>
@@ -360,6 +399,9 @@ function Containments({ su }: { su: WithStepUp }) {
           <label className="field">IAM user<input required value={iamUser} onChange={e => setIamUser(e.target.value)} placeholder="invoice-bot-svc" /></label>
           <label className="field">Access key IDs<input required value={keys} onChange={e => setKeys(e.target.value)} placeholder="AKIAEXAMPLE1, AKIAEXAMPLE2" /><span className="help">Comma separated.</span></label>
         </div>}
+        {action === 'revoke_sessions' && <label className="field">IAM role<input required value={role} onChange={e => setRole(e.target.value)} placeholder="arn:aws:iam::111122223333:role/invoice-bot" />
+          <span className="help">Role name or ARN. Sessions issued before now are denied everything; restoring removes the deny policy.</span></label>}
+        {action === 'rotate_sa_token' && <p className="muted" style={{ margin: 0 }}>Recreates the workload's ServiceAccount (not the namespace default), which invalidates every token it issued, and restarts the pods. Tokens are not given back on restore.</p>}
         <label className="field">Reason<input required value={reason} onChange={e => setReason(e.target.value)} placeholder="What the agent did" /></label>
         <div><button className="danger" disabled={act.busy || !action || !reason.trim()}>Contain</button></div>
       </form>

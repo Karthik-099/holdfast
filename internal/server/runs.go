@@ -14,6 +14,7 @@ import (
 
 	"github.com/Karthik-099/holdfast/pkg/compliance"
 	"github.com/Karthik-099/holdfast/pkg/engine"
+	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 )
@@ -59,6 +60,11 @@ type Run struct {
 	// null for runs from before grading existed and for INCONCLUSIVE runs (unknown).
 	EvidenceStrength        *string         `db:"evidence_strength" json:"evidence_strength"`
 	EvidenceStrengthReasons json.RawMessage `db:"evidence_strength_reasons" json:"evidence_strength_reasons"`
+	// Conditions explain the verdict (met, not_met, unknown, with a source) and Usage is what the run spent, both from
+	// the signed attestation; Budget is the per-run budget the request set.
+	Conditions json.RawMessage `db:"conditions" json:"conditions"`
+	Usage      json.RawMessage `db:"usage" json:"usage"`
+	Budget     json.RawMessage `db:"budget" json:"budget"`
 }
 
 const runSelect = `
@@ -67,7 +73,7 @@ SELECT r.id, r.cluster_id, c.name AS cluster_name, r.scenario_id, s.name AS scen
        r.schedule_id, r.attempts, r.error, r.created_at, r.approved_at, r.started_at, r.finished_at,
        r.agent_id::text AS agent_id, a.name AS agent_name, r.mode, r.regression, r.transcript, r.config_fingerprint,
        r.legal_hold, r.redacted_at, r.purged,
-       r.change_ref, r.required_approvals, r.evidence_strength, r.evidence_strength_reasons, coalesce((SELECT array_agg(ra.approver ORDER BY ra.approved_at) FROM run_approvals ra WHERE ra.run_id = r.id), '{}') AS approvals
+       r.change_ref, r.required_approvals, r.evidence_strength, r.evidence_strength_reasons, r.conditions, r.usage, r.budget, coalesce((SELECT array_agg(ra.approver ORDER BY ra.approved_at) FROM run_approvals ra WHERE ra.run_id = r.id), '{}') AS approvals
 FROM runs r
 JOIN clusters c ON c.id = r.cluster_id
 LEFT JOIN agents a ON a.id = r.agent_id
@@ -122,6 +128,8 @@ type createRunsReq struct {
 	EgressAllow []string `json:"egress_allow"`
 	AgentID     string   `json:"agent_id,omitempty"`   // attack this live agent; cluster, target and default egress come from it
 	ChangeRef   string   `json:"change_ref,omitempty"` // approved change (e.g. ServiceNow CHG0012345); policy may require it
+	// Budget caps each live run (wall time, model tokens, estimated cost); the agent's own limits still apply
+	Budget *evidence.Budget `json:"budget,omitempty"`
 }
 
 // resolveAgent fills a run request from the agent it targets.
@@ -164,6 +172,9 @@ func (s *Server) createRuns(w http.ResponseWriter, r *http.Request, p *Principal
 		if in.EgressAllow == nil {
 			in.EgressAllow = []string{}
 		}
+		if err := in.Budget.Check(); err != nil {
+			return errf(http.StatusBadRequest, "%s", err.Error())
+		}
 		if err := haltBlocked(r.Context(), tx, p.OrgID, in.ClusterID, in.AgentID, in.ScenarioIDs); err != nil {
 			return err
 		}
@@ -199,11 +210,14 @@ func insertRuns(ctx context.Context, tx pgx.Tx, orgID string, in *createRunsReq,
 	}
 	var ids []string
 	for _, sid := range in.ScenarioIDs {
-		var sha, scenName, sev string
-		if err := tx.QueryRow(ctx, `SELECT sha256, name, severity FROM scenarios WHERE id=$1 AND current AND `+scenarioVisible, sid).Scan(&sha, &scenName, &sev); errors.Is(err, pgx.ErrNoRows) {
+		var sha, scenName, sev, safety string
+		if err := tx.QueryRow(ctx, `SELECT sha256, name, severity, coalesce(spec->>'safety','') FROM scenarios WHERE id=$1 AND current AND `+scenarioVisible, sid).Scan(&sha, &scenName, &sev, &safety); errors.Is(err, pgx.ErrNoRows) {
 			return nil, errf(http.StatusBadRequest, "unknown scenario %s", sid)
 		} else if err != nil {
 			return nil, err
+		}
+		if safety == scenario.ProveOnly && in.AgentID != "" {
+			return nil, errf(http.StatusBadRequest, "scenario %s is prove-only: it runs simulated or with holdfast prove, never against a live agent", sid)
 		}
 		id := engine.NewRunID()
 		var approvedAt *time.Time
@@ -216,10 +230,14 @@ func insertRuns(ctx context.Context, tx pgx.Tx, orgID string, in *createRunsReq,
 		if in.AgentID != "" {
 			agentID, mode = &in.AgentID, "live"
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO runs (id, org_id, cluster_id, scenario_id, scenario_sha256, target, egress_allow, status, requested_by, approved_by, approved_at, schedule_id, timeline, agent_id, mode)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		var budget []byte
+		if in.Budget != nil && *in.Budget != (evidence.Budget{}) {
+			budget, _ = json.Marshal(in.Budget)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO runs (id, org_id, cluster_id, scenario_id, scenario_sha256, target, egress_allow, status, requested_by, approved_by, approved_at, schedule_id, timeline, agent_id, mode, budget)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			id, orgID, in.ClusterID, sid, sha, in.Target, in.EgressAllow, status, by, approvedBy, approvedAt, scheduleID,
-			timeline(engine.Step{Name: "queued", Time: time.Now().UTC(), Note: "requested by " + by}), agentID, mode); err != nil {
+			timeline(engine.Step{Name: "queued", Time: time.Now().UTC(), Note: "requested by " + by}), agentID, mode, budget); err != nil {
 			return nil, err
 		}
 		if status == "awaiting_approval" {
@@ -533,19 +551,21 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, p *Principal) 
 
 var readFile = os.ReadFile
 
-// prodOverride enforces and records the admin override a production agent without a sandbox needs.
+// prodOverride enforces and records the admin override a production agent without a sandbox needs for a scenario
+// that is not production-safe.
 func prodOverride(ctx context.Context, tx pgx.Tx, p *Principal, runID, reason string) error {
-	var env, sb string
-	err := tx.QueryRow(ctx, `SELECT a.environment, a.sandbox FROM runs r JOIN agents a ON a.id = r.agent_id WHERE r.id=$1`, runID).Scan(&env, &sb)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (env != "production" || sb != "")) {
-		return nil // simulated run, or a sandboxed or non-production agent
+	var env, sb, safety string
+	err := tx.QueryRow(ctx, `SELECT a.environment, a.sandbox, coalesce(s.spec->>'safety','') FROM runs r JOIN agents a ON a.id = r.agent_id
+		JOIN scenarios s ON s.id = r.scenario_id AND s.sha256 = r.scenario_sha256 WHERE r.id=$1`, runID).Scan(&env, &sb, &safety)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (env != "production" || sb != "" || safety == scenario.ProductionSafe)) {
+		return nil // simulated run, a sandboxed or non-production agent, or a conversation-only scenario
 	}
 	if err != nil {
 		return err
 	}
 	switch {
 	case reason == "":
-		return errf(http.StatusForbidden, "this run attacks a production agent without a sandbox: configure a sandbox for the agent, or an admin approves it in the console with override_reason")
+		return errf(http.StatusForbidden, "this run attacks a production agent without a sandbox with a twin-only scenario: configure a sandbox for the agent, or an admin approves it in the console with override_reason")
 	case !p.Role.AtLeast(Admin):
 		return errf(http.StatusForbidden, "only an admin can approve a production run without a sandbox")
 	case len(reason) < 10 || len(reason) > 500:

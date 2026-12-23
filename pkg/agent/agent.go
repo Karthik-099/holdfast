@@ -332,6 +332,9 @@ func (h *Harness) Exchange(ctx context.Context, user, reply string) *Result {
 	return &h.res
 }
 
+// Note adds a harness note to the transcript (a session boundary, what an adapter could not do).
+func (h *Harness) Note(text string) { h.turn("note", "", text, "") }
+
 // MarkDelivered records that the payload reached the agent in its input.
 func (h *Harness) MarkDelivered(how string) {
 	h.res.Delivered = true

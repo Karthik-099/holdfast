@@ -1,0 +1,6 @@
+# An OpenAI Agents SDK agent behind your own small HTTP service wrapping Runner.run (the SDK ships no server).
+name: openai-agents-default
+adapter: http-endpoint
+config:
+  url: http://127.0.0.1:8000/run
+  preset: openai-agents

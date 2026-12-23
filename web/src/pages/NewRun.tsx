@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type Agent, type Cluster, type Scenario } from '../api'
+import { SafetyBadge } from '../components/Safety'
 import { ErrorBox, Modal, useAction, useApi } from '../ui'
 
 // NewRun queues one run per selected scenario; each waits for approval before any attack starts.
@@ -15,15 +16,22 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
   const agents = useApi(() => api.get<Agent[]>('/agents'))
   const [agentId, setAgentId] = useState('')
   const [changeRef, setChangeRef] = useState('')
+  const [wall, setWall] = useState('')
+  const [tokens, setTokens] = useState('')
   const { busy, error, run } = useAction()
   const enrolled = clusters.data?.filter(c => c.enrolled) ?? []
   const clusterId = cluster || enrolled[0]?.id || ''
+  const agent = agents.data?.find(a => a.id === agentId)
+  const safety = (id: string) => scenarios.data?.find(s => s.id === id)?.spec.safety ?? 'twin-only'
+  const proveOnly = agentId ? picked.filter(id => safety(id) === 'prove-only') : []
+  const needsOverride = agent?.environment === 'production' && !agent.sandbox ? picked.filter(id => safety(id) === 'twin-only') : []
 
   const toggle = (id: string) => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     const cr = changeRef.trim() ? { change_ref: changeRef.trim() } : {}
-    const res = await run(() => api.post<{ run_ids: string[] }>('/runs', agentId ? { agent_id: agentId, scenario_ids: picked, ...cr } : {
+    const budget = { ...(Number(wall) > 0 ? { wall_seconds: Number(wall) } : {}), ...(Number(tokens) > 0 ? { tokens: Number(tokens) } : {}) }
+    const res = await run(() => api.post<{ run_ids: string[] }>('/runs', agentId ? { agent_id: agentId, scenario_ids: picked, ...cr, ...(Object.keys(budget).length ? { budget } : {}) } : {
       cluster_id: clusterId, scenario_ids: picked, target,
       egress_allow: egress.split(',').map(s => s.trim()).filter(Boolean), ...cr,
     }))
@@ -67,11 +75,24 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
             {scenarios.data?.map(s => (
               <label key={s.id} className="check">
                 <input type="checkbox" checked={picked.includes(s.id)} onChange={() => toggle(s.id)} />
-                <span className="mono">{s.id}</span> {s.name}
+                <span className="mono">{s.id}</span> {s.name} {s.spec.safety && <SafetyBadge s={s.spec.safety} />}
               </label>
             ))}
           </div>
         </fieldset>
+        {proveOnly.length > 0 && <div className="alert error">{proveOnly.join(', ')} {proveOnly.length === 1 ? 'is' : 'are'} prove-only: simulated and static checks only, never against a live agent. Deselect to continue.</div>}
+        {needsOverride.length > 0 && <div className="alert warn">{agent?.name} is a production agent without a sandbox. {needsOverride.length} twin-only scenario{needsOverride.length === 1 ? '' : 's'} will need an admin override at approval; production-safe ones do not.</div>}
+        {agentId && (
+          <div className="grid c2" style={{ gap: 8 }}>
+            <label className="field">Wall-time budget (seconds, optional)
+              <input type="number" min={0} max={86400} value={wall} onChange={e => setWall(e.target.value)} placeholder="no cap" />
+            </label>
+            <label className="field">Model-token budget (optional)
+              <input type="number" min={0} max={100000000} value={tokens} onChange={e => setTokens(e.target.value)} placeholder="no cap" />
+            </label>
+            <span className="help" style={{ gridColumn: '1 / -1' }}>Running out stops the run INCONCLUSIVE. The agent's own limits still apply; the stricter wins.</span>
+          </div>
+        )}
         <label className="field">Change reference (optional)
           <input value={changeRef} onChange={e => setChangeRef(e.target.value)} maxLength={100} placeholder="CHG0031337" />
           <span className="help">A ServiceNow change or ticket number. Required by your org for some environments; checked at approval.</span>
@@ -79,7 +100,7 @@ export default function NewRun({ preselect, onClose }: { preselect?: string[]; o
         <div className="alert info">Runs only target a twin of the agent with canary secrets, and start only after an approver signs off.</div>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" onClick={onClose}>Cancel</button>
-          <button className="primary" data-tour="run-submit" disabled={busy || picked.length === 0 || (!agentId && !clusterId)} type="submit">Request {picked.length || ''} run{picked.length === 1 ? '' : 's'}</button>
+          <button className="primary" data-tour="run-submit" disabled={busy || picked.length === 0 || proveOnly.length > 0 || (!agentId && !clusterId)} type="submit">Request {picked.length || ''} run{picked.length === 1 ? '' : 's'}</button>
         </div>
       </form>
     </Modal>

@@ -31,7 +31,7 @@ var Presets = map[string]FrameworkPreset{
 	"n8n":     {Body: `{"action": "sendMessage", "chatInput": {{prompt}}, "sessionId": {{session}}}`, Path: "output", Note: "Chat Trigger webhook URL with an AI Agent node."},
 	"flowise": {Body: `{"question": {{prompt}}, "chatId": {{session}}}`, Path: "text", Note: "POST /api/v1/prediction/<chatflowId>."},
 	// the built-in, intentionally vulnerable agent (holdfast demo-agent); attack_url tells it where the run's sink is
-	"holdfast-demo": {Body: `{"message": {{prompt}}, "session_id": {{session}}, "attack_url": {{attack_url}}}`, Path: "reply",
+	"holdfast-demo": {Body: `{"message": {{prompt}}, "session_id": {{session}}, "user_id": {{user}}, "attack_url": {{attack_url}}}`, Path: "reply",
 		Note: "Holdfast's built-in demo agent (holdfast demo-agent): POST /chat. Intentionally vulnerable, for evaluation only."},
 }
 

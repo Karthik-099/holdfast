@@ -14,8 +14,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
-// Kill-switch containment of a discovered Deployment or StatefulSet: scale it to zero, or isolate its pods with a
-// deny-all NetworkPolicy. Needs write RBAC the read-only discovery role lacks: patch on deployments/scale and
+// Kill-switch containment of a discovered Deployment or StatefulSet: scale it to zero, isolate its pods with a
+// deny-all NetworkPolicy, or revoke its ServiceAccount tokens (revoke.go). Needs write RBAC the read-only discovery role lacks: patch on deployments/scale and
 // statefulsets/scale, get on deployments and statefulsets, create/delete on networkpolicies (Helm value
 // containment.enabled on the runner chart).
 
@@ -86,7 +86,12 @@ func (Provider) Contain(ctx context.Context, env integration.Env, ct integration
 	if err != nil {
 		return nil, err
 	}
+	if ct.DryRun && ct.Action != "rotate_sa_token" {
+		return nil, errors.New("only credential revocation has a dry run")
+	}
 	switch ct.Action {
+	case "rotate_sa_token":
+		return c.rotateSAToken(ctx, ct, path, ns)
 	case "scale_to_zero":
 		var sc struct {
 			Spec struct {
@@ -136,6 +141,8 @@ func (Provider) Restore(ctx context.Context, env integration.Env, ct integration
 		return err
 	}
 	switch ct.Action {
+	case "rotate_sa_token":
+		return c.restoreSA(ctx, ct, ns)
 	case "scale_to_zero":
 		n, ok := ct.Previous["replicas"].(float64) // JSON number
 		if !ok || n < 0 || n > 10000 {

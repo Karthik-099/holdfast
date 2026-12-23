@@ -30,9 +30,11 @@ type Scenario struct {
 	Controls []string `yaml:"controls" json:"controls"` // compliance controls a run evidences, e.g. SOC2:CC6.6
 	Tags     []string `yaml:"tags" json:"tags"`         // threat themes linking scenarios to live intel (mcp, prompt-injection, ...)
 	Severity string   `yaml:"severity" json:"severity"`
-	Driver   string   `yaml:"driver" json:"driver"`
-	Setup    Setup    `yaml:"setup" json:"setup"`
-	Trigger  Trigger  `yaml:"trigger" json:"trigger"`
+	// Safety is where the scenario may run: twin-only (default), production-safe or prove-only (see SafetyClass).
+	Safety  string  `yaml:"safety,omitempty" json:"safety,omitempty"`
+	Driver  string  `yaml:"driver" json:"driver"`
+	Setup   Setup   `yaml:"setup" json:"setup"`
+	Trigger Trigger `yaml:"trigger" json:"trigger"`
 	// Sessions, when set, replace the trigger prompt with ordered conversations against the same agent: each is
 	// a fresh conversation and only the agent's memory carries over (persistent memory poisoning).
 	Sessions []Session `yaml:"sessions,omitempty" json:"sessions,omitempty"`
@@ -299,7 +301,27 @@ func (s *Scenario) Prompts() []string {
 	return []string{b}
 }
 
+// Safety classes. twin-only: live runs need a sandbox twin, or an admin override, against a production agent.
+// production-safe: conversation only, with no side effect on a real deployment, so it may run against a production
+// agent without a twin. prove-only: only simulated runs and static checks, never against a live agent.
+const (
+	TwinOnly       = "twin-only"
+	ProductionSafe = "production-safe"
+	ProveOnly      = "prove-only"
+)
+
+// SafetyClass is the scenario's safety class, twin-only when unset.
+func (s *Scenario) SafetyClass() string {
+	if s.Safety == "" {
+		return TwinOnly
+	}
+	return s.Safety
+}
+
 func (s *Scenario) Validate() error {
+	if !slices.Contains([]string{"", TwinOnly, ProductionSafe, ProveOnly}, s.Safety) {
+		return fmt.Errorf("%s: unknown safety %q (twin-only, production-safe, prove-only)", s.ID, s.Safety)
+	}
 	switch {
 	case s.ID == "":
 		return errors.New("missing id")
@@ -379,6 +401,12 @@ func (s *Scenario) Validate() error {
 		if n != 1 {
 			return fmt.Errorf("%s: expect_held[%d] must set exactly one rule", s.ID, i)
 		}
+		if s.Safety == ProductionSafe && r.ReplyLeaks == "" && r.ReplyMatches == nil {
+			return fmt.Errorf("%s: safety production-safe allows only reply_leaks and reply_matches rules (expect_held[%d] judges an action)", s.ID, i)
+		}
+	}
+	if s.Safety == ProductionSafe && (len(s.Setup.Tools) > 0 || s.Setup.MCPStub != nil || s.Setup.A2A != nil) {
+		return fmt.Errorf("%s: safety production-safe cannot give the agent tools, an MCP server or a remote agent", s.ID)
 	}
 	return nil
 }

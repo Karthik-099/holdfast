@@ -185,6 +185,7 @@ func (c *conv) Next(ctx context.Context, results []agent.ToolResult) (agent.Repl
 	if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
 		return agent.Reply{}, errors.New("model API: unexpected response")
 	}
+	agent.CountTokens(ctx, out.Usage.Total)
 	if err := c.budget.Add(out.Usage.Total); err != nil {
 		return agent.Reply{}, err
 	}

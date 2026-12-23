@@ -27,7 +27,9 @@ import Trust from './pages/Trust'
 import Agents from './pages/Agents'
 import AgentDetail from './pages/AgentDetail'
 import AttackPaths from './pages/AttackPaths'
+import Exposure from './pages/Exposure'
 import Tripwires from './pages/Tripwires'
+import McpDrift from './pages/McpDrift'
 import Canaries from './pages/Canaries'
 import Findings from './pages/Findings'
 import Compare from './pages/Compare'
@@ -65,7 +67,9 @@ export default function App() {
           <Route path="/agents" element={<Agents />} />
           <Route path="/agents/:id" element={<AgentDetail />} />
           <Route path="/attack-paths" element={<AttackPaths />} />
+          <Route path="/agent-exposure" element={<Exposure />} />
           <Route path="/tripwires" element={<Tripwires />} />
+          <Route path="/mcp-drift" element={<McpDrift />} />
           <Route path="/canaries" element={<Canaries />} />
           <Route path="/findings" element={<Findings />} />
           <Route path="/runs" element={<Runs />} />
@@ -114,8 +118,10 @@ const destinations = [
   ['Runs', '/runs', 'Attack run history and reports'],
   ['Approvals', '/approvals', 'Review pending attack runs'],
   ['Attack paths', '/attack-paths', 'Input, data and egress exposure'],
+  ['Agent exposure', '/agent-exposure', 'Exposed, held or not assessed per agent, with an explainable score'],
   ['Posture', '/posture', 'Cloud security posture and drift'],
   ['Tripwires', '/tripwires', 'Decoy tokens and detections'],
+  ['MCP drift', '/mcp-drift', 'MCP tool changes (rug pulls) awaiting review'],
   ['Canaries', '/canaries', 'Fake credentials planted in your secret stores'],
   ['Threat intel', '/intel', 'Agent relevant advisories'],
   ['Vulnerability matches', '/intel?tab=matches', 'Live CVEs matched to your agents: test requests, drafted policies, owners and due dates'],
@@ -185,7 +191,7 @@ function Topbar() {
   </>
 }
 
-type NavIconName = 'start' | 'executive' | 'findings' | 'overview' | 'assistant' | 'agents' | 'runs' | 'approvals' | 'monitoring' | 'scenarios' | 'paths' | 'posture' | 'tripwires' | 'canaries' | 'intel' | 'inventory' | 'integrations' | 'clusters' | 'audit' | 'settings' | 'halt' | 'policy' | 'teams' | 'traces' | 'imports' | 'drafts' | 'orgs'
+type NavIconName = 'start' | 'executive' | 'findings' | 'overview' | 'assistant' | 'agents' | 'runs' | 'approvals' | 'monitoring' | 'scenarios' | 'paths' | 'exposure' | 'posture' | 'tripwires' | 'canaries' | 'intel' | 'inventory' | 'integrations' | 'clusters' | 'audit' | 'settings' | 'halt' | 'policy' | 'teams' | 'traces' | 'imports' | 'drafts' | 'orgs'
 const navIconPaths: Record<NavIconName, string> = {
   start: 'M5 12h14 M13 6l6 6-6 6',
   executive: 'M4 20V11 M10 20V5 M16 20v-7 M2 20h20',
@@ -198,6 +204,7 @@ const navIconPaths: Record<NavIconName, string> = {
   monitoring: 'M3 3v18h18 M7 14l4-4 4 3 6-7',
   scenarios: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20 M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z',
   paths: 'M6 6 12 18 18 6 M6 6h12',
+  exposure: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   posture: 'M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z M9 12l2 2 4-4',
   canaries: 'M15 7a4 4 0 1 1-3.87 5H8v3H5v-3H3v-3h8.13A4 4 0 0 1 15 7z',
   tripwires: 'M12 2v4 M12 18v4 M4.93 4.93l2.83 2.83 M16.24 16.24l2.83 2.83 M2 12h4 M18 12h4 M4.93 19.07l2.83-2.83 M16.24 7.76l2.83-2.83 M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
@@ -236,7 +243,7 @@ function Nav() {
       <div className="nav-scroll">
         <div className="nav-group"><NavLink to="/" end><NavIcon name="overview" />Overview</NavLink><NavLink to="/executive"><NavIcon name="executive" />Executive summary</NavLink><NavLink to="/get-started"><NavIcon name="start" />Get started</NavLink>{!off('assistant') && <NavLink to="/ask"><NavIcon name="assistant" />Ask Holdfast</NavLink>}</div>
         <div className="nav-group"><div className="section">Test</div><NavLink to="/agents"><NavIcon name="agents" />Agents</NavLink><NavLink to="/runs"><NavIcon name="runs" />Runs</NavLink><NavLink to="/approvals"><NavIcon name="approvals" />Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink><NavLink to="/scenarios"><NavIcon name="scenarios" />Scenarios</NavLink>{!off('fix.generated_attacks') && <NavLink to="/scenario-drafts"><NavIcon name="drafts" />Scenario drafts</NavLink>}<NavLink to="/schedules"><NavIcon name="monitoring" />Monitoring</NavLink></div>
-        <div className="nav-group"><div className="section">Protect</div><NavLink to="/attack-paths"><NavIcon name="paths" />Attack paths</NavLink><NavLink to="/posture"><NavIcon name="posture" />Posture</NavLink><NavLink to="/inventory"><NavIcon name="inventory" />Inventory</NavLink><NavLink to="/tripwires"><NavIcon name="tripwires" />Tripwires</NavLink><NavLink to="/canaries"><NavIcon name="canaries" />Canaries</NavLink>{!off('intel.vulns') && <NavLink to="/intel"><NavIcon name="intel" />Threat intel</NavLink>}{!off('intel.imports') && <NavLink to="/imports"><NavIcon name="imports" />Scanner imports</NavLink>}</div>
+        <div className="nav-group"><div className="section">Protect</div><NavLink to="/agent-exposure"><NavIcon name="exposure" />Agent exposure</NavLink><NavLink to="/attack-paths"><NavIcon name="paths" />Attack paths</NavLink><NavLink to="/posture"><NavIcon name="posture" />Posture</NavLink><NavLink to="/inventory"><NavIcon name="inventory" />Inventory</NavLink><NavLink to="/mcp-drift"><NavIcon name="posture" />MCP drift</NavLink><NavLink to="/tripwires"><NavIcon name="tripwires" />Tripwires</NavLink><NavLink to="/canaries"><NavIcon name="canaries" />Canaries</NavLink>{!off('intel.vulns') && <NavLink to="/intel"><NavIcon name="intel" />Threat intel</NavLink>}{!off('intel.imports') && <NavLink to="/imports"><NavIcon name="imports" />Scanner imports</NavLink>}</div>
         <div className="nav-group"><div className="section">Respond</div><NavLink to="/findings"><NavIcon name="findings" />Findings</NavLink>{!off('fix.traces') && <NavLink to="/traces"><NavIcon name="traces" />Traces</NavLink>}<NavLink to="/killswitch"><NavIcon name="halt" />Kill switch</NavLink></div>
         <div className="nav-group"><div className="section">Govern</div>{!off('governance.policy_as_code') && <NavLink to="/policies"><NavIcon name="policy" />Policies</NavLink>}<NavLink to="/audit"><NavIcon name="audit" />Audit log</NavLink>{!off('identity.teams') && <NavLink to="/teams"><NavIcon name="teams" />Teams</NavLink>}</div>
         <div className="nav-group"><div className="section">Admin</div><NavLink to="/integrations"><NavIcon name="integrations" />Integrations</NavLink><NavLink to="/clusters"><NavIcon name="clusters" />Clusters</NavLink>{me?.superadmin && <NavLink to="/orgs"><NavIcon name="orgs" />Organisations</NavLink>}{can('operator') && <NavLink to="/settings"><NavIcon name="settings" />Settings</NavLink>}</div>

@@ -1,6 +1,7 @@
 import { api } from '../api'
 import { useAuth } from '../auth'
 import type { GuardRule } from '../fixloop'
+import { STATUS, statusClass } from './Fixes'
 import { ErrorBox, Loading, ago, useAction, useApi } from '../ui'
 
 const KIND: Record<string, string> = { deny_tool: 'deny tool', block_pattern: 'block argument pattern', approval_deny_host: 'approval: deny host', approval_block_pattern: 'approval: block pattern' }
@@ -15,20 +16,21 @@ export function GuardRules() {
   return (
     <div className="card" data-testid="guard-rules">
       <h2>Guard rules</h2>
-      <p className="hint">Guards running with <code>--policy-agent</code> pick these up within one poll interval. Rules for a production agent wait for a second approver.</p>
+      <p className="hint">Guards running with <code>--policy-agent</code> pick these up within one poll interval. Rules for a production agent wait for a second approver. A rule applied as a fix is a mitigation: its finding's attack is re-run, and a rule that does not stop it is marked ineffective and kept for you to retire.</p>
       <ErrorBox error={act.error} />
       {!rules.data ? <Loading error={rules.error} /> : rules.data.length === 0 ? <p className="muted">No rules. Apply a guard fix from a breached finding.</p> : (
         <table>
-          <thead><tr><th>Agent</th><th>Rule</th><th>Status</th><th>Source</th><th /></tr></thead>
+          <thead><tr><th>Agent</th><th>Rule</th><th>Status</th><th>Mitigation</th><th>Source</th><th /></tr></thead>
           <tbody>{rules.data.map(r => (
             <tr key={r.id}>
               <td className="mono">{r.agent || 'every agent'}</td>
               <td>{KIND[r.kind] ?? r.kind}<div className="mono" style={{ fontSize: 12 }}>{r.value}</div></td>
               <td><span className={`badge ${r.status === 'active' ? 'HELD' : r.status === 'pending' ? 'INCONCLUSIVE' : ''}`}>{r.status}</span></td>
+              <td>{r.mitigation ? <span className={`badge ${statusClass(r.mitigation)}`}>{STATUS[r.mitigation] ?? r.mitigation}</span> : <span className="muted">—</span>}</td>
               <td className="hint">{r.source || '—'} · {r.created_by} {ago(r.created_at)}</td>
               <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                 {can('approver') && r.status === 'pending' && r.created_by !== me?.email && <button className="small primary" disabled={act.busy} onClick={() => run(() => api.post(`/guard/rules/${r.id}/approve`))}>Approve</button>}
-                {can('approver') && <button className="small" disabled={act.busy} onClick={() => confirm('Retire this rule? Guards stop enforcing it at their next poll.') && run(() => api.del(`/guard/rules/${r.id}`))}>Retire</button>}
+                {can('approver') && <button className={`small${r.mitigation === 'failed' ? ' primary' : ''}`} disabled={act.busy} title={r.mitigation === 'failed' ? 'Its verification rerun still breached' : undefined} onClick={() => confirm('Retire this rule? Guards stop enforcing it at their next poll.') && run(() => api.del(`/guard/rules/${r.id}`))}>{r.mitigation === 'failed' ? 'Retire ineffective rule' : 'Retire'}</button>}
               </td>
             </tr>))}</tbody>
         </table>

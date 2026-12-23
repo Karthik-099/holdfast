@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Karthik-099/holdfast/pkg/integration"
@@ -223,3 +225,35 @@ func (b *TokenBudget) Add(n int) error {
 	}
 	return nil
 }
+
+// Meter counts the model tokens adapters report during one run, over all its conversations (a red-team attacker's
+// too), for the run's budget and usage. Over is called once when the count passes Max (0: no cap).
+type Meter struct {
+	Max      int64
+	Over     func()
+	n        atomic.Int64
+	reported atomic.Bool
+	once     sync.Once
+}
+
+type meterKey struct{}
+
+// WithMeter makes CountTokens calls under ctx count on m.
+func WithMeter(ctx context.Context, m *Meter) context.Context {
+	return context.WithValue(ctx, meterKey{}, m)
+}
+
+// CountTokens records model tokens an API reported on the run's meter, if ctx carries one. 0 is "not reported".
+func CountTokens(ctx context.Context, n int) {
+	m, _ := ctx.Value(meterKey{}).(*Meter)
+	if m == nil || n <= 0 {
+		return
+	}
+	m.reported.Store(true)
+	if t := m.n.Add(int64(n)); m.Max > 0 && t > m.Max && m.Over != nil {
+		m.once.Do(m.Over)
+	}
+}
+
+// Tokens is the count so far, and whether any adapter reported usage at all (false: unknown, not zero).
+func (m *Meter) Tokens() (int64, bool) { return m.n.Load(), m.reported.Load() }

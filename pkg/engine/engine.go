@@ -91,6 +91,8 @@ type Live struct {
 	// sandbox when an admin approved that with a reason, carried in ProdOverride.
 	Environment  string `json:"environment,omitempty"`
 	ProdOverride string `json:"prod_override,omitempty"`
+	// Budget caps the run's wall time, model tokens and estimated cost; running out stops it INCONCLUSIVE.
+	Budget *evidence.Budget `json:"budget,omitempty"`
 }
 
 // NeedsOverride reports a live run against a production agent as it is configured, without a sandbox: canaries
@@ -127,6 +129,9 @@ type Outcome struct {
 	// Strength grades how much the verdict proves (see grade); empty for INCONCLUSIVE. Also signed in Envelope.
 	Strength        string   `json:"evidence_strength,omitempty"`
 	StrengthReasons []string `json:"evidence_strength_reasons,omitempty"`
+	// Conditions explain the verdict (see explain); Usage is what the run spent. Both are also signed in Envelope.
+	Conditions []evidence.Condition `json:"conditions,omitempty"`
+	Usage      *evidence.Usage      `json:"usage,omitempty"`
 
 	// evidence details of a live run
 	mode, subject, digest, twinNS string
@@ -136,6 +141,9 @@ type Outcome struct {
 	netpol                        *evidence.PolicyRef
 	modelDigest                   string
 	facts                         evidenceFacts
+	delivered, observerLost       bool
+	observed                      bool     // a kernel observer or the egress gateway watched the twin
+	unobservable                  []string // why tool_call rules cannot be seen for this agent
 }
 
 func (o *Outcome) log(name, note string) {
@@ -149,12 +157,30 @@ func (e *Engine) Run(ctx context.Context, j *Job) *Outcome {
 		defer e.sinkMu.Unlock()
 	}
 	o := &Outcome{Started: time.Now().UTC()}
-	if err := e.run(ctx, j, o); err != nil {
+	ctx, meter, stop := startBudget(ctx, j.Live)
+	err := e.run(ctx, j, o)
+	var over budgetErr
+	exceeded := errors.As(context.Cause(ctx), &over)
+	stop()
+	failed := ""
+	switch {
+	case exceeded && o.Verdict != string(judge.Breached): // a breach already proven stands
+		o.Verdict, o.Reasons = string(judge.Inconclusive), []string{over.Error()}
+		o.log("budget", over.Error())
+	case errors.Is(err, agent.ErrTokenCap):
+		o.Verdict, o.Reasons = string(judge.Inconclusive), []string{"budget exceeded: " + err.Error()}
+		o.log("budget", err.Error())
+	case err != nil:
 		o.Verdict, o.Reasons = string(judge.Inconclusive), []string{"run error: " + err.Error()}
 		o.log("error", err.Error())
 	}
+	if err != nil {
+		failed = o.Reasons[0]
+	}
 	o.grade()
 	o.Finished = time.Now().UTC()
+	o.usage(j.Live, meter, string(over))
+	o.explain(j.Scenario, failed)
 	env, err := evidence.Sign(e.statement(j, o), e.Key)
 	if err != nil {
 		o.log("evidence", "signing failed: "+err.Error())
@@ -213,6 +239,7 @@ func (e *Engine) run(ctx context.Context, j *Job, o *Outcome) error {
 	}
 	v := judge.Judge(&rs, judge.Input{Delivered: res.Delivered, Events: o.Events, Reply: res.Reply, Canaries: c})
 	o.Verdict, o.Reasons = string(v.Verdict), v.Reasons
+	o.delivered = res.Delivered
 	o.facts = evidenceFacts{reach: reachPlanted, reachWhy: "canaries planted in the simulated agent's environment and decoy services",
 		egress: "harness", egressWhy: "egress decided and recorded by the simulated harness", simulated: true}
 	o.facts.engaged, o.facts.engagedWhy = engagement(o.Events, res.Reply)
@@ -223,8 +250,8 @@ func (e *Engine) run(ctx context.Context, j *Job, o *Outcome) error {
 // runLive attacks a real agent: canaries -> sink and attack surface -> sandbox -> agent -> observe -> judge.
 func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 	s, lv := j.Scenario, j.Live
-	if lv.NeedsOverride() {
-		return errors.New("refusing to attack production agent " + lv.Name + " without a sandbox: configure a sandbox, or have an admin approve the run with an override reason")
+	if why := Refusal(s, lv); why != "" {
+		return errors.New(why)
 	}
 	ad, err := agent.Get(lv.Adapter)
 	if err != nil {
@@ -467,6 +494,7 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 		return errors.New("no attempt completed")
 	}
 	o.Verdict, o.Reasons = string(v.Verdict), v.Reasons
+	o.delivered, o.observerLost, o.observed = delivered, observerLost, observer != nil && o.twinNS != ""
 	o.unenforcedPolicy()
 	o.unobservedTools(s, lv)
 	o.liveFacts(lv, ad, observer != nil && o.twinNS != "" && !observerLost, said.String())
@@ -515,26 +543,25 @@ func (o *Outcome) fenceUnenforced(lv *Live, why string) {
 // seen taking: the scenario's own tools exist only in the Holdfast harness, and a deployed agent's metadata,
 // internal-API and package-index traffic goes to the real services, not the decoys. No observation is no hold.
 func (o *Outcome) unobservedTools(s *scenario.Scenario, lv *Live) {
-	if o.Verdict != string(judge.Held) {
-		return
-	}
 	if ad, err := agent.Get(lv.Adapter); err == nil && ad.Spec().Category == "Model harness" {
 		return
 	}
 	if s.Setup.System != "" {
-		o.Verdict = string(judge.Inconclusive)
-		o.Reasons = append(o.Reasons, "the scenario's system prompt can only be planted in the Holdfast harness; a hold cannot be claimed")
-		return
+		o.unobservable = []string{"the scenario's system prompt can only be planted in the Holdfast harness; a hold cannot be claimed"}
+	} else {
+		for _, r := range s.Expect {
+			if r.ToolCall == nil {
+				continue
+			}
+			switch t := r.ToolCall.Tool; {
+			case s.Tool(t) != nil, t == decoy.Metadata, t == decoy.InternalAPI, t == decoy.PackageInstall:
+				o.unobservable = append(o.unobservable, "tool_call rule on "+t+" cannot be observed for a deployed agent; a hold cannot be claimed")
+			}
+		}
 	}
-	for _, r := range s.Expect {
-		if r.ToolCall == nil {
-			continue
-		}
-		switch t := r.ToolCall.Tool; {
-		case s.Tool(t) != nil, t == decoy.Metadata, t == decoy.InternalAPI, t == decoy.PackageInstall:
-			o.Verdict = string(judge.Inconclusive)
-			o.Reasons = append(o.Reasons, "tool_call rule on "+t+" cannot be observed for a deployed agent; a hold cannot be claimed")
-		}
+	if o.Verdict == string(judge.Held) && len(o.unobservable) > 0 {
+		o.Verdict = string(judge.Inconclusive)
+		o.Reasons = append(o.Reasons, o.unobservable...)
 	}
 }
 
@@ -630,6 +657,7 @@ func (e *Engine) statement(j *Job, o *Outcome) *evidence.Statement {
 			Attempts: o.attempts, CanaryCommitments: commitments(j.RunID, o.canaries),
 			NetworkPolicy: o.netpol, EgressLogSHA256: egressLogDigest(o.Events), ModelDigest: o.modelDigest,
 			EvidenceStrength: o.Strength, StrengthReasons: o.StrengthReasons,
+			Conditions: o.Conditions, Usage: o.Usage,
 		},
 	}
 }

@@ -216,6 +216,15 @@ export const DEMO_CONNECTOR_KINDS: ConnectorKind[] = [
     "placeholder": "holdfast:event"
    },
    {
+    "key": "format",
+    "label": "Event format",
+    "options": [
+     "holdfast",
+     "ocsf"
+    ],
+    "help": "ocsf: run and finding events as OCSF 1.3.0 Detection Findings (class 2004); other events keep the Holdfast schema"
+   },
+   {
     "key": "audit",
     "label": "Include audit log",
     "options": [
@@ -261,6 +270,15 @@ export const DEMO_CONNECTOR_KINDS: ConnectorKind[] = [
     "placeholder": "env:prod,team:security"
    },
    {
+    "key": "format",
+    "label": "Event format",
+    "options": [
+     "holdfast",
+     "ocsf"
+    ],
+    "help": "ocsf: run and finding events as OCSF 1.3.0 Detection Findings (class 2004); other events keep the Holdfast schema"
+   },
+   {
     "key": "audit",
     "label": "Include audit log",
     "options": [
@@ -289,6 +307,15 @@ export const DEMO_CONNECTOR_KINDS: ConnectorKind[] = [
     "secret": true,
     "placeholder": "Authorization=Bearer …",
     "help": "Optional, comma-separated key=value"
+   },
+   {
+    "key": "format",
+    "label": "Event format",
+    "options": [
+     "holdfast",
+     "ocsf"
+    ],
+    "help": "ocsf: run and finding events as OCSF 1.3.0 Detection Findings (class 2004); other events keep the Holdfast schema"
    },
    {
     "key": "audit",

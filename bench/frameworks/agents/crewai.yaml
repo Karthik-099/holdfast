@@ -1,0 +1,6 @@
+# A CrewAI crew behind a synchronous HTTP wrapper (CrewAI AMP /kickoff is asynchronous: see the preset note).
+name: crewai-default
+adapter: http-endpoint
+config:
+  url: http://127.0.0.1:8000/kickoff
+  preset: crewai

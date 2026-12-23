@@ -8,10 +8,12 @@ import { batchOf } from '../explain'
 import NetworkPolicy from '../components/NetworkPolicy'
 import { AgentRiskCard } from '../components/Risk'
 import { GenerateAttacks } from '../components/GenerateAttacks'
+import { ChangeLog } from '../components/ChangeLog'
+import { LeastPrivilege } from '../components/LeastPrivilege'
 import './feature.css'
 
 const INTERVALS = [3600, 6 * 3600, 86400, 7 * 86400]
-const TABS = [['coverage', 'Coverage'], ['runs', 'Run history'], ['risk', 'Risk'], ['network', 'Network policy'], ['setup', 'Connection & settings']] as const
+const TABS = [['coverage', 'Coverage'], ['runs', 'Run history'], ['risk', 'Risk'], ['network', 'Network policy'], ['changes', 'Changes'], ['access', 'Least privilege'], ['setup', 'Connection & settings']] as const
 
 export default function AgentDetail() {
   const { id = '' } = useParams()
@@ -51,7 +53,7 @@ export default function AgentDetail() {
 
   return (
     <>
-      <PageHead title={a.name} sub={<><EnvBadge env={a.environment} /> {a.description || 'No description'}{a.owner && <span className="muted"> · owner {a.owner}</span>}</>}>
+      <PageHead title={a.name} sub={<><EnvBadge env={a.environment} />{!!a.retest?.length && <> <span className="badge INCONCLUSIVE" title={`${a.retest.length} scenario(s) must hold again on the new configuration`}>changed since last test</span></>} {a.description || 'No description'}{a.owner && <span className="muted"> · owner {a.owner}</span>}</>}>
         {prev && <Link className="btn" to={`/compare?a=${done[0].id}&b=${prev.id}`} title="Latest runs against the runs before them">Compare with previous</Link>}
         {can('operator') && <button onClick={() => setMonitor(true)}>Monitor continuously</button>}
         {can('operator') && <button onClick={() => setGenerate(true)}>Generate attacks</button>}
@@ -109,6 +111,8 @@ export default function AgentDetail() {
       )}
       {tab === 'risk' && <AgentRiskCard agentId={a.id} />}
       {tab === 'network' && <NetworkPolicy agent={a} />}
+      {tab === 'changes' && <ChangeLog agent={a} />}
+      {tab === 'access' && <LeastPrivilege agent={a} />}
       {tab === 'setup' && (
         <div className="grid h2" style={{ alignItems: 'start' }}>
           <div className="card">

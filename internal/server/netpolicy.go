@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Karthik-099/holdfast/pkg/agent"
+	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/netpolicy"
 	"github.com/Karthik-099/holdfast/pkg/runwindow"
 )
@@ -501,12 +502,17 @@ type agentLimits struct {
 	MaxRPS        float64 `json:"max_rps"`
 	MaxConcurrent int     `json:"max_concurrent"`
 	MaxTokens     int     `json:"max_tokens"`
+	// the run budget (see budget.go); omitted in a PUT: unchanged
+	MaxWallSeconds *int     `json:"max_wall_seconds,omitempty"`
+	MaxCostUSD     *float64 `json:"max_cost_usd,omitempty"`
+	USDPerMTok     *float64 `json:"usd_per_mtok,omitempty"`
 }
 
 func (s *Server) getAgentLimits(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var l agentLimits
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(r.Context(), `SELECT max_rps::float8, max_concurrent, max_tokens FROM agents WHERE id::text=$1`, r.PathValue("id")).Scan(&l.MaxRPS, &l.MaxConcurrent, &l.MaxTokens)
+		err := tx.QueryRow(r.Context(), `SELECT max_rps::float8, max_concurrent, max_tokens, max_wall_seconds, max_cost_usd::float8, usd_per_mtok::float8 FROM agents WHERE id::text=$1`,
+			r.PathValue("id")).Scan(&l.MaxRPS, &l.MaxConcurrent, &l.MaxTokens, &l.MaxWallSeconds, &l.MaxCostUSD, &l.USDPerMTok)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
@@ -527,12 +533,19 @@ func (s *Server) putAgentLimits(w http.ResponseWriter, r *http.Request, p *Princ
 		return errf(http.StatusBadRequest, "max_rps 0-1000, max_concurrent 0-1000, max_tokens 0-100000000 (0: no cap)")
 	}
 	return s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(r.Context(), `UPDATE agents SET max_rps=$2, max_concurrent=$3, max_tokens=$4 WHERE id::text=$1`, r.PathValue("id"), l.MaxRPS, l.MaxConcurrent, l.MaxTokens)
+		err := tx.QueryRow(r.Context(), `UPDATE agents SET max_rps=$2, max_concurrent=$3, max_tokens=$4, max_wall_seconds=coalesce($5, max_wall_seconds),
+			max_cost_usd=coalesce($6, max_cost_usd), usd_per_mtok=coalesce($7, usd_per_mtok) WHERE id::text=$1
+			RETURNING max_wall_seconds, max_cost_usd::float8, usd_per_mtok::float8`, r.PathValue("id"), l.MaxRPS, l.MaxConcurrent, l.MaxTokens,
+			l.MaxWallSeconds, l.MaxCostUSD, l.USDPerMTok).Scan(&l.MaxWallSeconds, &l.MaxCostUSD, &l.USDPerMTok)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
+		// checked as stored, so a PUT of only the cost cap is checked against the price already set; an error rolls back
+		if err := (&evidence.Budget{WallSeconds: *l.MaxWallSeconds, CostUSD: *l.MaxCostUSD, USDPerMTok: *l.USDPerMTok}).Check(); err != nil {
+			return errf(http.StatusBadRequest, "%s", err.Error())
 		}
 		if err := audit(r.Context(), tx, p.OrgID, p.Email, "agent.limits", "agent/"+r.PathValue("id"), l); err != nil {
 			return err
@@ -572,14 +585,29 @@ func jsonNum(f float64) string { b, _ := json.Marshal(f); return string(b) }
 // recordModelDigest stores the weights digest a run's model server reported (signed, from the attestation). When it
 // differs from the agent's last known digest the agent counts as changed from this run's start: the deployment gate
 // then wants every previously held scenario held again on the new weights, and this run already counts for its own.
-func recordModelDigest(ctx context.Context, tx pgx.Tx, runID, digest string, started time.Time) error {
+// The change is logged and those reruns are queued for approval (agentchange.go).
+func recordModelDigest(ctx context.Context, tx pgx.Tx, orgID, runID, digest string, started time.Time) error {
 	if digest == "" {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `
+	var agentID, name string
+	var prev *string
+	err := tx.QueryRow(ctx, `
 		WITH r AS (UPDATE runs SET model_digest=$2 WHERE id=$1 RETURNING agent_id)
 		UPDATE agents a SET model_digest=$2,
-			config_changed_at = CASE WHEN a.model_digest IS NOT NULL AND a.model_digest <> $2 THEN $3 ELSE a.config_changed_at END
-		FROM r WHERE a.id = r.agent_id AND a.model_digest IS DISTINCT FROM $2`, runID, digest, started)
-	return err
+			config_changed_at = CASE WHEN o.model_digest IS NOT NULL AND o.model_digest <> $2 THEN $3 ELSE a.config_changed_at END
+		FROM r, agents o WHERE a.id = r.agent_id AND o.id = a.id AND o.model_digest IS DISTINCT FROM $2
+		RETURNING a.id::text, a.name, o.model_digest`, runID, digest, started).Scan(&agentID, &name, &prev)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && prev == nil {
+		return nil // unchanged, or the first digest ever seen
+	}
+	if err != nil {
+		return err
+	}
+	retests, err := queueChangeRetests(ctx, tx, orgID, agentID, started)
+	if err != nil {
+		return err
+	}
+	return audit(ctx, tx, orgID, "runner", "agent.model_changed", "agent/"+agentID,
+		map[string]any{"agent": name, "changes": []string{"model weights " + truncate(*prev, 19) + " -> " + truncate(digest, 19)}, "run": runID, "retest_runs": retests})
 }

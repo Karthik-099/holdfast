@@ -65,7 +65,7 @@ export default function Agents() {
                     <td className="num">{a.held}</td>
                     <td className="num">{a.runs}</td>
                     <td className="fp-nowrap">{a.last_run_at ? ago(a.last_run_at) : <span className="muted">never</span>}</td>
-                    <td>{a.last_verdict ? <VerdictBadge v={a.last_verdict} /> : <span className="muted" style={{ fontSize: 13 }}>not tested</span>}</td>
+                    <td>{a.last_verdict ? <VerdictBadge v={a.last_verdict} /> : <span className="muted" style={{ fontSize: 13 }}>not tested</span>}{!!a.retest?.length && <div><span className="badge INCONCLUSIVE" title={`${a.retest.length} scenario(s) must hold again on the new configuration`}>changed since last test</span></div>}</td>
                   </tr>
                 )
               })}

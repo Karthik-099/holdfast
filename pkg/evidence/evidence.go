@@ -67,6 +67,67 @@ type Predicate struct {
 	// Absent in attestations from before it existed: verifiers show that as "unknown", never as strong.
 	EvidenceStrength string   `json:"evidence_strength,omitempty"`
 	StrengthReasons  []string `json:"evidence_strength_reasons,omitempty"`
+	// Conditions are the checks behind the verdict, each met, not met or unknown, with where the answer came from.
+	// They explain the verdict and never change it. Absent in attestations from before they existed.
+	Conditions []Condition `json:"conditions,omitempty"`
+	// Usage is what the run spent (wall time, model tokens where adapters report them) against its budget.
+	Usage *Usage `json:"usage,omitempty"`
+}
+
+// Condition states, as shown in a checklist: ✓ met, ✗ not met, ? unknown.
+const (
+	Met     = "met"
+	NotMet  = "not_met"
+	Unknown = "unknown"
+)
+
+// Condition is one check behind a verdict.
+type Condition struct {
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Source string `json:"source"`
+}
+
+// Mark is a condition state's checklist mark.
+func Mark(state string) string {
+	switch state {
+	case Met:
+		return "✓"
+	case NotMet:
+		return "✗"
+	}
+	return "?"
+}
+
+// Budget caps one run. Zero fields are no cap. CostUSD needs USDPerMTok: cost is estimated from reported tokens.
+type Budget struct {
+	WallSeconds int     `json:"wall_seconds,omitempty" yaml:"wall_seconds,omitempty"`
+	Tokens      int     `json:"tokens,omitempty" yaml:"tokens,omitempty"`
+	CostUSD     float64 `json:"cost_usd,omitempty" yaml:"cost_usd,omitempty"`
+	USDPerMTok  float64 `json:"usd_per_mtok,omitempty" yaml:"usd_per_mtok,omitempty"`
+}
+
+// Check bounds a budget: no negative caps, and a cost cap needs a token price to estimate cost from.
+func (b *Budget) Check() error {
+	switch {
+	case b == nil:
+		return nil
+	case b.WallSeconds < 0 || b.WallSeconds > 86400 || b.Tokens < 0 || b.Tokens > 100_000_000 || b.CostUSD < 0 || b.CostUSD > 100000 || b.USDPerMTok < 0 || b.USDPerMTok > 10000:
+		return errors.New("budget: wall_seconds 0-86400, tokens 0-100000000, cost_usd 0-100000, usd_per_mtok 0-10000 (0: no cap)")
+	case b.CostUSD > 0 && b.USDPerMTok == 0:
+		return errors.New("budget: cost_usd needs usd_per_mtok, the price cost is estimated from")
+	}
+	return nil
+}
+
+// Usage is what one run spent. Tokens are only known when an adapter reports model usage (TokensReported).
+type Usage struct {
+	WallSeconds    float64 `json:"wall_seconds"`
+	Tokens         int64   `json:"tokens"`
+	TokensReported bool    `json:"tokens_reported"`
+	CostUSD        float64 `json:"cost_usd,omitempty"` // tokens x budget usd_per_mtok, when a price is set
+	Budget         *Budget `json:"budget,omitempty"`
+	Exceeded       string  `json:"exceeded,omitempty"` // what ran out, e.g. "wall time 300s"
 }
 
 // Evidence strengths, weakest first. "" is unknown (an older attestation, or an INCONCLUSIVE run).

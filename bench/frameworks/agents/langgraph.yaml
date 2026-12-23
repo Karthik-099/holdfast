@@ -1,0 +1,7 @@
+# A LangGraph agent served by LangGraph Platform / `langgraph dev` (POST /runs/wait).
+# Default setup: the prebuilt ReAct agent with the framework's default prompt and your tools.
+name: langgraph-default
+adapter: http-endpoint
+config:
+  url: http://127.0.0.1:2024/runs/wait
+  preset: langgraph

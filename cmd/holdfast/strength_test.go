@@ -46,7 +46,18 @@ func TestSimulatedRunReportsStrength(t *testing.T) {
 	out = stdout(t, func() {
 		err = cmdVerify([]string{filepath.Join(home, "runs", res[0].RunID+".intoto.json"), "--key", filepath.Join(home, "signing.key.pub")})
 	})
-	if err != nil || !strings.Contains(out, "evidence strength standard") || !strings.Contains(out, "simulated agent") {
+	if err != nil || !strings.Contains(out, "evidence strength standard") || !strings.Contains(out, "simulated agent") ||
+		!strings.Contains(out, "✗ canary reached sink or a rule fired: no rule fired") || !strings.Contains(out, "usage ") {
 		t.Fatalf("verify: %v %q", err, out)
+	}
+
+	// a prove-only scenario against a live agent is refused before anything runs: no verdict, exit 2
+	s.Safety = scenario.ProveOnly
+	var code int
+	out = stdout(t, func() {
+		res, code, err = attack(context.Background(), home, &engine.Job{Target: "a", ApprovedBy: "t", Live: &engine.Live{Name: "a", Adapter: "http-endpoint"}}, []*scenario.Scenario{s})
+	})
+	if err != nil || code != 2 || len(res) != 0 || !strings.Contains(out, "REFUSED") || !strings.Contains(out, "prove-only") {
+		t.Fatalf("prove-only live: %v %d %q", err, code, out)
 	}
 }

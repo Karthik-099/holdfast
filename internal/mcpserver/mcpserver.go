@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,11 @@ func (s *Server) tools() []tool {
 				Annotations: map[string]any{"readOnlyHint": true}, run: s.remoteGet("/api/v1/posture")},
 			tool{Name: "get_exposure", Description: "Live CVEs and advisories that match the discovered inventory.", InputSchema: obj(map[string]any{}),
 				Annotations: map[string]any{"readOnlyHint": true}, run: s.remoteGet("/api/v1/exposure")},
+			tool{Name: "get_agent_exposure", Description: "Per registered agent: EXPOSED (a signed run breached it in the last 30 days), HELD (every tested scenario held with standard or strong evidence) or NOT_ASSESSED (never a pass), an explainable 0-100 score and the proven attack paths, entry point to what the leaked identity can reach.",
+				InputSchema: obj(map[string]any{}), Annotations: map[string]any{"readOnlyHint": true}, run: s.remoteGet("/api/v1/agent-exposure")},
+			tool{Name: "get_run", Description: "One run from the Holdfast control plane: verdict, reasons, conditions behind the verdict, usage, events, timeline and redacted transcript.",
+				InputSchema: obj(map[string]any{"run_id": str("Run id from list_runs.")}, "run_id"),
+				Annotations: map[string]any{"readOnlyHint": true}, run: s.getRun},
 		)
 	}
 	return ts
@@ -260,7 +266,8 @@ func (s *Server) runScenario(ctx context.Context, raw json.RawMessage) (string, 
 			return "", err
 		}
 	}
-	return asJSON(map[string]any{"run_id": id, "scenario": sc.ID, "verdict": o.Verdict, "reasons": o.Reasons, "attestation": path,
+	return asJSON(map[string]any{"run_id": id, "scenario": sc.ID, "verdict": o.Verdict, "reasons": o.Reasons,
+		"evidence_strength": o.Strength, "evidence_strength_reasons": o.StrengthReasons, "conditions": o.Conditions, "usage": o.Usage, "attestation": path,
 		"public_key": filepath.Join(s.Home, "signing.key.pub")})
 }
 
@@ -345,6 +352,21 @@ func (s *Server) remoteGet(path string) func(context.Context, json.RawMessage) (
 		}
 		return string(b), nil
 	}
+}
+
+var runID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+func (s *Server) getRun(ctx context.Context, raw json.RawMessage) (string, error) {
+	var a struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return "", err
+	}
+	if !runID.MatchString(a.RunID) { // the id comes from the model and goes into the URL path
+		return "", errors.New("run_id must be a run id from list_runs")
+	}
+	return s.remoteGet("/api/v1/runs/"+a.RunID)(ctx, raw)
 }
 
 // readRegular reads at most limit bytes of a regular file. The path comes from the model calling the tool, so

@@ -29,6 +29,20 @@ type GateDecision struct {
 	Blocking []string `json:"blocking"` // scenario ids of the open findings that block it
 	Retest   []string `json:"retest"`   // scenario ids that must hold again after a configuration change
 	Mode     string   `json:"mode"`
+	// Scenarios is the latest completed run of each scenario against the agent, with the verdict of the run before
+	// it as the baseline: what `holdfast gate --summary` reports
+	Scenarios []GateScenario `json:"scenarios"`
+}
+
+// GateScenario is one scenario's latest result for the gate summary.
+type GateScenario struct {
+	ScenarioID string  `json:"scenario_id"`
+	Name       string  `json:"name"`
+	Severity   string  `json:"severity"`
+	RunID      string  `json:"run_id"`
+	Verdict    string  `json:"verdict"`
+	Strength   string  `json:"evidence_strength"` // weak | standard | strong | "" unknown
+	Previous   *string `json:"previous_verdict"`  // the run before it; null: first run
 }
 
 // gateDecide applies the gate policy to one agent. cluster, when set, limits the match to agents attacked by that
@@ -52,7 +66,7 @@ func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minS
 	if r := evidence.StrengthRank(g.MinEvidence); r > minRank {
 		minEv, minRank = g.MinEvidence, r
 	}
-	d := GateDecision{Agent: agent, Allowed: true, Reasons: []string{}, Blocking: []string{}, Retest: []string{}, Mode: g.Mode}
+	d := GateDecision{Agent: agent, Allowed: true, Reasons: []string{}, Blocking: []string{}, Retest: []string{}, Mode: g.Mode, Scenarios: []GateScenario{}}
 	var id string
 	var runs int
 	// a HELD graded below min_evidence (or ungraded, from before grading existed) is not a test; a BREACHED always is
@@ -67,7 +81,20 @@ func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minS
 		return d, err
 	}
 	d.Known = true
-	rows, err := tx.Query(ctx, `SELECT scenario_id, severity FROM findings WHERE agent_id::text = $1 AND (status = 'open' OR (status = 'accepted' AND coalesce(accepted_until, '-infinity') < now())) AND severity = ANY($2) ORDER BY severity, scenario_id`,
+	rows, _ := tx.Query(ctx, `SELECT x.scenario_id, coalesce(sc.name, x.scenario_id), coalesce(sc.severity, ''), x.id, x.verdict, coalesce(x.evidence_strength, ''), x.prev
+		FROM (SELECT DISTINCT ON (scenario_id) scenario_id, id, verdict, evidence_strength, finished_at,
+				lead(verdict) OVER (PARTITION BY scenario_id ORDER BY finished_at DESC) AS prev
+			FROM runs WHERE agent_id::text = $1 AND status = 'completed' AND verdict IS NOT NULL ORDER BY scenario_id, finished_at DESC) x
+		LEFT JOIN scenarios sc ON sc.id = x.scenario_id AND sc.current ORDER BY x.scenario_id`, id)
+	if d.Scenarios, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (x GateScenario, err error) {
+		return x, r.Scan(&x.ScenarioID, &x.Name, &x.Severity, &x.RunID, &x.Verdict, &x.Strength, &x.Previous)
+	}); err != nil {
+		return d, err
+	}
+	if d.Scenarios == nil {
+		d.Scenarios = []GateScenario{}
+	}
+	rows, err = tx.Query(ctx, `SELECT scenario_id, severity FROM findings WHERE agent_id::text = $1 AND (status = 'open' OR (status = 'accepted' AND coalesce(accepted_until, '-infinity') < now())) AND severity = ANY($2) ORDER BY severity, scenario_id`,
 		id, sevOrder[:i+1])
 	if err != nil {
 		return d, err
@@ -82,6 +109,21 @@ func (s *Server) gateDecide(ctx context.Context, tx pgx.Tx, agent, cluster, minS
 	}
 	if err := rows.Err(); err != nil {
 		return d, err
+	}
+	// a scenario that held before the agent changed and breaches on the change blocks whatever its severity
+	rows, err = tx.Query(ctx, `SELECT f.scenario_id FROM findings f JOIN runs r ON r.id = f.last_run_id JOIN agents a ON a.id = f.agent_id
+		WHERE f.agent_id::text = $1 AND f.status = 'open' AND r.regression AND a.config_changed_at IS NOT NULL AND r.finished_at >= a.config_changed_at
+		AND NOT f.scenario_id = ANY($2) ORDER BY 1`, id, d.Blocking)
+	if err != nil {
+		return d, err
+	}
+	regressed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return d, err
+	}
+	for _, sc := range regressed {
+		d.Blocking = append(d.Blocking, sc)
+		d.Reasons = append(d.Reasons, "regression after the agent changed: "+sc+" held before and breaches now")
 	}
 	if g.RequireRetestOnChange {
 		reason, retest, err := retestNeeded(ctx, tx, id)

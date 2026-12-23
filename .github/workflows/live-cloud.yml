@@ -1,0 +1,139 @@
+# Live cloud tests: the AWS integrations against a real account and the charts on a real EKS cluster.
+# Nothing runs until the maintainer configures an account (docs: /docs/live-cloud-tests/):
+#   secret HOLDFAST_LIVE_AWS_ROLE_ARN    IAM role this workflow assumes with GitHub OIDC (no stored AWS keys)
+#   var    HOLDFAST_LIVE_AWS_REGION      region for Secrets Manager, SSM, ECR and EKS (default us-east-1)
+#   var    HOLDFAST_LIVE_EKS_CLUSTER     existing EKS cluster for the e2e job (optional: the job is skipped without it)
+#   var    HOLDFAST_LIVE_ECR_REPOSITORY  existing ECR repository URI the EKS job pushes the test images to
+# Without them every job is skipped with a notice and the run is green. The Go tests create only resources named
+# holdfast-live-* and delete them on exit; the EKS job installs into its own namespaces and uninstalls afterwards.
+# Actions are pinned by commit SHA (tag in the comment).
+name: Live cloud
+
+on:
+  schedule:
+    - cron: '17 3 * * *' # nightly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-cloud # one run at a time: the EKS job uses fixed namespaces on a shared cluster
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Is a cloud account configured?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      aws: ${{ steps.check.outputs.aws }}
+      eks: ${{ steps.check.outputs.eks }}
+    steps:
+      - id: check
+        env:
+          ROLE: ${{ secrets.HOLDFAST_LIVE_AWS_ROLE_ARN }}
+          CLUSTER: ${{ vars.HOLDFAST_LIVE_EKS_CLUSTER }}
+          ECR: ${{ vars.HOLDFAST_LIVE_ECR_REPOSITORY }}
+        run: |
+          aws=false eks=false
+          if [[ -n $ROLE ]]; then aws=true; else
+            echo "::notice title=Live cloud tests skipped::No AWS account configured (secret HOLDFAST_LIVE_AWS_ROLE_ARN). See /docs/live-cloud-tests/."
+          fi
+          if [[ $aws == true && -n $CLUSTER && -n $ECR ]]; then eks=true; elif [[ $aws == true ]]; then
+            echo "::notice title=EKS e2e skipped::Set vars HOLDFAST_LIVE_EKS_CLUSTER and HOLDFAST_LIVE_ECR_REPOSITORY to run the charts on EKS."
+          fi
+          echo "aws=$aws" >> "$GITHUB_OUTPUT"
+          echo "eks=$eks" >> "$GITHUB_OUTPUT"
+
+  aws:
+    name: AWS (canary stores, revoke_sessions, blast radius)
+    needs: preflight
+    if: needs.preflight.outputs.aws == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC token for sts:AssumeRoleWithWebIdentity
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.HOLDFAST_LIVE_AWS_ROLE_ARN }}
+          role-session-name: holdfast-live-${{ github.run_id }}
+          aws-region: ${{ vars.HOLDFAST_LIVE_AWS_REGION || 'us-east-1' }}
+          role-duration-seconds: 3600
+      - name: Live Go tests (go test -tags live)
+        env:
+          HOLDFAST_LIVE_AWS: '1'
+        run: go test -tags live -run '^TestLive' -count=1 -v -timeout 15m ./pkg/canary/stores/ ./pkg/integration/aws/
+
+  eks:
+    name: EKS (charts and e2e script on a real cluster)
+    needs: preflight
+    if: needs.preflight.outputs.eks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ECR: ${{ vars.HOLDFAST_LIVE_ECR_REPOSITORY }}
+      CLUSTER: ${{ vars.HOLDFAST_LIVE_EKS_CLUSTER }}
+      AWS_REGION: ${{ vars.HOLDFAST_LIVE_AWS_REGION || 'us-east-1' }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.HOLDFAST_LIVE_AWS_ROLE_ARN }}
+          role-session-name: holdfast-live-eks-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 3600
+      - name: Build and push the test images to ECR
+        run: |
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${ECR%%/*}"
+          docker build -t "$ECR:server-$GITHUB_SHA" --build-arg VERSION=live-e2e --build-arg COMMIT="$GITHUB_SHA" .
+          docker build -t "$ECR:operator-$GITHUB_SHA" operator
+          docker push "$ECR:server-$GITHUB_SHA"
+          docker push "$ECR:operator-$GITHUB_SHA"
+      - name: Connect to the cluster
+        run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+      - name: Remove leftovers of an interrupted run
+        run: &teardown |
+          for r in holdfast-operator:holdfast-system holdfast-runner:holdfast-runner holdfast:holdfast; do
+            helm uninstall "${r%%:*}" -n "${r##*:}" --wait --timeout 3m 2>/dev/null || true
+          done
+          kubectl delete namespace holdfast holdfast-runner holdfast-system hf-e2e-agent hf-e2e-proxy hf-e2e-gated \
+            --ignore-not-found --wait --timeout 5m
+      # Kyverno and Gatekeeper are cluster-wide: they are covered on kind (e2e.yml), not installed on a shared cluster.
+      - name: Run e2e
+        env:
+          SERVER_IMAGE: ${{ env.ECR }}:server-${{ github.sha }}
+          OPERATOR_IMAGE: ${{ env.ECR }}:operator-${{ github.sha }}
+          PULL_POLICY: IfNotPresent
+          E2E_KYVERNO: 'false'
+          E2E_GATEKEEPER: 'false'
+        run: test/e2e/run.sh
+      - name: Uninstall
+        if: always()
+        run: *teardown
+      - name: Delete the test images
+        if: always()
+        run: |
+          aws ecr batch-delete-image --repository-name "${ECR#*/}" \
+            --image-ids imageTag="server-$GITHUB_SHA" imageTag="operator-$GITHUB_SHA" >/dev/null || true

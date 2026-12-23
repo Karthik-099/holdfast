@@ -89,6 +89,13 @@ func (f *inflight) stop(keys []string) (runs, tasks int) {
 	return runs, tasks
 }
 
+// stopWork cancels every run and task but not containment ("contain:" keys): the control plane hands out
+// containment during a halt on purpose (incident response), and a credential revocation must not be cut off by
+// the halt that queued it. The cluster owner's local kill switch still stops everything.
+func (f *inflight) stopWork() (runs, tasks int) {
+	return f.stop(append(prefixed("run:", f.ids("run:")), prefixed("task:", f.ids("task:"))...))
+}
+
 func containsKey(keys []string, k string) bool {
 	for _, x := range keys {
 		if x == k {
@@ -119,7 +126,7 @@ func (r *Runner) watchHalts(ctx context.Context) {
 		var se *statusErr
 		switch {
 		case errors.As(err, &se) && se.code == http.StatusUnauthorized:
-			if runs, tasks := r.flight.stop(nil); runs+tasks > 0 {
+			if runs, tasks := r.flight.stopWork(); runs+tasks > 0 {
 				r.log.Warn("runner token revoked (kill switch level 2?): cancelled everything in flight", "runs", runs, "tasks", tasks)
 			}
 			sleep(ctx, revokedPoll) // the workers re-enrol; pick the new token up promptly
@@ -142,7 +149,7 @@ func (r *Runner) watchHalts(ctx context.Context) {
 func (r *Runner) applyHalt(ctx context.Context, st *runnerapi.HaltState) {
 	var runs, tasks int
 	if st.Halted {
-		runs, tasks = r.flight.stop(nil)
+		runs, tasks = r.flight.stopWork()
 		r.log.Warn("kill switch: cluster halted; cancelled everything in flight", "halt", st.HaltID, "level", st.Level, "reason", st.Reason, "runs", runs, "tasks", tasks)
 	} else if len(st.CancelRuns)+len(st.CancelTasks) > 0 {
 		runs, tasks = r.flight.stop(append(prefixed("run:", st.CancelRuns), prefixed("task:", st.CancelTasks)...))
@@ -285,7 +292,7 @@ func (r *Runner) runContain(ctx context.Context, t *runnerapi.Task) runnerapi.Ta
 		return runnerapi.TaskResult{Error: fmt.Sprintf("provider %q cannot contain agents in this runner version", t.Provider)}
 	}
 	env := integration.Env{Config: t.Config, Rules: &integration.Rules{}}
-	job := integration.Containment{Action: t.Contain.Action, Target: t.Contain.Target, Params: t.Contain.Params, Previous: t.Contain.Previous}
+	job := integration.Containment{Action: t.Contain.Action, Target: t.Contain.Target, Params: t.Contain.Params, Previous: t.Contain.Previous, DryRun: t.Contain.DryRun}
 	var prev map[string]any
 	var err error
 	if t.Kind == "restore" {
@@ -293,15 +300,23 @@ func (r *Runner) runContain(ctx context.Context, t *runnerapi.Task) runnerapi.Ta
 	} else {
 		prev, err = c.Contain(ctx, env, job)
 	}
+	stmt := map[string]any{"containment_id": t.Contain.ID, "kind": t.Kind, "action": t.Contain.Action, "target": t.Contain.Target.Ref,
+		"previous": prev, "dry_run": t.Contain.DryRun, "cluster_id": r.creds.ClusterID, "at": time.Now().UTC().Format(time.RFC3339Nano)}
 	if err != nil {
 		res := runnerapi.TaskResult{Error: err.Error()}
-		if len(prev) > 0 { // partial contain: keep what was changed so it can still be restored
-			res.Contain = &runnerapi.ContainResult{Previous: prev}
+		if len(prev) == 0 {
+			return res
+		}
+		// partial contain: what was changed is kept so it can be restored, and signed like a success (the control
+		// plane hands previous state back to restore, so it must come from this runner)
+		stmt["failed"], stmt["error"] = true, err.Error()
+		b, _ := json.Marshal(stmt)
+		if sig, serr := sign(r.key, b); serr == nil {
+			res.Contain = &runnerapi.ContainResult{Previous: prev, Payload: string(b), Signature: sig}
 		}
 		return res
 	}
-	b, _ := json.Marshal(map[string]any{"containment_id": t.Contain.ID, "kind": t.Kind, "action": t.Contain.Action, "target": t.Contain.Target.Ref,
-		"previous": prev, "cluster_id": r.creds.ClusterID, "at": time.Now().UTC().Format(time.RFC3339Nano)})
+	b, _ := json.Marshal(stmt)
 	sig, err := sign(r.key, b)
 	if err != nil {
 		return runnerapi.TaskResult{Error: "sign: " + err.Error()}

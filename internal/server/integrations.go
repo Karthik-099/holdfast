@@ -434,8 +434,9 @@ func (s *Server) leaseTask(ctx context.Context, id *runnerIdentity) (*runnerapi.
 		err := tx.QueryRow(ctx, `UPDATE integration_tasks SET status='running', attempts=attempts+1, lease_until=now()+$2::interval
 			WHERE id = (SELECT id FROM integration_tasks WHERE cluster_id=$1 AND (status='queued' OR (status='running' AND lease_until < now()))
 			            AND (kind IN ('contain','restore') OR NOT hf_halted(org_id, cluster_id::text, '', '{}')) -- containment is incident response
+			            AND (NOT $3 OR (kind = 'contain' AND containment_id IN (SELECT c.id FROM containments c JOIN halts h ON h.id = c.halt_id WHERE h.resumed_at IS NULL))) -- revocation-only token
 			            ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-			RETURNING id, kind, integration_id, attempts`, id.ClusterID, s.Cfg.Runner.LeaseTTL.D().String()).Scan(&t.ID, &t.Kind, &integrationID, &t.Attempt)
+			RETURNING id, kind, integration_id, attempts`, id.ClusterID, s.Cfg.Runner.LeaseTTL.D().String(), id.RevokeOnly).Scan(&t.ID, &t.Kind, &integrationID, &t.Attempt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -475,7 +476,7 @@ func (s *Server) leaseTask(ctx context.Context, id *runnerIdentity) (*runnerapi.
 }
 
 func (s *Server) runnerTaskResult(w http.ResponseWriter, r *http.Request) error {
-	id, err := s.runnerAuth(r, "")
+	id, err := s.runnerAuthRevoke(r, "", r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -489,6 +490,9 @@ func (s *Server) runnerTaskResult(w http.ResponseWriter, r *http.Request) error 
 		err := tx.QueryRow(r.Context(), `SELECT t.status, t.cluster_id, t.integration_id, t.kind, i.provider FROM integration_tasks t
 			JOIN integrations i ON i.id = t.integration_id WHERE t.id::text=$1 FOR UPDATE OF t`, taskID).Scan(&status, &cluster, &integrationID, &kind, &provider)
 		if err != nil {
+			return err
+		}
+		if err := revokeOnlyTask(r.Context(), tx, id, taskID); err != nil {
 			return err
 		}
 		switch {
@@ -515,6 +519,9 @@ func (s *Server) runnerTaskResult(w http.ResponseWriter, r *http.Request) error 
 				return errf(http.StatusBadRequest, "%v", err)
 			}
 			msg = fmt.Sprintf("Discovered %d targets", len(in.Targets))
+			if err := s.recordMCPDrift(r.Context(), tx, id.OrgID, integrationID, in.Targets); err != nil { // adds open-drift findings first
+				return err
+			}
 			if err := s.recordDrift(r.Context(), tx, id.OrgID, integrationID, provider, in.Targets); err != nil {
 				return err
 			}

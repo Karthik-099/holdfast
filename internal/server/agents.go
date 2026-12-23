@@ -177,6 +177,9 @@ type Agent struct {
 	ConfigFingerprint *string    `db:"config_fingerprint" json:"config_fingerprint"`
 	ConfigChangedAt   *time.Time `db:"config_changed_at" json:"config_changed_at"`
 	PublicBadge       bool       `db:"public_badge" json:"public_badge"` // opted in to the public badge (org public_badges must be on too)
+	// Retest lists the scenarios that must hold again on the changed configuration (agentchange.go): non-empty
+	// means changed since last test
+	Retest []string `db:"-" json:"retest"`
 }
 
 const agentSelect = `
@@ -198,6 +201,9 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request, p *Principal
 	if err != nil {
 		return err
 	}
+	if err := s.fillRetest(r.Context(), p.OrgID, out); err != nil {
+		return err
+	}
 	return writeJSON(w, http.StatusOK, out)
 }
 
@@ -208,6 +214,9 @@ func (s *Server) getAgent(w http.ResponseWriter, r *http.Request, p *Principal) 
 	}
 	if len(out) == 0 {
 		return errNotFound
+	}
+	if err := s.fillRetest(r.Context(), p.OrgID, out); err != nil {
+		return err
 	}
 	return writeJSON(w, http.StatusOK, out[0])
 }
@@ -405,13 +414,17 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request, p *Principa
 		}
 		if oldFP != newFP {
 			changes := configChanges(before, after)
-			detail := map[string]any{"agent": name, "changes": changes, "fingerprint": newFP, "previous_fingerprint": oldFP}
+			retests, err := queueChangeRetests(r.Context(), tx, p.OrgID, id, time.Now())
+			if err != nil {
+				return err
+			}
+			detail := map[string]any{"agent": name, "changes": changes, "fingerprint": newFP, "previous_fingerprint": oldFP, "retest_runs": retests}
 			if err := audit(r.Context(), tx, p.OrgID, p.Email, evAgentConfigChanged, "agent/"+id, detail); err != nil {
 				return err
 			}
 			if err := emitEvent(r.Context(), tx, p.OrgID, &Event{Type: evAgentConfigChanged, Subject: name, Actor: p.Email, Path: "/agents",
-				Summary: fmt.Sprintf("%s changed agent %s (%s); the deployment gate needs a new passing run", p.Email, name, strings.Join(changes, ", ")),
-				Data:    map[string]any{"agent_id": id, "changes": changes, "fingerprint": newFP, "previous_fingerprint": oldFP}}); err != nil {
+				Summary: fmt.Sprintf("%s changed agent %s (%s); %d rerun(s) of previously held scenarios queued for approval", p.Email, name, strings.Join(changes, ", "), len(retests)),
+				Data:    map[string]any{"agent_id": id, "changes": changes, "fingerprint": newFP, "previous_fingerprint": oldFP, "retest_runs": retests}}); err != nil {
 				return err
 			}
 		}
@@ -455,8 +468,12 @@ func (s *Server) liveJob(ctx context.Context, tx pgx.Tx, agentID, runID string) 
 		return nil, err
 	}
 	maps.Copy(a, caps)
+	budget, err := runBudget(ctx, tx, agentID, runID)
+	if err != nil {
+		return nil, err
+	}
 	return &engine.Live{Name: name, Adapter: adapter, Config: a, Sandbox: sb, SandboxConfig: sc, RedTeam: rt, Environment: environment, ProdOverride: override,
-		NetworkPolicy: pol}, nil
+		NetworkPolicy: pol, Budget: budget}, nil
 }
 
 // backfillFingerprints fingerprints agents registered before fingerprints existed. Their earlier runs are taken to

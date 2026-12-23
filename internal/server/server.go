@@ -273,11 +273,19 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/controls", s.wrap(Viewer, s.listControls))
 
 	m.HandleFunc("GET /api/v1/attack-paths", s.wrap(Viewer, s.listAttackPaths))
+	m.HandleFunc("GET /api/v1/agent-exposure", s.wrap(Viewer, s.listAgentExposure))
 	m.HandleFunc("GET /api/v1/tripwires", s.wrap(Viewer, s.listTripwires))
 	m.HandleFunc("POST /api/v1/tripwires", s.wrap(Operator, s.createTripwire))
 	m.HandleFunc("PATCH /api/v1/tripwires/{id}", s.wrap(Operator, s.updateTripwire))
 	m.HandleFunc("DELETE /api/v1/tripwires/{id}", s.wrap(Admin, s.deleteTripwire))
 	m.HandleFunc("GET /api/v1/tripwire-hits", s.wrap(Viewer, s.listTripwireHits))
+	m.HandleFunc("GET /api/v1/mcp-drift", s.wrap(Viewer, s.listMCPDrift))
+	m.HandleFunc("POST /api/v1/mcp-drift/check", s.wrap(Operator, s.checkMCPDrift))
+	m.HandleFunc("GET /api/v1/mcp-drift/settings", s.wrap(Viewer, s.getMCPDriftSettings))
+	m.HandleFunc("PUT /api/v1/mcp-drift/settings", s.wrap(Admin, s.putMCPDriftSettings))
+	m.HandleFunc("POST /api/v1/mcp-drift/{id}/approve", s.wrap(Approver, s.decideMCPDrift(true)))
+	m.HandleFunc("POST /api/v1/mcp-drift/{id}/reject", s.wrap(Approver, s.decideMCPDrift(false)))
+	m.HandleFunc("GET /api/v1/agents/{id}/least-privilege", s.wrap(Viewer, s.agentLeastPrivilege))
 	m.HandleFunc("/t/{token}", s.public(s.canaryCatch(s.catchTripwire)))
 	m.HandleFunc("/t/{token}/{rest...}", s.public(s.canaryCatch(s.catchTripwire)))
 	m.HandleFunc("GET /api/v1/canaries", s.wrap(Viewer, s.listCanaries))
@@ -424,6 +432,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/audit/export", s.wrap(Viewer, s.exportAudit))
 	m.HandleFunc("GET /api/v1/evidence/key", s.public(s.evidenceKeyPEM))
 	m.HandleFunc("GET /api/v1/evidence-pack", s.wrap(Viewer, s.evidencePack)) // evidencepack.go
+	m.HandleFunc("GET /api/v1/export/ocsf", s.wrap(Viewer, s.exportOCSF))     // exports.go
+	m.HandleFunc("GET /api/v1/export/sigma", s.wrap(Viewer, s.exportSigma))
+	m.HandleFunc("GET /api/v1/export/agent-paths", s.wrap(Viewer, s.exportAgentPaths))
+	m.HandleFunc("GET /api/v1/runs/{id}/sigma", s.wrap(Viewer, s.runSigma))
 
 	m.HandleFunc("GET /api/v1/intel", s.wrap(Viewer, s.listIntel))
 	m.HandleFunc("GET /api/v1/intel/status", s.wrap(Viewer, s.intelStatus))
@@ -467,6 +479,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /otlp/v1/traces", s.wrap(Operator, s.otlpTraces))
 	m.HandleFunc("GET /api/v1/risk", s.wrap(Viewer, s.listRisk))
 	m.HandleFunc("GET /api/v1/agents/{id}/risk", s.wrap(Viewer, s.getAgentRisk))
+	m.HandleFunc("GET /api/v1/agents/{id}/changes", s.wrap(Viewer, s.listAgentChanges))
 	m.HandleFunc("PUT /api/v1/agents/{id}/risk-profile", s.wrap(Admin, s.putRiskProfile))
 	// network policies, profiles, run windows, agent load caps (netpolicy.go)
 	m.HandleFunc("GET /api/v1/agents/{id}/network-policy", s.wrap(Viewer, s.getNetworkPolicy))

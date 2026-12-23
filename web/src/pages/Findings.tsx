@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, type GovernanceSettings, type Remediation } from '../api'
 import { useAuth } from '../auth'
-import { FixesModal } from '../components/Fixes'
+import { FixesModal, STATUS, statusClass } from '../components/Fixes'
 import RowMenu from '../components/RowMenu'
 import { Empty, ErrorBox, Loading, Modal, PageHead, Severity, ago, safeHref, useAction, useApi, useSort, when } from '../ui'
 
@@ -116,6 +116,7 @@ export default function Findings() {
                   </td>
                   <td className="num fp-nowrap">{f.legal_hold && <div><span className="badge" title="Retention will not purge this finding's runs">legal hold</span></div>}
                     {f.acceptance_request && <div className="hint" title={f.acceptance_request.justification}>exception requested by {f.acceptance_request.by}</div>}
+                    {f.mitigation && f.status !== 'fixed' && <div><span className={`badge ${statusClass(f.mitigation)}`} title="Guard-rule mitigation for this finding">mitigation {STATUS[f.mitigation] ?? f.mitigation}</span></div>}
                     {f.breaches} breach{f.breaches === 1 ? '' : 'es'}{f.regressions > 0 && <div><span className="badge BREACHED">{f.regressions} regression{f.regressions === 1 ? '' : 's'}</span></div>}</td>
                   <td className="fp-actions">
                     <span className="row">

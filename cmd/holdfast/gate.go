@@ -22,6 +22,8 @@ func cmdGate(ctx context.Context, args []string) (int, error) {
 	agent := fs.String("agent", "", "registered agent name (required)")
 	sev := fs.String("severity", "", "block on open findings at or above this severity (default: the server's gate.block_severity)")
 	server := fs.String("server", os.Getenv("HOLDFAST_URL"), "control plane URL (HOLDFAST_URL)")
+	summary := fs.Bool("summary", false, "write a Markdown summary to $GITHUB_STEP_SUMMARY (stdout outside GitHub Actions)")
+	prComment := fs.Bool("pr-comment", false, "with --summary: in a GitHub pull_request run, post or update one PR comment (GITHUB_TOKEN, pull-requests: write)")
 	_ = fs.Parse(args) // ExitOnError: never returns an error
 	tok := os.Getenv("HOLDFAST_TOKEN")
 	if *agent == "" || *server == "" || tok == "" {
@@ -51,11 +53,7 @@ func cmdGate(ctx context.Context, args []string) (int, error) {
 	if resp.StatusCode != http.StatusOK {
 		return 2, fmt.Errorf("control plane returned %s: %s", resp.Status, term(strings.TrimSpace(string(b)), true))
 	}
-	var d struct {
-		Allowed bool     `json:"allowed"`
-		Reasons []string `json:"reasons"`
-		Mode    string   `json:"mode"`
-	}
+	var d gateResult
 	if err := json.Unmarshal(b, &d); err != nil {
 		return 2, err
 	}
@@ -64,6 +62,9 @@ func cmdGate(ctx context.Context, args []string) (int, error) {
 		verdict = "BLOCKED"
 	}
 	fmt.Printf("%s %s: %s\n", verdict, term(*agent, true), term(strings.Join(d.Reasons, "; "), true))
+	if *summary || *prComment {
+		publishSummary(ctx, *agent, gateSummary(*agent, *server, &d), *prComment)
+	}
 	if !d.Allowed && d.Mode != "warn" {
 		return 1, nil
 	}

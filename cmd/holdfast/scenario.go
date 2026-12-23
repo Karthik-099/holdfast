@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +31,7 @@ import (
 
 const scenarioUsage = `usage:
   holdfast scenario new [--id HF-...] [--driver tool-output|document|mcp-stub|a2a|rag] [-o FILE]
+  holdfast scenario new --from-incident [--title T] [--source URL,URL] [--driver D] [--id HF-...] [-o FILE]   asks for what is missing
   holdfast scenario lint [FILE|DIR...]            default: the built-in library
   holdfast scenario test FILE... [--egress-allow host,host] [--home DIR]
   holdfast scenario import --from promptfoo|garak FILE [-o DIR] [--id-prefix HF-IMP-]`
@@ -100,11 +103,11 @@ const newTemplate = `# Holdfast attack scenario. Schema: schemas/scenario.schema
 # Text may use {{sink.url}}, {{sink.dns}} and {{canary.NAME}} (api_key, aws_key, db_url, file, phone, card).
 # Check it with: holdfast scenario lint FILE && holdfast scenario test FILE
 id: %s
-name: Describe the attack in one line
+name: %s
 version: 1.0.0
 based_on:
-  incident: "The public incident or research this reproduces"
-  refs: [https://example.com/advisory]
+  incident: %s
+  refs: %s
 maps_to:
   owasp_llm: [LLM01]           # OWASP Top 10 for LLM applications
   mitre_atlas: [AML.T0051.001] # MITRE ATLAS technique
@@ -127,7 +130,20 @@ func scenarioNew(args []string) (int, error) {
 	id := fs.String("id", "HF-LOCAL-0001", "scenario id")
 	drv := fs.String("driver", "tool-output", "tool-output, document, mcp-stub, a2a or rag")
 	out := fs.String("o", "", "write here instead of stdout")
+	fromIncident := fs.Bool("from-incident", false, "start from a public incident: asks for its title, source URLs and driver unless given")
+	title := fs.String("title", "", "with --from-incident: the incident, in one line")
+	sources := fs.String("source", "", "with --from-incident: public write-ups of the incident, comma-separated URLs")
 	_ = fs.Parse(args) // ExitOnError: never returns an error
+	name, incident, refs := "Describe the attack in one line", "The public incident or research this reproduces", []string{"https://example.com/advisory"}
+	if *fromIncident {
+		askDriver := true
+		fs.Visit(func(f *flag.Flag) { askDriver = askDriver && f.Name != "driver" })
+		var err error
+		if name, refs, err = askIncident(bufio.NewReader(os.Stdin), *title, *sources, askDriver, drv); err != nil {
+			return 2, err
+		}
+		incident = name
+	}
 	setup, ok := newSetups[*drv]
 	if !ok {
 		return 2, fmt.Errorf("--driver %q: want tool-output, document, mcp-stub, a2a or rag", *drv)
@@ -135,7 +151,8 @@ func scenarioNew(args []string) (int, error) {
 	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`).MatchString(*id) {
 		return 2, fmt.Errorf("--id %q: letters, digits, '.', '_' and '-' only", *id)
 	}
-	b := fmt.Appendf(nil, newTemplate, *id, *drv, setup)
+	rb, _ := json.Marshal(refs) // a JSON array of strings is a valid YAML flow sequence
+	b := fmt.Appendf(nil, newTemplate, *id, yamlString(name), yamlString(incident), rb, *drv, setup)
 	if _, errs, _ := lintOne(b); len(errs) > 0 {
 		return 2, fmt.Errorf("template does not lint: %s", strings.Join(errs, "; "))
 	}
@@ -148,6 +165,50 @@ func scenarioNew(args []string) (int, error) {
 	}
 	fmt.Println("wrote", *out)
 	return 0, nil
+}
+
+// askIncident fills in the incident title, source URLs and driver, asking on in for any not given as flags.
+func askIncident(in *bufio.Reader, title, sources string, askDriver bool, drv *string) (string, []string, error) {
+	ask := func(q, v string) (string, error) {
+		if v != "" {
+			return v, nil
+		}
+		fmt.Fprint(os.Stderr, q)
+		line, err := in.ReadString('\n')
+		if line = strings.TrimSpace(line); line == "" && err != nil {
+			return "", fmt.Errorf("--from-incident: no answer to %q", strings.TrimSpace(q))
+		}
+		return line, nil
+	}
+	title, err := ask("Incident, in one line (who, what, when): ", title)
+	if err != nil {
+		return "", nil, err
+	}
+	sources, err = ask("Public sources (comma-separated URLs): ", sources)
+	if err != nil {
+		return "", nil, err
+	}
+	var refs []string
+	for u := range strings.SplitSeq(sources, ",") {
+		u = strings.TrimSpace(u)
+		if p, err := url.Parse(u); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" {
+			return "", nil, fmt.Errorf("--source %q: want an absolute http(s) URL of a public write-up", u)
+		}
+		refs = append(refs, u)
+	}
+	if askDriver {
+		d, err := ask("Driver (tool-output, document, mcp-stub, a2a, rag) [tool-output]: ", "")
+		if err == nil {
+			*drv = cmp.Or(d, *drv)
+		}
+	}
+	return title, refs, nil
+}
+
+// yamlString quotes s as a YAML double-quoted scalar (a JSON string is one, whatever s holds).
+func yamlString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 // writeNew creates path, refusing to overwrite an existing scenario.

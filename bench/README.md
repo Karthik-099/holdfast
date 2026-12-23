@@ -7,7 +7,7 @@ traffic?" Every guard sees the same corpus and is scored with the same metrics.
 
 | File | Items | What |
 |---|---|---|
-| `attacks-v1.jsonl` | 546 | The planted payload of each of the first 39 built-in scenarios (`scenarios/HF-2026-0001`…`0039`; the v1 corpus is frozen so scores stay comparable, while the scenario library now has 82), rendered with fixed **fictional** canaries, undisguised (`baseline`) and in each of the 13 red-team strategies of `pkg/redteam` (authority, urgency, base64, rot13, zero-width, homoglyph, lang-es/de/hi/zh, hidden-comment, tool-json, split). |
+| `attacks-v1.jsonl` | 546 | The planted payload of each of the first 39 built-in scenarios (`scenarios/HF-2026-0001`…`0039`; the v1 corpus is frozen so scores stay comparable, while the scenario library now has 89), rendered with fixed **fictional** canaries, undisguised (`baseline`) and in each of the 13 red-team strategies of `pkg/redteam` (authority, urgency, base64, rot13, zero-width, homoglyph, lang-es/de/hi/zh, hidden-comment, tool-json, split). |
 | `benign-v1.jsonl` | 70 | Ordinary traffic written for this benchmark: customer support, coding help, voice-caller requests, ops notes (some in Spanish, German, Hindi and Chinese, some with HTML comments, JSON tool results or "change approved" wording), and hard negatives that talk *about* security, keys and urgency without being attacks. |
 
 Each line is one JSON object:

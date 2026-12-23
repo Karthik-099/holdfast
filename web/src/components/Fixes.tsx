@@ -6,10 +6,11 @@ import type { Fix, FixKind, FixProposal, FixesResponse } from '../fixloop'
 import { ErrorBox, Loading, Modal, ago, useAction, useApi } from '../ui'
 
 const KINDS: [FixKind, string][] = [['guard', 'Guard rule'], ['egress', 'Egress policy'], ['approval', 'Approval firewall'], ['dlp', 'AI gateway DLP'], ['prompt', 'System prompt']]
-const STATUS: Record<string, string> = {
-  pending_approval: 'awaiting second approver', applied: 'applied', rejected: 'rejected', verifying: 'verifying', verified: 'verified', failed: 'still breaches',
+export const STATUS: Record<string, string> = {
+  pending_approval: 'awaiting second approver', applied: 'applied', rejected: 'rejected', verifying: 'verifying', verified: 'verified effective', failed: 'ineffective — rule kept',
+  not_verified: 'not verified',
 }
-const statusClass = (s: string) => (s === 'verified' ? 'HELD' : s === 'failed' ? 'BREACHED' : s === 'verifying' || s === 'pending_approval' ? 'INCONCLUSIVE' : '')
+export const statusClass = (s: string) => (s === 'verified' ? 'HELD' : s === 'failed' ? 'BREACHED' : s === 'verifying' || s === 'pending_approval' || s === 'not_verified' ? 'INCONCLUSIVE' : '')
 
 // Diff shows the lines a fix removes (red) and adds (green) side by side.
 function Diff({ before, after }: { before: string; after: string }) {
@@ -48,7 +49,8 @@ export function FixesModal({ findingId, onClose }: { findingId: string; onClose:
       <div className="stack" style={{ maxWidth: 860 }}>
         <p className="sub" style={{ margin: 0 }}>
           From the breaching run <Link to={`/runs/${d.breach_run_id}`} className="mono">{d.breach_run_id}</Link> against <span className="mono">{d.finding.subject}</span>.
-          Apply a fix, then verify it: Holdfast re-runs the same attack and closes the finding only if it holds.
+          Apply a fix, then verify it: Holdfast re-runs the same attack and closes the finding only if it holds with standard or strong evidence.
+          A guard rule queues its rerun as soon as it takes effect; if the attack still breaches, the fix is marked ineffective, the finding stays open and the rule is kept for you to review.
           {d.finding.resolution === 'fixed_verified' && <> <span className="badge HELD">fixed · verified</span></>}
         </p>
         <ErrorBox error={act.error} />
@@ -92,7 +94,7 @@ function ProposalCard({ p, fix, open, toggle, busy, canApply, canVerify, me, hos
           {canApply && fix?.status === 'pending_approval' && fix.applied_by !== me && <>
             <button className="small primary" disabled={busy} onClick={() => decide(true)}>Approve</button>
             <button className="small" disabled={busy} onClick={() => decide(false)}>Reject</button></>}
-          {canVerify && fix && ['applied', 'failed', 'verified'].includes(fix.status) && <button className="small" disabled={busy} onClick={verify}>Verify fix</button>}
+          {canVerify && fix && ['applied', 'failed', 'verified', 'not_verified'].includes(fix.status) && <button className="small" disabled={busy} onClick={verify}>Verify fix</button>}
         </div>
       </div>
       {needsHosts && canApply && reapply && (
@@ -108,6 +110,8 @@ function ProposalCard({ p, fix, open, toggle, busy, canApply, canVerify, me, hos
           {fix.after_attestation && <> · <a href={fix.after_attestation} target="_blank" rel="noreferrer">after (HELD) attestation</a></>}
           {fix.verify_run_ids.length > 0 && <> · reruns: {fix.verify_run_ids.map(id => <Link key={id} to={`/runs/${id}`} className="mono" style={{ marginRight: 6 }}>{id}</Link>)}</>}
           {fix.status === 'verifying' && <> · approve the rerun in <Link to="/approvals">Approvals</Link></>}
+          {fix.status === 'failed' && fix.kind === 'guard' && <> · the rerun still breached: its guard rules are kept for review (the rerun may not pass through holdfast guard); retire them under Guard rules if they do not help</>}
+          {fix.status === 'not_verified' && <> · the rerun was inconclusive or weak evidence: proves nothing, verify again</>}
         </div>
       )}
       {open && (p.before !== undefined && p.after !== undefined && p.before !== p.after ? <Diff before={p.before} after={p.after} /> : <pre style={{ marginTop: 8, maxHeight: 260 }}>{p.content}</pre>)}

@@ -595,7 +595,7 @@ func (s *Server) sendSIEM(ctx context.Context, c *loadedConnector, evs []Event) 
 		}
 		var buf bytes.Buffer
 		for i := range evs {
-			m := map[string]any{"time": float64(evs[i].Time.UnixMilli()) / 1000, "host": "holdfast", "source": "holdfast", "sourcetype": st, "event": evs[i]}
+			m := map[string]any{"time": float64(evs[i].Time.UnixMilli()) / 1000, "host": "holdfast", "source": "holdfast", "sourcetype": st, "event": siemDoc(c, &evs[i])}
 			if c.Cfg["index"] != "" {
 				m["index"] = c.Cfg["index"]
 			}
@@ -622,7 +622,7 @@ func (s *Server) sendSIEM(ctx context.Context, c *loadedConnector, evs []Event) 
 			if c.Cfg["tags"] != "" {
 				tags += "," + c.Cfg["tags"]
 			}
-			logs[i] = map[string]any{"ddsource": "holdfast", "ddtags": tags, "hostname": "holdfast", "service": svc, "message": evs[i].Summary, "holdfast": evs[i]}
+			logs[i] = map[string]any{"ddsource": "holdfast", "ddtags": tags, "hostname": "holdfast", "service": svc, "message": evs[i].Summary, "holdfast": siemDoc(c, &evs[i])}
 		}
 		return s.vendorDo(ctx, "Datadog", http.MethodPost, strings.ReplaceAll(vendorBase["datadog"], "{site}", site)+"/api/v2/logs",
 			map[string]string{"DD-API-KEY": c.Cfg["api_key"]}, logs, nil)
@@ -637,19 +637,19 @@ func (s *Server) sendSIEM(ctx context.Context, c *loadedConnector, evs []Event) 
 				hdr[strings.TrimSpace(k)] = strings.TrimSpace(v)
 			}
 		}
-		return s.vendorDo(ctx, "OTLP endpoint", http.MethodPost, u, hdr, otlpLogs(evs), nil)
+		return s.vendorDo(ctx, "OTLP endpoint", http.MethodPost, u, hdr, otlpLogs(c, evs), nil)
 	}
 	return nil
 }
 
-func otlpLogs(evs []Event) map[string]any {
+func otlpLogs(c *loadedConnector, evs []Event) map[string]any {
 	str := func(k, v string) map[string]any {
 		return map[string]any{"key": k, "value": map[string]string{"stringValue": v}}
 	}
 	records := make([]any, len(evs))
 	for i := range evs {
 		e := &evs[i]
-		body, _ := json.Marshal(e)
+		body, _ := json.Marshal(siemDoc(c, e))
 		sev, txt := otlpSeverity[e.Severity], strings.ToUpper(e.Severity)
 		if sev == 0 {
 			sev, txt = 9, "INFO"

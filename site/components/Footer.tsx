@@ -22,7 +22,7 @@ export default function Footer() {
           </ul></div>
           <div><h4>Developers</h4><ul>
             <li><Link prefetch={false} href="/docs/getting-started/">Getting started</Link></li><li><Link prefetch={false} href="/docs/deploy/">Deploy</Link></li>
-            <li><Link prefetch={false} href="/docs/live-agents/">Live agent testing</Link></li><li><Link prefetch={false} href="/docs/mcp/">MCP server & guard</Link></li><li><Link prefetch={false} href="/docs/api/">API reference</Link></li><li><Link prefetch={false} href="/threats/">Threat model</Link></li><li><a href={`${repo}/blob/main/SECURITY.md`}>Security policy</a></li>
+            <li><Link prefetch={false} href="/docs/live-agents/">Live agent testing</Link></li><li><Link prefetch={false} href="/docs/mcp/">MCP server & guard</Link></li><li><Link prefetch={false} href="/docs/api/">API reference</Link></li><li><Link prefetch={false} href="/verify/">Verify evidence</Link></li><li><Link prefetch={false} href="/threats/">Threat model</Link></li><li><a href={`${repo}/blob/main/SECURITY.md`}>Security policy</a></li>
           </ul></div>
           <div><h4>Community</h4><ul>
             <li><a href={repo}>GitHub</a></li><li><Link prefetch={false} href="/contribute/">Contribute</Link></li>

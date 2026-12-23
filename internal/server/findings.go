@@ -43,6 +43,9 @@ type Finding struct {
 	LegalHold     bool        `db:"legal_hold" json:"legal_hold"`
 	// Resolution is fixed_verified when the run that fixed the finding verified an applied fix (fixes.go)
 	Resolution string `db:"resolution" json:"resolution"`
+	// Mitigation is the state of the latest guard-rule mitigation applied for the finding (verifying, verified,
+	// not_verified, failed, pending_approval...); null when none was applied
+	Mitigation *string `db:"mitigation" json:"mitigation"`
 	// risk exception (status accepted): why, until when, by whom; a pending self-acceptance waits in AcceptanceRequest
 	Justification     *string    `db:"justification" json:"justification"`
 	AcceptedUntil     *time.Time `db:"accepted_until" json:"accepted_until"`
@@ -67,6 +70,7 @@ const findingSelect = `SELECT f.id::text, f.subject, f.agent_id::text, f.scenari
 		WHERE l.org_id = f.org_id AND l.object = 'finding/' || f.id::text AND c.kind IN ('jira','linear','github')), '[]') AS issues, f.legal_hold,
 	CASE WHEN f.status = 'fixed' AND EXISTS (SELECT 1 FROM finding_fixes x WHERE x.finding_id = f.id AND x.status = 'verified'
 		AND x.after_run_id = f.fixed_run_id) THEN 'fixed_verified' ELSE f.status END AS resolution,
+	(SELECT x.status FROM finding_fixes x WHERE x.finding_id = f.id AND x.kind = 'guard' ORDER BY x.updated_at DESC LIMIT 1) AS mitigation,
 	f.justification, f.accepted_until, f.accepted_by, f.acceptance_request
 	FROM findings f LEFT JOIN scenarios sc ON sc.id = f.scenario_id AND sc.current`
 
@@ -78,12 +82,12 @@ func (s *Server) trackFinding(ctx context.Context, tx pgx.Tx, orgID, runID strin
 	if err != nil || run.Verdict == nil {
 		return false, err
 	}
+	if err := settleFixes(ctx, tx, orgID, runID, *run.Verdict, deref(run.EvidenceStrength, "")); err != nil {
+		return false, err
+	}
 	// A weak HELD (no reachable canary, or the agent never engaged) proves too little to close a finding or verify a fix.
 	if *run.Verdict == "HELD" && run.EvidenceStrength != nil && *run.EvidenceStrength == evidence.StrengthWeak {
 		return false, nil
-	}
-	if err := settleFixes(ctx, tx, orgID, runID, *run.Verdict); err != nil {
-		return false, err
 	}
 	subject := run.Target
 	if run.AgentName != nil && *run.AgentName != "" {

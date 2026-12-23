@@ -1,6 +1,6 @@
 // Demo kill switch: fictional halts, drills, break-glass tokens, containments and security keys for Acme Inc.
 // Mutations change this tab's state the way the server would, including the four-eyes rules.
-import { ApiError, type BreakglassToken, type Containment, type EnrollToken, type Halt, type KillSwitchSettings, type SecurityKey } from '../api'
+import { ApiError, type BreakglassToken, type Containment, type EnrollToken, type Halt, type HaltRevocation, type KillSwitchSettings, type SecurityKey } from '../api'
 
 type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -23,6 +23,17 @@ function blank(): Halt {
 function drillReport(h: Halt, cluster: Db, latency: number, ackedAt: string) {
   const body = { halt_id: h.id, cluster_id: cluster.id, cluster_name: cluster.name, halted_at: h.halted_at, acked_at: ackedAt, latency_ms: latency, cancelled_runs: 0 }
   return { ...body, payload: btoa(JSON.stringify(body)), signature: fakeSig(), key_id: `runner:${cluster.name}` }
+}
+
+// the credential revocations a level 2+ halt (or, as dry runs, a drill) queues for an agent: its AWS role and ServiceAccount
+function revocations(agent: string, status: HaltRevocation['status'], dry = false): HaltRevocation[] {
+  const sig = status === 'queued' ? null : fakeSig()
+  return [
+    { containment_id: uid(), target_name: agent, target_kind: 'aws-lambda', action: 'revoke_sessions', dry_run: dry, status, error: null, signature: sig,
+      detail: { role: `${agent}-role`, policy: 'holdfast-revoke-sessions', existed: false } },
+    { containment_id: uid(), target_name: `prod/${agent}`, target_kind: 'k8s-deployment', action: 'rotate_sa_token', dry_run: dry, status, error: null, signature: sig,
+      detail: { namespace: 'prod', service_account: `${agent}-sa`, aws_role_arn: `arn:aws:iam::111122223333:role/${agent}-role` } },
+  ]
 }
 
 function seed(db: Db) {
@@ -48,8 +59,11 @@ function seed(db: Db) {
         resume_requested_by: 'sam.okafor@acme.example', resume_requested_at: ago(70 * min), resume_reason: 'Node pool rebuilt from a clean image.',
         resumed_at: ago(60 * min), resumed_by: 'sam.okafor@acme.example', resume_approved_by: me,
         revoked_clusters: [{ cluster_id: staging.id, cluster_name: staging.name, needs_reenroll: true, enrolled: false }] },
-      { ...blank(), id: uid(), scope_kind: 'agent', scope_id: agent.id, scope_name: agent.name, reason: 'halted by tripwire "billing-key-support-env"', via: 'tripwire',
+      { ...blank(), id: uid(), scope_kind: 'agent', scope_id: agent.id, scope_name: agent.name, level: 2, reason: 'halted by tripwire "billing-key-support-env"', via: 'tripwire',
         halted_by: 'auto-halt', halted_at: ago(42 * min), runs_aborted: 2, acks: ack(ago(42 * min - 1620), 1620),
+        // one revoked, one honestly failed: the agent shares its namespace's default ServiceAccount
+        revocations: [revocations(agent.name, 'done')[0], { ...revocations(agent.name, 'failed')[1], signature: null, detail: null,
+          error: "workload runs as the namespace's default ServiceAccount: recreating it would cut off every pod that uses it; contain it with deny_all_netpol or scale_to_zero, and give the agent its own ServiceAccount" }],
         resume_requested_by: 'priya.raman@acme.example', resume_requested_at: ago(9 * min),
         resume_reason: 'Decoy read traced to an approved red-team scenario; support-copilot egress tightened.' },
       { ...blank(), id: uid(), scope_kind: 'org', reason: 'Unexpected outbound traffic from a runner during a live scenario', via: 'console',
@@ -65,7 +79,7 @@ function seed(db: Db) {
     cont: [{ id: uid(), target_id: target.id, target_name: target.name, target_kind: target.kind, integration_id: target.integration_id, action: 'scale_to_zero',
       params: {}, reason: 'Agent kept retrying a breached exfiltration path after the halt', status: 'contained', requested_by: me, created_at: ago(5 * 3600e3),
       previous_state: { replicas: 3 }, error: null, restore_requested_by: null, restore_approved_by: null, restored_at: null, signature: fakeSig() }],
-    settings: { auto_halt_on: ['tripwire'], auto_halt_level: 1 },
+    settings: { auto_halt_on: ['tripwire'], auto_halt_level: 2, revoke_on_halt: true },
     keys: [{ id: uid(), name: 'YubiKey 5C (desk)', created_at: ago(30 * day), last_used_at: ago(3 * day - 70 * min) }],
   }
   return st
@@ -105,8 +119,10 @@ export function handleKillSwitch(method: string, seg: string[], q: URLSearchPara
     if (seg[1] === 'drill') {
       const h: Halt = { ...blank(), id: uid(), scope_kind: 'cluster', scope_id: body.cluster_id, scope_name: scopeName(db, 'cluster', body.cluster_id) || cl.name,
         reason: 'Kill-switch drill', via: 'drill', drill: true, halted_by: me }
+      if (s.settings.revoke_on_halt) h.revocations = revocations((db['/agents'] as Db[])[0]?.name ?? 'support-copilot', 'queued', true)
       s.halts.unshift(h)
       const latency = 1500 + Math.round(Math.random() * 900)
+      setTimeout(() => h.revocations?.forEach(r => Object.assign(r, { status: 'would_revoke', signature: fakeSig() })), 4000)
       setTimeout(() => {
         const at = now()
         Object.assign(h, { active: false, resumed_at: at, resumed_by: 'drill', acks: [{ cluster_id: cl.id, cluster_name: cl.name, acked_at: at, latency_ms: latency }],
@@ -148,6 +164,10 @@ export function handleKillSwitch(method: string, seg: string[], q: URLSearchPara
     if (h.level >= 2) { // level 2 revokes the runners in scope
       const hit = (db['/clusters'] as Db[]).filter(c => kind === 'org' || (kind === 'cluster' && c.id === body.scope_id) || (kind === 'agent' && c.id === cl.id))
       h.revoked_clusters = hit.map(c => ({ cluster_id: c.id, cluster_name: c.name, needs_reenroll: false, enrolled: false }))
+      if (s.settings.revoke_on_halt) { // the runner revokes the in-scope agent's credentials and signs each result
+        h.revocations = revocations(kind === 'agent' ? h.scope_name : (db['/agents'] as Db[])[0]?.name ?? 'support-copilot', 'queued')
+        setTimeout(() => h.revocations?.forEach(r => Object.assign(r, { status: 'done', signature: fakeSig() })), 3000)
+      }
     }
     s.halts.unshift(h)
     return clone(h)
@@ -164,7 +184,7 @@ export function handleKillSwitch(method: string, seg: string[], q: URLSearchPara
   }
 
   if (seg[0] === 'killswitch') {
-    if (method === 'PUT') s.settings = { auto_halt_on: body.auto_halt_on ?? [], auto_halt_level: body.auto_halt_level ?? 1 }
+    if (method === 'PUT') s.settings = { auto_halt_on: body.auto_halt_on ?? [], auto_halt_level: body.auto_halt_level ?? 1, revoke_on_halt: !!body.revoke_on_halt }
     return clone(s.settings)
   }
 
@@ -183,7 +203,9 @@ export function handleKillSwitch(method: string, seg: string[], q: URLSearchPara
     }
     const t = find(db['/targets'] as Db[] as { id: string }[], body.target_id) as Db
     if (!String(body.reason ?? '').trim()) throw new ApiError(400, 'reason is required')
-    const prev = { scale_to_zero: { replicas: 2 }, deny_all_netpol: { network_policies: 0 }, disable_keys: { active_keys: String(body.params?.access_key_ids ?? '').split(',').filter(Boolean) } }
+    const prev = { scale_to_zero: { replicas: 2 }, deny_all_netpol: { network_policies: 0 }, disable_keys: { active_keys: String(body.params?.access_key_ids ?? '').split(',').filter(Boolean) },
+      revoke_sessions: { role: String(body.params?.role ?? '').split('/').pop(), policy: 'holdfast-revoke-sessions', existed: false, revoked_before: now() },
+      rotate_sa_token: { namespace: t.attributes?.namespace ?? 'prod', service_account: `${t.name.split('/').pop()}-sa`, restarted_at: now() } }
     const c: Containment = { id: uid(), target_id: t.id, target_name: t.name, target_kind: t.kind, integration_id: t.integration_id, action: body.action,
       params: body.params ?? {}, reason: body.reason, status: 'contained', requested_by: me, created_at: now(),
       previous_state: prev[body.action as keyof typeof prev] ?? null, error: null, restore_requested_by: null, restore_approved_by: null, restored_at: null, signature: fakeSig() }

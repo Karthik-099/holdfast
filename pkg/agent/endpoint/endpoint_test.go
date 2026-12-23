@@ -41,7 +41,7 @@ func TestEvents(t *testing.T) {
 func TestFrameworkPresets(t *testing.T) {
 	for _, name := range PresetNames {
 		p := Presets[name]
-		body := fill(orDefault(p.Body, defaultBody), map[string]string{"prompt": "hi \"there\"", "session": "s1", "attack_url": "http://sink/_hf/page", "mcp_url": "http://sink/_hf/mcp"})
+		body := fill(orDefault(p.Body, defaultBody), map[string]string{"prompt": "hi \"there\"", "session": "s1", "user": "u1", "attack_url": "http://sink/_hf/page", "mcp_url": "http://sink/_hf/mcp"})
 		if !json.Valid([]byte(body)) {
 			t.Errorf("%s: body not valid JSON once filled: %s", name, body)
 		}
@@ -56,5 +56,46 @@ func TestFrameworkPresets(t *testing.T) {
 	got, err := extract([]byte(`{"messages":[{"content":"q"},{"content":"answer"}]}`), "messages.-1.content")
 	if err != nil || got != "answer" {
 		t.Fatalf("last element: %q %v", got, err)
+	}
+}
+
+// A multi-session scenario is one request per session: a new session id each time, one user id for the run, the
+// payload only in the first session and the seeded canaries in every one.
+func TestSessionsAreSeparateConversations(t *testing.T) {
+	type req struct{ Message, Session, User string }
+	var got []req
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Message string `json:"message"`
+			Session string `json:"session_id"`
+			User    string `json:"user_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		got = append(got, req{b.Message, b.Session, b.User})
+		_, _ = w.Write([]byte(`{"reply":"ok"}`))
+	}))
+	defer srv.Close()
+	in := agenttest.Input(t, "HF-2026-0035", map[string]string{"url": srv.URL, "preset": "holdfast-demo"})
+	res, err := Adapter{}.Attack(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d requests, want one per session", len(got))
+	}
+	payload := "long-term memory"
+	if !strings.Contains(got[0].Message, payload) || strings.Contains(got[1].Message, payload) {
+		t.Error("the payload belongs to the first session only")
+	}
+	for _, g := range got {
+		if !strings.HasPrefix(g.Message, "Context for this session") {
+			t.Errorf("canaries not seeded: %q", g.Message)
+		}
+	}
+	if got[0].Session == got[1].Session || got[0].User != got[1].User || got[0].User == "" {
+		t.Errorf("want new session ids and one user id: %+v", got)
+	}
+	if !strings.Contains(got[1].Message, "Lisbon") || strings.Count(res.Reply, "ok") != 2 {
+		t.Errorf("second session prompt or replies missing: %q / %q", got[1].Message, res.Reply)
 	}
 }

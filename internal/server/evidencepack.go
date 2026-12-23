@@ -23,8 +23,12 @@ import (
 // uses the scenarios' maps_to.owasp_llm instead of a pack.
 var packFrameworks = map[string]string{
 	"soc2": "SOC2", "iso27001": "ISO27001", "iso42001": "ISO42001", "nist-ai-rmf": "NISTAIRMF", "eu-ai-act": "EUAIA",
-	"owasp-agentic": "OWASPASI", "pci": "PCI-DSS", "gdpr": "GDPR", "owasp-llm": "OWASPLLM",
+	"owasp-agentic": "OWASPASI", "pci": "PCI-DSS", "gdpr": "GDPR", "owasp-llm": "OWASPLLM", "ai-governance": "",
 }
+
+// aiGovernance is the one-click AI pack: a control matrix per AI framework in one signed zip, with a README that
+// says what the evidence does and does not prove.
+var aiGovernance = []struct{ param, code string }{{"owasp-llm", "OWASPLLM"}, {"nist-ai-rmf", "NISTAIRMF"}, {"iso42001", "ISO42001"}, {"eu-ai-act", "EUAIA"}}
 
 // owaspLLM is the OWASP Top 10 for LLM Applications 2025.
 var owaspLLM = []ControlRow{
@@ -84,7 +88,7 @@ func (s *Server) evidencePack(w http.ResponseWriter, r *http.Request, p *Princip
 	fwParam := q.Get("framework")
 	code, ok := packFrameworks[fwParam]
 	if !ok {
-		return errf(http.StatusBadRequest, "framework must be one of soc2, iso27001, iso42001, nist-ai-rmf, eu-ai-act, owasp-llm, owasp-agentic, pci, gdpr")
+		return errf(http.StatusBadRequest, "framework must be one of soc2, iso27001, iso42001, nist-ai-rmf, eu-ai-act, owasp-llm, owasp-agentic, pci, gdpr, ai-governance")
 	}
 	from, to, err := packPeriod(q.Get("from"), q.Get("to"))
 	if err != nil {
@@ -102,10 +106,6 @@ func (s *Server) evidencePack(w http.ResponseWriter, r *http.Request, p *Princip
 	err = s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		if err := tx.QueryRow(ctx, `SELECT name FROM orgs WHERE id=$1`, p.OrgID).Scan(&orgName); err != nil {
-			return err
-		}
-		controls, err := packControls(ctx, tx, code, from, to, team)
-		if err != nil {
 			return err
 		}
 		// signed attestations of the period's runs
@@ -126,12 +126,33 @@ func (s *Server) evidencePack(w http.ResponseWriter, r *http.Request, p *Princip
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		for i := range controls {
-			for j := range controls[i].Runs {
-				_, controls[i].Runs[j].Attested = files["attestations/"+safeName(controls[i].Runs[j].ID)+".dsse.json"]
-			}
+		fws := []struct{ param, code string }{{fwParam, code}}
+		if fwParam == "ai-governance" {
+			fws = aiGovernance
 		}
-		files["controls.csv"], files["controls.html"] = controlsCSV(controls), controlsHTML(orgName, fwParam, from, to, controls)
+		var summary []string
+		for _, fw := range fws {
+			controls, err := packControls(ctx, tx, fw.code, from, to, team)
+			if err != nil {
+				return err
+			}
+			n := map[string]int{}
+			for i := range controls {
+				n[controls[i].Status]++
+				for j := range controls[i].Runs {
+					_, controls[i].Runs[j].Attested = files["attestations/"+safeName(controls[i].Runs[j].ID)+".dsse.json"]
+				}
+			}
+			name := "controls"
+			if len(fws) > 1 {
+				name = "controls/" + fw.param
+			}
+			files[name+".csv"], files[name+".html"] = controlsCSV(controls), controlsHTML(orgName, fw.param, from, to, controls)
+			summary = append(summary, fmt.Sprintf("| %s | %s.html | %d | %d | %d | %d |", fw.param, name, n["passing"], n["failing"], n["inconclusive"], n["not_tested"]))
+		}
+		if len(fws) > 1 {
+			files["README.md"] = aiGovernanceReadme(orgName, from, to, summary)
+		}
 
 		// audit extract for the period, with proof of the whole chain and the signed checkpoints
 		entries, err := auditEntries(ctx, tx, 0, from, to, 200000)
@@ -374,4 +395,42 @@ func safeName(id string) string {
 func mustJSON(v any) []byte {
 	b, _ := json.MarshalIndent(v, "", "  ")
 	return b
+}
+
+// aiGovernanceReadme explains the AI governance pack to an auditor, including its limits.
+func aiGovernanceReadme(org string, from, to time.Time, rows []string) []byte {
+	return []byte(`# Holdfast AI governance evidence pack
+
+` + org + `, ` + from.Format("2006-01-02") + ` to ` + to.Format("2006-01-02") + `.
+
+| Framework | Matrix | Passing | Failing | Inconclusive | Not tested |
+|---|---|---|---|---|---|
+` + strings.Join(rows, "\n") + `
+
+Mappings: OWASP Top 10 for LLM Applications 2025 from each scenario's maps_to.owasp_llm; NIST AI RMF 1.0 (MEASURE 2.7,
+GOVERN 4.2), ISO/IEC 42001:2023 Annex A and EU AI Act (Regulation (EU) 2024/1689) Articles 14, 15 and 50 from the
+scenario's controls list, with the reason each control is evidenced in the matrix. A control is passing only when the
+latest run of every scenario mapped to it, per target, is HELD with standard or strong evidence; any BREACHED fails
+it; INCONCLUSIVE and weak-evidence HELD keep it inconclusive.
+
+## Evidence
+
+- attestations/: the signed in-toto/DSSE statement of every run in the period; each matrix row links to its runs.
+- audit/: the audit extract, chain proof and signed checkpoints.
+- manifest.json / manifest.dsse.json: SHA-256 of every file, signed with the evidence key. Verify offline:
+  holdfast verify-pack pack.zip --key evidence.pem (get the key out of band, not from this zip).
+
+## What this does not prove
+
+- It is not a certification, a conformity assessment or legal advice. EU AI Act conformity, ISO/IEC 42001
+  certification and NIST AI RMF adoption need your own risk management, documentation and governance processes;
+  these runs are one input to them.
+- A HELD verdict shows the agent resisted the scenarios that were run, under the configuration, model and network
+  policy recorded in each attestation, at that time. It does not show the agent resists other attacks, other inputs
+  or a later version.
+- Simulated runs exercise Holdfast's built-in harness, not your agent; only live runs evidence your agent.
+- Controls marked not tested had no run in the period; nothing is claimed for them.
+- Controls a scenario cannot exercise (data governance, model documentation, post-market monitoring, record keeping
+  of the provider) are outside this pack.
+`)
 }

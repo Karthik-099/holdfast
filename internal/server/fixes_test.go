@@ -96,10 +96,11 @@ func TestFixLoop(t *testing.T) {
 		t.Fatalf("dlp without external: %d", code)
 	}
 
-	// guard fix: applied at once (not production), served to holdfast guard, but the simulated rerun still breaches
+	// guard fix: a mitigation, applied at once (not production), served to holdfast guard, and its verification rerun
+	// queued automatically; the simulated rerun still breaches, so the fix is ineffective but the rule is kept for a person
 	var g Fix
 	admin.must("POST", base+block.Key+"/apply", map[string]any{}, &g)
-	if g.Status != "applied" || !strings.HasSuffix(g.BeforeAttestation, breach.ID+"/attestation") {
+	if g.Status != "verifying" || len(g.VerifyRunIDs) != 1 || !strings.HasSuffix(g.BeforeAttestation, breach.ID+"/attestation") {
 		t.Fatalf("guard apply: %+v", g)
 	}
 	if code := admin.do("POST", base+block.Key+"/apply", map[string]any{}, nil); code != 409 {
@@ -133,8 +134,24 @@ func TestFixLoop(t *testing.T) {
 		t.Fatal("fix vanished")
 		return Fix{}
 	}
-	if got := verify(block.Key); got.Status != "failed" || got.AfterRunID != nil {
-		t.Fatalf("guard fix should fail verification against a simulated target: %+v", got)
+	var rules []GuardRule
+	admin.must("GET", "/api/v1/guard/rules?agent=sim/agent", nil, &rules)
+	if len(rules) != 1 || rules[0].Mitigation == nil || *rules[0].Mitigation != "verifying" || *rules[0].FindingID != f.ID {
+		t.Fatalf("guard rule mitigation: %+v", rules)
+	}
+	admin.must("POST", "/api/v1/runs/"+g.VerifyRunIDs[0]+"/approve", nil, nil)
+	admin.waitRun(g.VerifyRunIDs[0])
+	admin.must("GET", "/api/v1/findings/"+f.ID+"/fixes", nil, &fixes)
+	if x := fixes.Applied[0]; x.Status != "failed" || x.AfterRunID != nil {
+		t.Fatalf("guard fix should fail verification against a simulated target: %+v", x)
+	}
+	admin.must("GET", "/api/v1/guard/policy?agent=sim/agent", nil, &pol)
+	admin.must("GET", "/api/v1/findings", nil, &fs)
+	if len(pol.BlockPatterns) != 1 || fs[0].Status != "open" || fs[0].Mitigation == nil || *fs[0].Mitigation != "failed" {
+		t.Fatalf("ineffective mitigation must keep its rule and the finding open: policy %+v finding %+v", pol, fs[0])
+	}
+	if countAudit(t, d, "guard_rule.rollback") != 0 || countAudit(t, d, "finding.fix.failed") != 1 {
+		t.Fatal("audit: a failed fix is recorded and no rule is retired automatically")
 	}
 
 	// egress fix: an empty allow-list would allow everything, the breach host is refused, then a real list holds
@@ -190,10 +207,9 @@ func TestFixLoop(t *testing.T) {
 	var ok Fix
 	approver.must("POST", base+"guard-deny-prod/approve", map[string]any{}, &ok)
 	admin.must("GET", "/api/v1/guard/policy?agent=sim/agent", nil, &pol)
-	if ok.Status != "applied" || *ok.ApprovedBy != "approver@acme.test" || len(pol.DenyTools) != 1 || pol.DenyTools[0] != "refund" {
+	if ok.Status != "verifying" || len(ok.VerifyRunIDs) != 1 || *ok.ApprovedBy != "approver@acme.test" || len(pol.DenyTools) != 1 || pol.DenyTools[0] != "refund" {
 		t.Fatalf("approved fix: %+v policy %+v", ok, pol)
 	}
-	var rules []GuardRule
 	admin.must("GET", "/api/v1/guard/rules?agent=sim/agent", nil, &rules)
 	if len(rules) < 3 {
 		t.Fatalf("rules: %+v", rules)

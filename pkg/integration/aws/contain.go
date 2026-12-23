@@ -15,14 +15,19 @@ import (
 )
 
 // Kill-switch containment of an AWS agent: deactivate the IAM user access keys it runs with (named in the
-// request). Needs iam:ListAccessKeys and iam:UpdateAccessKey on that user; keys are set Inactive, never deleted.
+// request), or revoke its role's active sessions (revoke.go). disable_keys needs iam:ListAccessKeys and
+// iam:UpdateAccessKey on that user; keys are set Inactive, never deleted.
 
-func (p Provider) iamClient(ctx context.Context, env integration.Env) (*iam.Client, error) {
+func (p Provider) iamConfig(ctx context.Context, env integration.Env) (aws.Config, error) {
 	region := "us-east-1" // IAM is global
 	if r := env.List("regions"); len(r) > 0 {
 		region = r[0]
 	}
-	cfg, err := p.awsConfig(ctx, env, region)
+	return p.awsConfig(ctx, env, region)
+}
+
+func (p Provider) iamClient(ctx context.Context, env integration.Env) (*iam.Client, error) {
+	cfg, err := p.iamConfig(ctx, env)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +49,12 @@ func keyIDs(ct integration.Containment) (string, []string, error) {
 }
 
 func (p Provider) Contain(ctx context.Context, env integration.Env, ct integration.Containment) (map[string]any, error) {
+	if ct.Action == "revoke_sessions" {
+		return p.revokeSessions(ctx, env, ct)
+	}
+	if ct.DryRun {
+		return nil, errors.New("only credential revocation has a dry run")
+	}
 	user, ids, err := keyIDs(ct)
 	if err != nil {
 		return nil, err
@@ -86,6 +97,9 @@ func (p Provider) Contain(ctx context.Context, env integration.Env, ct integrati
 }
 
 func (p Provider) Restore(ctx context.Context, env integration.Env, ct integration.Containment) error {
+	if ct.Action == "revoke_sessions" {
+		return p.restoreSessions(ctx, env, ct)
+	}
 	user, ids, err := keyIDs(ct)
 	if err != nil {
 		return err

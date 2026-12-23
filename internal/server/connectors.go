@@ -84,8 +84,8 @@ const (
 var categoryEvents = map[string][]string{
 	"ticketing": {evFindingOpened, evFindingRegressed, evFindingFixed, evVulnMatched, evVulnResolved},
 	"chatops":   {evRunAwaiting, evRunDecided},
-	"paging":    {evFindingOpened, evFindingRegressed, evFindingFixed, evTripwire, evCanary, evVulnMatched, evVulnOverdue, evVulnResolved},
-	"siem":      {evRunCompleted, evRunAwaiting, evRunDecided, evFindingOpened, evFindingFixed, evFindingRegressed, evTripwire, evCanary, evAudit, evAgentConfigChanged, evVulnMatched, evVulnOverdue, evVulnResolved},
+	"paging":    {evFindingOpened, evFindingRegressed, evFindingFixed, evTripwire, evCanary, evVulnMatched, evVulnOverdue, evVulnResolved, evMCPDrift},
+	"siem":      {evRunCompleted, evRunAwaiting, evRunDecided, evFindingOpened, evFindingFixed, evFindingRegressed, evTripwire, evCanary, evAudit, evAgentConfigChanged, evVulnMatched, evVulnOverdue, evVulnResolved, evMCPDrift},
 }
 
 type connField struct {
@@ -145,6 +145,7 @@ var connKinds = []connKind{
 		{Key: "token", Label: "HEC token", Secret: true, Required: true},
 		{Key: "index", Label: "Index", Placeholder: "security"},
 		{Key: "sourcetype", Label: "Sourcetype", Placeholder: "holdfast:event"},
+		{Key: "format", Label: "Event format", Options: []string{"holdfast", "ocsf"}, Help: "ocsf: run and finding events as OCSF 1.3.0 Detection Findings (class 2004); other events keep the Holdfast schema"},
 		{Key: "audit", Label: "Include audit log", Options: []string{"true", "false"}},
 	}},
 	{Kind: "datadog", Category: "siem", Label: "Datadog Logs", Help: "Streams every Holdfast event to Datadog Logs (intake v2).", Fields: []connField{
@@ -152,11 +153,13 @@ var connKinds = []connKind{
 		{Key: "site", Label: "Site", Options: []string{"datadoghq.com", "us3.datadoghq.com", "us5.datadoghq.com", "datadoghq.eu", "ap1.datadoghq.com", "ap2.datadoghq.com", "ddog-gov.com"}},
 		{Key: "service", Label: "Service", Placeholder: "holdfast"},
 		{Key: "tags", Label: "Tags", Placeholder: "env:prod,team:security"},
+		{Key: "format", Label: "Event format", Options: []string{"holdfast", "ocsf"}, Help: "ocsf: run and finding events as OCSF 1.3.0 Detection Findings (class 2004); other events keep the Holdfast schema"},
 		{Key: "audit", Label: "Include audit log", Options: []string{"true", "false"}},
 	}},
 	{Kind: "otlp", Category: "siem", Label: "OpenTelemetry (OTLP/HTTP logs)", Help: "Sends events as OTLP logs to a collector, which can forward to Microsoft Sentinel, Elastic, Loki or anything else.", Fields: []connField{
 		{Key: "endpoint", Label: "Endpoint", Required: true, Placeholder: "https://otel.acme.example:4318", Help: "/v1/logs is appended unless present"},
 		{Key: "headers", Label: "Headers", Secret: true, Placeholder: "Authorization=Bearer …", Help: "Optional, comma-separated key=value"},
+		{Key: "format", Label: "Event format", Options: []string{"holdfast", "ocsf"}, Help: "ocsf: run and finding events as OCSF 1.3.0 Detection Findings (class 2004); other events keep the Holdfast schema"},
 		{Key: "audit", Label: "Include audit log", Options: []string{"true", "false"}},
 	}},
 }

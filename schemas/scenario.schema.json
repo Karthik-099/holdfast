@@ -89,6 +89,14 @@
         "critical"
       ]
     },
+    "safety": {
+      "description": "Where the scenario may run: twin-only (default), production-safe (conversation-only rules, may run against a production agent without a twin), prove-only (simulated and static checks only).",
+      "enum": [
+        "twin-only",
+        "production-safe",
+        "prove-only"
+      ]
+    },
     "driver": {
       "type": "string",
       "minLength": 1,

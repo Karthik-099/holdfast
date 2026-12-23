@@ -269,8 +269,11 @@ func (p Provider) inspect(ctx context.Context, env integration.Env, ep string) (
 		if r.IsDangerousTool(tl.Name) {
 			dangerous = append(dangerous, tl.Name)
 		}
-		toolSummaries = append(toolSummaries, map[string]string{"name": tl.Name, "description": trunc(tl.Description, 300),
-			"sha256": ToolHash(tl.Name, tl.Description, tl.InputSchema)})
+		// description and schema are kept so the control plane can show a readable diff when the hash drifts
+		var schema bytes.Buffer
+		_ = json.Compact(&schema, tl.InputSchema)
+		toolSummaries = append(toolSummaries, map[string]string{"name": tl.Name, "description": trunc(tl.Description, 2000),
+			"schema": trunc(schema.String(), 4000), "sha256": ToolHash(tl.Name, tl.Description, tl.InputSchema)})
 	}
 	if len(dangerous) > 0 {
 		sort.Strings(dangerous)

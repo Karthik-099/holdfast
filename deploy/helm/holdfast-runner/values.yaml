@@ -119,6 +119,13 @@ discoveryRBAC: true
 # NetworkPolicy when an admin contains a production agent (Kill switch page). Write access: off by default.
 containment:
   enabled: false
+  # Credential revocation (rotate_sa_token): recreate a discovered agent's ServiceAccount (invalidating every token
+  # it issued) and restart the workload. Adds cluster-wide get/create/delete on serviceaccounts and patch on
+  # deployments/statefulsets, confined by an admission policy: only the holdfast.dev/restarted-at pod template
+  # annotation may change (never in kube-* namespaces), and no
+  # ServiceAccount writes in kube-system, kube-* or the runner's namespace. Needs containment.enabled and
+  # ValidatingAdmissionPolicy (Kubernetes 1.30+); the chart refuses to render without it.
+  revokeServiceAccountTokens: false
 
 # Deployment gate: a validating admission webhook that refuses to create or update an agent workload while it has
 # open findings at or above the control plane's gate.block_severity. Get the URL from

@@ -1,12 +1,13 @@
 import { useState } from 'react'
-import { api, type AuditCheckpoints, type AuditEntry } from '../api'
+import { api, downloadText, type AuditCheckpoints, type AuditEntry } from '../api'
 import { useAuth } from '../auth'
 import { useNavigate } from 'react-router-dom'
-import { Empty, Loading, PageHead, useApi, when } from '../ui'
+import { Empty, ErrorBox, Loading, PageHead, useAction, useApi, when } from '../ui'
 
 const FRAMEWORKS: [string, string][] = [
   ['soc2', 'SOC 2'], ['iso27001', 'ISO/IEC 27001'], ['iso42001', 'ISO/IEC 42001'], ['nist-ai-rmf', 'NIST AI RMF'], ['eu-ai-act', 'EU AI Act'],
   ['owasp-llm', 'OWASP LLM Top 10'], ['owasp-agentic', 'OWASP Agentic Top 10'], ['pci', 'PCI DSS'], ['gdpr', 'GDPR'],
+  ['ai-governance', 'AI governance (OWASP LLM, NIST AI RMF, ISO 42001, EU AI Act)'],
 ]
 const DAY = 864e5
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10)
@@ -59,6 +60,7 @@ function EvidencePack() {
   const [from, setFrom] = useState(iso(Date.now() - 90 * DAY))
   const [to, setTo] = useState(iso(Date.now()))
   const href = `/api/v1/evidence-pack?${new URLSearchParams({ framework, from, to })}`
+  const exp = useAction()
   return (
     <div className="card" style={{ marginBottom: 16 }}>
       <h2>Evidence pack</h2>
@@ -80,6 +82,16 @@ function EvidencePack() {
               <a className="btn primary" href={href} download>Download pack (zip)</a>
               <a className="btn" href="/api/v1/evidence/key" download="holdfast-evidence.pem">Evidence public key</a>
             </>}
+      </div>
+      <h3 style={{ marginTop: 18 }}>Exports for other security tools</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Runs in this period as OCSF 1.3.0 Detection Findings for a SIEM or security data lake, and Sigma rules for every scenario that breached:
+        starting points built from the attack's indicators, to tune before alerting.
+      </p>
+      <ErrorBox error={exp.error} />
+      <div className="row" style={{ gap: 8 }}>
+        <button disabled={exp.busy} onClick={() => exp.run(() => downloadText(`/export/ocsf?${new URLSearchParams({ from, to })}`, `holdfast-ocsf-${from}-${to}.ndjson`, 'application/x-ndjson'))}>OCSF findings (NDJSON)</button>
+        <button disabled={exp.busy} onClick={() => exp.run(() => downloadText(`/export/sigma?${new URLSearchParams({ from, to })}`, `holdfast-sigma-${from}-${to}.yml`, 'application/yaml'))}>Sigma rules (YAML)</button>
       </div>
     </div>
   )

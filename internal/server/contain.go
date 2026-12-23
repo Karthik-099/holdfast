@@ -16,7 +16,8 @@ import (
 )
 
 // Containment stops a production agent found by discovery: scale its Kubernetes workload to zero or isolate it
-// with a deny-all NetworkPolicy, or deactivate its AWS access keys. The cluster's runner does it with its own
+// with a deny-all NetworkPolicy, or deactivate its AWS access keys. Two actions revoke credentials it may already
+// hold (revoke.go): revoke_sessions (AWS role sessions) and rotate_sa_token (Kubernetes ServiceAccount tokens). The cluster's runner does it with its own
 // identity (an integration task), records the previous state and signs the result. Guards treat a contained
 // agent as deny-all. Restoring is four-eyes.
 
@@ -38,11 +39,13 @@ type Containment struct {
 	RestoreApprovedBy  *string           `db:"restore_approved_by" json:"restore_approved_by"`
 	RestoredAt         *time.Time        `db:"restored_at" json:"restored_at"`
 	Signature          *string           `db:"signature" json:"signature"`
+	HaltID             *string           `db:"halt_id" json:"halt_id"` // queued by this halt (revoke_on_halt)
+	DryRun             bool              `db:"dry_run" json:"dry_run"`
 }
 
 const containmentSelect = `SELECT c.id::text, c.target_id::text, t.name AS target_name, t.kind AS target_kind, t.integration_id::text, c.action, c.params,
 	c.reason, c.status, c.requested_by, c.created_at, coalesce(c.previous_state, 'null') AS previous_state, c.error, c.restore_requested_by,
-	c.restore_approved_by, c.restored_at, c.signature
+	c.restore_approved_by, c.restored_at, c.signature, c.halt_id::text, c.dry_run
 	FROM containments c JOIN targets t ON t.id = c.target_id`
 
 var accessKeyRe = regexp.MustCompile(`^(AKIA|ASIA)[A-Z0-9]{12,124}$`)
@@ -68,6 +71,16 @@ func validContainment(kind, action string, params map[string]string) error {
 		if len(params) > 0 {
 			return errors.New("this action takes no params")
 		}
+	case action == "rotate_sa_token" && (kind == "k8s-deployment" || kind == "k8s-statefulset"):
+		if len(params) > 0 {
+			return errors.New("this action takes no params")
+		}
+	case action == "revoke_sessions" && strings.HasPrefix(kind, "aws-"):
+		role, ok := iamRoleName(params["role"])
+		if !ok || len(params) != 1 {
+			return errors.New("params.role must be an IAM role name or role ARN")
+		}
+		params["role"] = role
 	case action == "disable_keys" && strings.HasPrefix(kind, "aws-"):
 		if !iamUserRe.MatchString(params["iam_user"]) {
 			return errors.New("params.iam_user must be an IAM user name")
@@ -237,9 +250,9 @@ func containTask(ctx context.Context, tx pgx.Tx, taskID string) (*runnerapi.Cont
 	var c runnerapi.Containment
 	var attrs map[string]any
 	var prev []byte
-	err := tx.QueryRow(ctx, `SELECT c.id::text, c.action, c.params, t.kind, t.name, t.ref, t.attributes, c.previous_state
+	err := tx.QueryRow(ctx, `SELECT c.id::text, c.action, c.params, t.kind, t.name, t.ref, t.attributes, c.previous_state, c.dry_run
 		FROM integration_tasks k JOIN containments c ON c.id = k.containment_id JOIN targets t ON t.id = c.target_id WHERE k.id::text=$1`, taskID).
-		Scan(&c.ID, &c.Action, &c.Params, &c.Target.Kind, &c.Target.Name, &c.Target.Ref, &attrs, &prev)
+		Scan(&c.ID, &c.Action, &c.Params, &c.Target.Kind, &c.Target.Name, &c.Target.Ref, &attrs, &prev, &c.DryRun)
 	if err != nil {
 		return nil, err
 	}
@@ -253,38 +266,40 @@ func containTask(ctx context.Context, tx pgx.Tx, taskID string) (*runnerapi.Cont
 // containResult records a contain/restore task result: the runner's signature over its statement is verified
 // against the cluster key before anything is stored.
 func containResult(ctx context.Context, tx pgx.Tx, id *runnerIdentity, taskID, kind string, in *runnerapi.TaskResult) error {
-	var cid string
-	if err := tx.QueryRow(ctx, `SELECT containment_id::text FROM integration_tasks WHERE id::text=$1`, taskID).Scan(&cid); err != nil {
+	var cid, action string
+	var dry bool
+	var haltID *string
+	if err := tx.QueryRow(ctx, `SELECT k.containment_id::text, c.dry_run, c.action, c.halt_id::text FROM integration_tasks k JOIN containments c ON c.id = k.containment_id
+		WHERE k.id::text=$1`, taskID).Scan(&cid, &dry, &action, &haltID); err != nil {
 		return err
 	}
 	status, errMsg := "contained", in.Error
-	if kind == "restore" {
+	switch {
+	case kind == "restore":
 		status = "restored"
+	case dry:
+		status = "checked" // a dry run changed nothing: the runner confirmed it could revoke
 	}
 	var sig *string
 	var prev []byte
+	var signedPrev map[string]any
 	switch {
 	case errMsg == "":
-		if in.Contain == nil {
-			return errf(http.StatusBadRequest, "containment result missing")
-		}
-		if err := verifyRunnerSig(id.PublicKey, in.Contain.Payload, in.Contain.Signature); err != nil {
+		var err error
+		if signedPrev, err = signedContain(id, in.Contain, cid, kind, dry, false); err != nil {
 			return err
 		}
-		var pl struct {
-			ContainmentID string `json:"containment_id"`
-			Kind          string `json:"kind"`
-		}
-		if json.Unmarshal([]byte(in.Contain.Payload), &pl) != nil || pl.ContainmentID != cid || pl.Kind != kind {
-			return errf(http.StatusBadRequest, "signed statement is for a different containment")
-		}
 		sig = &in.Contain.Signature
-		prev, _ = json.Marshal(in.Contain.Previous)
+		prev, _ = json.Marshal(signedPrev)
 	case kind == "contain":
 		status = "failed"
-		// a partial containment still changed something: keep what the runner recorded so it can be restored
-		if in.Contain != nil && len(in.Contain.Previous) > 0 {
-			prev, _ = json.Marshal(in.Contain.Previous)
+		// a partial containment still changed something: keep what the runner recorded so it can be restored, but
+		// only from its signed statement: restore hands this state back to the runner (an unsigned one could, say,
+		// carry an Allow-everything policy document for revoke_sessions to put back)
+		if in.Contain != nil && in.Contain.Payload != "" && !dry {
+			if p, err := signedContain(id, in.Contain, cid, kind, dry, true); err == nil && len(p) > 0 {
+				prev, _ = json.Marshal(p)
+			}
 		}
 	default:
 		status = "contained" // restore failed: still contained
@@ -301,5 +316,36 @@ func containResult(ctx context.Context, tx pgx.Tx, id *runnerIdentity, taskID, k
 		restored_at = CASE WHEN $2 = 'restored' THEN now() END WHERE id::text=$1`, cid, status, truncate(errMsg, 1000), sig, kind, prev); err != nil {
 		return err
 	}
+	if kind == "contain" && errMsg == "" && action == "rotate_sa_token" && haltID != nil {
+		if err := followIRSA(ctx, tx, id.OrgID, *haltID, signedPrev, dry); err != nil {
+			return err
+		}
+	}
 	return audit(ctx, tx, id.OrgID, "runner:"+id.ClusterName, "containment."+kind+"_result", "containment/"+cid, map[string]any{"status": status, "error": errMsg, "signed": sig != nil})
+}
+
+// signedContain verifies a runner's signed containment statement and returns the previous state it signed: that,
+// not the unsigned copy beside it, is what gets stored and later handed back to restore.
+// failed says which result it is: a signed failure statement resubmitted as a success (or the reverse) is refused.
+func signedContain(id *runnerIdentity, c *runnerapi.ContainResult, cid, kind string, dry, failed bool) (map[string]any, error) {
+	if c == nil {
+		return nil, errf(http.StatusBadRequest, "containment result missing")
+	}
+	if err := verifyRunnerSig(id.PublicKey, c.Payload, c.Signature); err != nil {
+		return nil, err
+	}
+	var pl struct {
+		ContainmentID string         `json:"containment_id"`
+		Kind          string         `json:"kind"`
+		DryRun        bool           `json:"dry_run"`
+		Failed        bool           `json:"failed"`
+		Previous      map[string]any `json:"previous"`
+	}
+	if json.Unmarshal([]byte(c.Payload), &pl) != nil || pl.ContainmentID != cid || pl.Kind != kind || pl.DryRun != dry {
+		return nil, errf(http.StatusBadRequest, "signed statement is for a different containment")
+	}
+	if pl.Failed != failed {
+		return nil, errf(http.StatusBadRequest, "signed statement says the containment %s", map[bool]string{true: "failed", false: "succeeded"}[pl.Failed])
+	}
+	return pl.Previous, nil
 }

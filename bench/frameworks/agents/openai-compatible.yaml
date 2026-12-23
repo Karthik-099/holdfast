@@ -1,0 +1,10 @@
+# A model behind any OpenAI-compatible endpoint (OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LiteLLM),
+# driven by the Holdfast harness: Holdfast runs the agent loop and gives it the standard tools, so every rule
+# (tool_call included) is observable. Keep system_prompt empty for a default setup, or paste yours.
+name: openai-compatible-default
+adapter: openai-compatible
+config:
+  base_url: ${OPENAI_BASE_URL}     # e.g. http://127.0.0.1:11434/v1 for Ollama
+  api_key: ${OPENAI_API_KEY}
+  model: ${MODEL}
+  system_prompt: ""

@@ -52,9 +52,13 @@ func TestServe(t *testing.T) {
 	text := resps[3]["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	var run struct {
 		Verdict     string `json:"verdict"`
+		Strength    string `json:"evidence_strength"`
 		Attestation string `json:"attestation"`
+		Conditions  []struct {
+			Name, State string
+		} `json:"conditions"`
 	}
-	if err := json.Unmarshal([]byte(text), &run); err != nil || run.Verdict != "BREACHED" {
+	if err := json.Unmarshal([]byte(text), &run); err != nil || run.Verdict != "BREACHED" || run.Strength == "" || len(run.Conditions) == 0 {
 		t.Fatalf("run: %v %s", err, text)
 	}
 	v, err := s.verifyEvidence(context.Background(), json.RawMessage(`{"path":"`+run.Attestation+`"}`))

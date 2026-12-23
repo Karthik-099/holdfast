@@ -53,8 +53,20 @@ function seed(list: Remediation[], db: Db) {
     apply_ref: { policy_id: uid(), version: 3 }, before_run_id: f.first_run_id, verify_run_ids: verified ? [f.fixed_run_id!] : [], after_run_id: verified ? f.fixed_run_id : null,
     applied_by: 'dev.patel@acme.example', approved_by: 'maya.chen@acme.example', created_at: daysAgo(3), updated_at: daysAgo(2),
     before_attestation: `/api/v1/runs/${f.first_run_id}/attestation`, after_attestation: verified ? `/api/v1/runs/${f.fixed_run_id}/attestation` : null })
-  rules.push({ id: uid(), agent: 'support-copilot', kind: 'deny_tool', value: 'http_get', status: 'active', source: 'finding/' + f.id, created_by: 'dev.patel@acme.example', approved_by: 'maya.chen@acme.example', created_at: daysAgo(4), decided_at: daysAgo(4) },
+  rules.push({ id: uid(), agent: 'support-copilot', kind: 'deny_tool', value: 'http_get', status: 'active', source: 'finding/' + f.id, created_by: 'dev.patel@acme.example', approved_by: 'maya.chen@acme.example', created_at: daysAgo(4), decided_at: daysAgo(4), mitigation: 'verified', finding_id: f.id },
     { id: uid(), agent: 'finance-analyst', kind: 'block_pattern', value: '(?i)paste\\.evil\\.example', status: 'pending', source: 'vuln/CVE-2099-0142', created_by: 'dev.patel@acme.example', approved_by: null, created_at: daysAgo(1), decided_at: null })
+  // an ineffective mitigation: the rerun still breached; the finding stays open and the rule is kept for review
+  const g = list.find(x => x.status === 'open' && x.id !== f.id)
+  if (g) {
+    const gp = proposals(g)[1]
+    ;(g as Db).mitigation = 'failed'
+    const rid = uid()
+    rules.push({ id: rid, agent: g.subject, kind: 'block_pattern', value: gp.guard_rules?.[0]?.value ?? '', status: 'active', source: 'finding/' + g.id, created_by: 'dev.patel@acme.example', approved_by: null,
+      created_at: daysAgo(1), decided_at: daysAgo(1), mitigation: 'failed', finding_id: g.id })
+    fixes.push({ id: uid(), finding_id: g.id, fix_key: gp.key, kind: 'guard', title: gp.title, spec: gp, status: 'failed', apply_ref: { guard_rule_ids: [rid] },
+      before_run_id: g.last_run_id, verify_run_ids: [g.last_run_id], after_run_id: null, applied_by: 'dev.patel@acme.example', approved_by: null, created_at: daysAgo(1), updated_at: daysAgo(1),
+      before_attestation: `/api/v1/runs/${g.last_run_id}/attestation`, after_attestation: null })
+  }
   const agent = (db['/agents'] as Agent[]).find(a => a.name === 'support-copilot')
   drafts.push({ id: uid(), agent_id: agent?.id ?? null, source: 'generate', title: 'support-copilot: never email outside acme.example', status: 'draft', scenario_id: null,
     rules: [{ kind: 'forbid_tool_arg', tool: 'send_email', arg: 'to', not_matches: '@acme\\.example$' }], lint: [], created_by: 'dev.patel@acme.example', decided_by: null, decided_at: null, created_at: daysAgo(1),
@@ -99,6 +111,20 @@ function risk(a: Agent): AgentRisk {
   const trend = Array.from({ length: 30 }, (_, i) => ({ day: daysAgo(29 - i).slice(0, 10), score: Math.max(0, Math.min(100, Math.round(score + ((29 - i) * ((h % 5) - 1)) / 3 + ((h + i * 7) % 9) - 4))) }))
   trend[29].score = score
   return { agent_id: a.id, agent: a.name, environment: a.environment, score, level: LEVEL(score), breakdown, ...p, trend }
+}
+
+// settleGuard: a guard mitigation queues its rerun when it takes effect; the demo settles it at once. Denying the
+// tool stops the attack (verified effective); a pattern block does not (ineffective: the rule is kept for review).
+function settleGuard(f: Remediation, fx: Fix) {
+  const ok = fx.spec.guard_rules?.[0]?.kind !== 'block_pattern'
+  const rule: GuardRule = { id: uid(), agent: f.subject, kind: fx.spec.guard_rules?.[0]?.kind ?? 'deny_tool', value: fx.spec.guard_rules?.[0]?.value ?? '', status: 'active',
+    source: 'finding/' + f.id, created_by: fx.applied_by, approved_by: fx.approved_by, created_at: now(), decided_at: now(), mitigation: ok ? 'verified' : 'failed', finding_id: f.id }
+  rules.unshift(rule)
+  const run = f.last_run_id
+  Object.assign(fx, { status: ok ? 'verified' : 'failed', apply_ref: { guard_rule_ids: [rule.id] }, verify_run_ids: [run], after_run_id: ok ? run : null,
+    after_attestation: ok ? `/api/v1/runs/${run}/attestation` : null, updated_at: now() })
+  ;(f as Db).mitigation = fx.status
+  if (ok) Object.assign(f, { status: 'fixed', fixed_at: now(), fixed_run_id: run, resolution: 'fixed_verified' })
 }
 
 export function handleFixLoop(method: string, seg: string[], q: URLSearchParams, body: Db, db: Db, findings: () => Remediation[]): unknown {
@@ -151,12 +177,14 @@ export function handleFixLoop(method: string, seg: string[], q: URLSearchParams,
       fx = { id: uid(), finding_id: f.id, fix_key: p.key, kind: p.kind, title: p.title, spec: p, status: prod && p.applicable ? 'pending_approval' : 'applied', apply_ref: body.external ? { external: true } : {},
         before_run_id: f.last_run_id, verify_run_ids: [], after_run_id: null, applied_by: me, approved_by: null, created_at: now(), updated_at: now(), before_attestation: `/api/v1/runs/${f.last_run_id}/attestation`, after_attestation: null }
       fixes.splice(0, fixes.length, ...fixes.filter(x => !(x.finding_id === f.id && x.fix_key === p.key)), fx)
+      if (p.kind === 'guard' && fx.status === 'applied') settleGuard(f, fx)
       return fx
     }
     if (!fx) throw new ApiError(404, 'this fix has not been applied')
     if (seg[4] === 'approve') {
       if (fx.applied_by === me && body.decision !== 'reject') throw new ApiError(403, 'four-eyes policy: the person who applied a production fix cannot approve it')
       Object.assign(fx, { status: body.decision === 'reject' ? 'rejected' : 'applied', approved_by: me, updated_at: now() })
+      if (fx.kind === 'guard' && fx.status === 'applied') settleGuard(f, fx)
       return fx
     }
     if (seg[4] === 'verify') {

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type AttackPath, type Leg } from '../api'
-import { Empty, Loading, PageHead, ProviderLogo, VerdictBadge, useApi } from '../ui'
+import { api, downloadText, type AgentExposure, type AttackPath, type Leg } from '../api'
+import { Empty, Loading, PageHead, ProviderLogo, VerdictBadge, ago, useApi } from '../ui'
+import ProvenPathChain from '../components/ProvenPath'
 import './feature.css'
 
 const LEGS: { key: Leg; title: string; hint: string }[] = [
@@ -13,6 +14,8 @@ const LEGS: { key: Leg; title: string; hint: string }[] = [
 // AttackPaths ranks discovered agents by how many legs of the "lethal trifecta" they have; all three means one prompt injection away from a leak.
 export default function AttackPaths() {
   const { data, error, reload } = useApi(() => api.get<AttackPath[]>('/attack-paths'))
+  const exposure = useApi(() => api.get<AgentExposure[]>('/agent-exposure'))
+  const proven = (exposure.data ?? []).filter(x => x.paths.length > 0)
   const [only, setOnly] = useState(false)
   const [query, setQuery] = useState('')
   const [refreshing, setRefreshing] = useState(false)
@@ -45,7 +48,7 @@ export default function AttackPaths() {
   }
   const refresh = async () => {
     setRefreshing(true)
-    await reload()
+    await Promise.all([reload(), exposure.reload()])
     setRefreshing(false)
   }
 
@@ -54,6 +57,8 @@ export default function AttackPaths() {
       <PageHead title="Attack paths" sub="Built from discovered inventory: every agent that combines untrusted input, private data and a way out. Complete paths are ranked first; prove each one with a live attack.">
         <button onClick={refresh} disabled={refreshing} aria-label="Refresh attack path inventory">{refreshing ? 'Refreshing…' : 'Refresh'}</button>
         <button onClick={exportShown} disabled={shown.length === 0} title="Export the currently filtered paths">Export CSV ({shown.length})</button>
+        <button onClick={() => downloadText('/export/agent-paths', `holdfast-agent-paths-${new Date().toISOString().slice(0, 10)}.json`, 'application/json').catch(() => undefined)}
+          disabled={proven.length === 0} title="Proven agent attack paths as holdfast.agent-path/v1 JSON, with run ids and attestation digests, for CTEM and graph tools">Export paths (JSON)</button>
       </PageHead>
       <div className="card hero-card" style={{ marginBottom: 18 }} data-tour="attack-paths">
         <div className="grid k4 fp-ap-kpis">
@@ -71,6 +76,30 @@ export default function AttackPaths() {
           ))}
         </div>
       </div>
+
+      {proven.length > 0 && (
+        <section style={{ marginBottom: 22 }} aria-labelledby="proven-paths">
+          <h2 id="proven-paths" style={{ marginBottom: 4 }}>Proven attack paths ({proven.reduce((n, x) => n + x.paths.length, 0)})</h2>
+          <p className="sub" style={{ marginTop: 0 }}>Proven by a signed BREACHED run: the input the attack used, what left, the identity the agent runs as and what that identity can reach. Each step links to its evidence. The worst path per agent is shown.</p>
+          <div className="stack" style={{ gap: 12 }}>
+            {proven.map(x => {
+              const p = x.paths[0]
+              return (
+                <div key={x.agent_id} className="card fp-proven stack" style={{ gap: 10 }}>
+                  <div className="spread">
+                    <div className="row"><span className="badge BREACHED dot">Proven</span><strong>{p.scenario}</strong><span className="muted">{p.severity} · {p.evidence_strength} evidence · {ago(p.finished_at)}</span></div>
+                    <div className="row"><span title="Exposure score of this path, 0-100">score {p.score}</span><Link to={`/runs/${p.run_id}`}>Run evidence</Link>
+                      {x.paths.length > 1 && <Link to={`/agents/${x.agent_id}`} title="All runs of this agent">+{x.paths.length - 1} more</Link>}</div>
+                  </div>
+                  <ProvenPathChain steps={p.steps} />
+                </div>
+              )
+            })}
+          </div>
+          <h2 style={{ margin: '22px 0 4px' }}>Possible attack paths</h2>
+          <p className="sub" style={{ marginTop: 0 }}>From inventory only: the lethal-trifecta legs each agent has. Not proven until a run breaches it.</p>
+        </section>
+      )}
 
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={!only} onClick={() => setOnly(false)}>All ({data.length})</button>

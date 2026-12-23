@@ -43,3 +43,19 @@ td.fp-actions > .row { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
 /* attack paths: headline number then the three legs; one column on phones */
 .grid.k4.fp-ap-kpis { grid-template-columns: auto repeat(3, minmax(0, 1fr)); align-items: center; }
 @media (max-width: 960px) { .grid.k4.fp-ap-kpis { grid-template-columns: minmax(0, 1fr); } }
+
+/* proven attack paths: a horizontal chain of steps, entry point to reach; wraps to a column on phones */
+.fp-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px 26px; }
+.fp-step { position: relative; flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 2px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.fp-step:not(:last-child)::after { content: '→'; position: absolute; right: -21px; top: 50%; transform: translateY(-50%); color: var(--ink-3); font-weight: 800; }
+.fp-step.entry { border-color: var(--inconclusive); }
+.fp-step.leak { border-color: var(--breached); }
+.fp-step.reach { border-color: var(--ink); }
+.fp-step-kind { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); }
+.fp-step-label { font-weight: 750; color: var(--ink); overflow-wrap: anywhere; }
+.fp-step-detail { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.fp-proven { border: 2px solid var(--breached); }
+@media (max-width: 720px) {
+  .fp-chain { flex-direction: column; gap: 22px; }
+  .fp-step:not(:last-child)::after { content: '↓'; right: auto; left: 16px; top: auto; bottom: -21px; transform: none; }
+}

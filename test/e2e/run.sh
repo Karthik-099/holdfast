@@ -15,6 +15,8 @@ source test/e2e/lib.sh
 
 E2E_KYVERNO=${E2E_KYVERNO:-true}
 E2E_GATEKEEPER=${E2E_GATEKEEPER:-true}
+# Never: images loaded with kind load. A real cluster (EKS) pulls them from a registry: PULL_POLICY=IfNotPresent
+PULL_POLICY=${PULL_POLICY:-Never}
 # Kyverno v1.19.2: 1.20 stopped running kyverno.io/v1 ClusterPolicy, which the shipped policy still is
 KYVERNO_CHART_VERSION=${KYVERNO_CHART_VERSION:-3.9.2}
 GATEKEEPER_CHART_VERSION=${GATEKEEPER_CHART_VERSION:-3.23.1} # Gatekeeper v3.23.1
@@ -129,7 +131,7 @@ stage_control_plane() {
   # one replica: bootstrap of an empty database is not coordinated between replicas
   helm install holdfast deploy/helm/holdfast -n "$HF_NS" --wait --timeout 6m \
     --set replicas=1 \
-    --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy=Never \
+    --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy="$PULL_POLICY" \
     --set existingSecret=holdfast-e2e --set postgresql.enabled=true --set postgresql.storage.size=1Gi \
     --set config.http.secure_cookies=false \
     --set config.intel.enabled=false \
@@ -169,7 +171,7 @@ stage_runner() {
   kubectl create namespace "$RUNNER_NS"
   helm install holdfast-runner deploy/helm/holdfast-runner -n "$RUNNER_NS" --wait --timeout 4m \
     --set server="$HF_INCLUSTER" --set enrollToken="$ENROLL_TOKEN" \
-    --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy=Never
+    --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy="$PULL_POLICY"
   wait_until 120 "runner enrolled" runner_enrolled
 }
 runner_enrolled() { api GET /api/v1/clusters | jq -e '.[] | select(.name=="e2e") | .enrolled_at != null'; }
@@ -265,7 +267,7 @@ stage_operator() {
   split_image "$OPERATOR_IMAGE"
   kubectl create namespace "$OP_NS"
   helm install holdfast-operator deploy/helm/holdfast-operator -n "$OP_NS" --wait --timeout 4m \
-    --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy=Never
+    --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy="$PULL_POLICY"
   kubectl -n "$AGENT_NS" create secret generic holdfast-token --from-literal=token="$OPERATOR_TOKEN" >/dev/null
   kubectl apply -f - <<EOF
 apiVersion: holdfast.dev/v1alpha1

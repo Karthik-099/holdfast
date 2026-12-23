@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, type Rule, type Run, type Scenario } from '../api'
 import { useAuth } from '../auth'
+import { SafetyBadge } from '../components/Safety'
 import { Loading, PageHead, Severity, VerdictBadge, ago, safeHref, useApi } from '../ui'
 import NewRun from './NewRun'
 
@@ -25,7 +26,7 @@ export default function ScenarioDetail() {
   const s = sc.data.spec
   return (
     <>
-      <PageHead title={s.name} sub={<><span className="mono">{s.id}</span> · v{s.version} · <Severity s={s.severity} /></>}>
+      <PageHead title={s.name} sub={<><span className="mono">{s.id}</span> · v{s.version} · <Severity s={s.severity} /> · <SafetyBadge s={s.safety} /></>}>
         <Link className="btn" to={`/scenarios/new?from=${id}`}>Use as template</Link>
         {can('operator') && <button className="primary" onClick={() => setOpen(true)}>Run this scenario</button>}
       </PageHead>

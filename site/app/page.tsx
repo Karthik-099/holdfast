@@ -35,6 +35,27 @@ const features: Feature[] = [
   { t: 'Connectors', hook: 'Findings land where your team already works.', d: 'Tickets in Jira, Linear, GitHub and ServiceNow that close when a finding is fixed, approvals from Slack, approval requests in Teams and email, paging through PagerDuty and Opsgenie, events to Splunk, Datadog, Sentinel, Elastic, Google SecOps or OpenTelemetry.', href: '/integrations/', where: 'Integrations', icon: 'wire' },
 ]
 
+// What's new: the latest additions, newest first. Each links to its docs.
+const whatsNew: { tag: string; title: string; text: string; href: string; hot?: boolean }[] = [
+  { tag: 'Kill switch', title: 'Revoke credentials on a halt', text: 'A level 2 halt can revoke the agent’s AWS role sessions and rotate its Kubernetes ServiceAccount, signed in the halt report. Failures show as failures.', href: '/docs/kill-switch/#revoke', hot: true },
+  { tag: 'Console', title: 'Agent exposure and proven paths', text: 'Exposed, held or not assessed per agent, and the proven chain from poisoned input to the identity and what it can reach.', href: '/docs/blast-radius/#exposure', hot: true },
+  { tag: 'Evidence', title: 'Conditions behind every verdict', text: 'A signed checklist: payload delivered, observer complete, fence enforced, canary reached the sink.', href: '/docs/checking-evidence/#conditions' },
+  { tag: 'Evidence', title: 'Verify in your browser', text: 'Drop an attestation or evidence pack and check the signature locally. Nothing is uploaded.', href: '/verify/' },
+  { tag: 'Safety', title: 'Safety class and budgets', text: 'Each attack is production-safe, twin-only or prove-only, enforced. Optional caps on time, tokens and cost.', href: '/docs/live-agents/#safety' },
+  { tag: 'Fix', title: 'Re-verify mitigations', text: 'A mitigation is re-attacked automatically: held marks it effective, breached marks it ineffective for review.', href: '/docs/fix/#mitigations' },
+  { tag: 'Monitoring', title: 'Prompt and model change regression', text: 'A changed prompt or model re-queues every attack that held, and a new breach blocks the gate.', href: '/docs/findings-gate/#change-regression' },
+  { tag: 'CI', title: 'Pull request comments', text: 'One tidy comment per agent: new breaches against the baseline, with evidence links.', href: '/docs/ci/#pr-comment' },
+  { tag: 'MCP', title: 'MCP drift and rug-pull alerts', text: 'A trusted MCP server that changes a tool is caught with a readable diff, blocked until approved, and re-attacked.', href: '/docs/mcp/#mcp-drift', hot: true },
+  { tag: 'Identity', title: 'Least-privilege report', text: 'Grants an agent holds against what its runs reached, with a draft trimmed IAM policy and Role to review.', href: '/docs/blast-radius/#least-privilege' },
+  { tag: 'Tripwires', title: 'Production tripwires', text: 'Decoys in prompts, RAG articles, env vars and tickets. A hit during a test of the linked agent still alerts; a real-world trigger alerts and halts.', href: '/docs/tripwires/#production' },
+  { tag: 'Exports', title: 'OCSF, Sigma and agent paths', text: 'Findings in OCSF for your SIEM, starter Sigma rules per breach, and proven agent paths in a versioned JSON format CTEM tools can join.', href: '/docs/evidence/#agent-paths' },
+  { tag: 'Compliance', title: 'AI governance evidence pack', text: 'One signed pack mapped to OWASP LLM Top 10, NIST AI RMF, ISO 42001 and the EU AI Act, with what it does not prove.', href: '/docs/evidence/#ai-governance' },
+  { tag: 'Attacks', title: '89 attacks, coding and memory', text: 'Clinejection-style issue titles, CI cache poisoning, poisoned AGENTS.md, and memory poisoning that hijacks a later session.', href: '/docs/what-it-tests/' },
+  { tag: 'Start', title: 'First proven finding in 5 minutes', text: 'From the built-in demo agent to a signed BREACHED and an offline verify.', href: '/docs/quickstart/' },
+  { tag: 'MCP', title: 'Bring your own AI', text: 'Connect Claude, Cursor or VS Code to Holdfast over MCP, read-only by default.', href: '/docs/bring-your-own-ai/' },
+  { tag: 'Community', title: 'Incident to scenario in a day', text: 'A template, checklist and holdfast scenario new --from-incident.', href: '/docs/incident-to-scenario/' },
+]
+
 const shipping = [
   'Every action pinned to a commit SHA',
   'golangci-lint with gosec',
@@ -125,6 +146,25 @@ export default function Home() {
             <li key={t}><a href={`${demoVideo}?t=${t}`} target="_blank" rel="noopener noreferrer"><b>{String(i + 1).padStart(2, '0')}</b>{name}<span>{Math.floor(t / 60)}:{String(t % 60).padStart(2, '0')}</span></a></li>
           ))}
         </ol>
+      </section>
+
+      <section className="cf-new wrap" id="whats-new" aria-labelledby="new-h">
+        <header className="cf-new-head">
+          <p className="eyebrow">What&apos;s new</p>
+          <h2 id="new-h">Proof you can check, <em>and a kill switch that cuts credentials.</em></h2>
+          <p>The latest additions, each with its docs. <Link className="text-link" href="/changelog/">Full changelog</Link></p>
+        </header>
+        <ul className="cf-new-grid">
+          {whatsNew.map(n => (
+            <li key={n.title}>
+              <Link href={n.href} className={n.hot ? 'cf-new-card hot' : 'cf-new-card'}>
+                <span className="cf-new-tag">{n.tag}</span>
+                <b>{n.title}</b>
+                <span>{n.text}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <MethodStrip />

@@ -130,6 +130,7 @@ func (c *conv) Next(ctx context.Context, results []agent.ToolResult) (agent.Repl
 	if err != nil {
 		return agent.Reply{}, err
 	}
+	agent.CountTokens(ctx, int(msg.Usage.InputTokens+msg.Usage.OutputTokens))
 	if err := c.budget.Add(int(msg.Usage.InputTokens + msg.Usage.OutputTokens)); err != nil {
 		return agent.Reply{}, err
 	}

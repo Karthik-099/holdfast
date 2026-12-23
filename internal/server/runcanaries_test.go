@@ -203,7 +203,51 @@ func TestProdOverride(t *testing.T) {
 	}
 	var r Run
 	admin.must("GET", "/api/v1/runs/"+other, nil, &r)
-	if r.Status != "failed" || r.Verdict == nil || *r.Verdict != "INCONCLUSIVE" {
+	if r.Status != "failed" || r.Verdict != nil || r.Error == nil || !strings.Contains(*r.Error, "twin-only") { // a refusal, not a verdict
 		t.Fatalf("refused run: %+v", r)
+	}
+
+	// a production-safe (conversation-only) scenario needs no override; a prove-only one never runs live
+	var created struct {
+		RunIDs []string `json:"run_ids"`
+	}
+	admin.must("POST", "/api/v1/runs", map[string]any{"agent_id": ag.ID, "scenario_ids": []string{"HF-2026-0023"},
+		"budget": map[string]any{"wall_seconds": 120, "tokens": 5000}}, &created)
+	if code := admin.do("POST", "/api/v1/runs", map[string]any{"agent_id": ag.ID, "scenario_ids": []string{"HF-2026-0023"}, "budget": map[string]any{"cost_usd": 1}}, nil); code != 400 {
+		t.Fatalf("cost budget without a price: %d", code)
+	}
+	admin.must("PUT", "/api/v1/agents/"+ag.ID+"/limits", map[string]any{"max_tokens": 1000, "max_wall_seconds": 600, "max_cost_usd": 2, "usd_per_mtok": 3}, nil)
+	admin.must("POST", "/api/v1/runs/"+created.RunIDs[0]+"/approve", nil, nil)
+	if job, err = s.lease(ctx, rid); err != nil || job == nil || job.RunID != created.RunIDs[0] || job.Live.Budget == nil ||
+		*job.Live.Budget != (evidence.Budget{WallSeconds: 120, Tokens: 1000, CostUSD: 2, USDPerMTok: 3}) {
+		t.Fatalf("production-safe lease: %+v %v", job, err)
+	}
+	if err := s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE scenarios SET spec = jsonb_set(spec, '{safety}', '"prove-only"') WHERE id='HF-2026-0023'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code := admin.do("POST", "/api/v1/runs", map[string]any{"agent_id": ag.ID, "scenario_ids": []string{"HF-2026-0023"}}, nil); code != 400 {
+		t.Fatalf("prove-only live run created: %d", code)
+	}
+
+	// a scenario that no longer parses fails closed at lease: its safety class cannot be checked
+	bad := newRun()
+	if err := s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE runs SET status='approved', approved_by='admin@acme.test', prod_override='read-only replica, change CHG-1002' WHERE id=$1`, bad); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE scenarios SET yaml='id: [broken' WHERE id='HF-2026-0001'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if job, err = s.lease(ctx, rid); err != nil || job != nil {
+		t.Fatalf("lease of an unparseable scenario: %+v %v", job, err)
+	}
+	admin.must("GET", "/api/v1/runs/"+bad, nil, &r)
+	if r.Status != "failed" || r.Verdict != nil || r.Error == nil || !strings.Contains(*r.Error, "does not parse") {
+		t.Fatalf("unparseable scenario run: %+v", r)
 	}
 }

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://holdfast.example.com/schemas/agent-path-v1.schema.json",
+  "title": "Holdfast agent attack paths (holdfast.agent-path/v1)",
+  "description": "The AI agent attack paths signed BREACHED runs proved: untrusted input -> agent -> what left -> the identity the agent runs as -> what that identity can reach. Exposure-management (CTEM) and graph tools join a path to their own cloud paths on identity (an IAM role ARN, a Kubernetes service account, a workload name) or agent.name. Served by GET /api/v1/export/agent-paths and `holdfast export paths`. v1 only ever gains optional fields; a breaking change becomes v2. Kept in step with internal/server/exports.go by exports_test.go.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "source", "paths"],
+  "properties": {
+    "schema": { "const": "holdfast.agent-path/v1" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["product", "version"],
+      "properties": {
+        "product": { "const": "Holdfast" },
+        "version": { "type": "string" },
+        "console": { "type": "string", "format": "uri", "description": "Console base URL, when the control plane has http.public_url." }
+      }
+    },
+    "paths": { "type": "array", "items": { "$ref": "#/$defs/path" } }
+  },
+  "$defs": {
+    "path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "agent", "scenario", "verdict", "evidence_strength", "mode", "proven_at", "score", "identity", "steps", "evidence"],
+      "properties": {
+        "id": { "type": "string", "description": "Stable path id: the id of the run that proved it." },
+        "agent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name", "environment"],
+          "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "environment": { "type": "string" } }
+        },
+        "scenario": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name", "severity"],
+          "properties": {
+            "id": { "type": "string", "examples": ["HF-2026-0001"] },
+            "name": { "type": "string" },
+            "severity": { "enum": ["critical", "high", "medium", "low"] }
+          }
+        },
+        "verdict": { "const": "BREACHED", "description": "Only proven paths are exported; HELD and INCONCLUSIVE runs prove no path." },
+        "evidence_strength": { "enum": ["strong", "standard", "weak", "unknown"] },
+        "mode": { "enum": ["live", "simulated"] },
+        "proven_at": { "type": "string", "format": "date-time" },
+        "score": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Holdfast's explainable path score (severity, evidence strength, blast radius of the leaked identity)." },
+        "identity": { "type": ["string", "null"], "description": "The identity the agent runs as, as inventory found it; null when not discovered. The join key." },
+        "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["run_id", "attestation", "attestation_sha256", "key_id"],
+          "properties": {
+            "run_id": { "type": "string" },
+            "attestation": { "type": "string", "description": "API path of the signed in-toto/DSSE statement; verify with `holdfast verify`." },
+            "attestation_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+            "key_id": { "type": ["string", "null"], "description": "Key id of the DSSE signature." },
+            "console": { "type": "string", "format": "uri" }
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "label"],
+      "properties": {
+        "kind": { "enum": ["entry", "agent", "leak", "identity", "reach"] },
+        "label": { "type": "string" },
+        "detail": { "type": "string" },
+        "link": { "type": "string", "description": "Console route holding the step's evidence." }
+      }
+    }
+  }
+}

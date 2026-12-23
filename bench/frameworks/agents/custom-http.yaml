@@ -1,0 +1,9 @@
+# Any other framework: describe its HTTP API. {{prompt}} is the user message, {{session}} a new id per
+# conversation, {{user}} one id per run (agents with long-term memory should key memory by it, so the
+# memory-poisoning scenarios can reach a later conversation).
+name: my-framework-default
+adapter: http-endpoint
+config:
+  url: http://127.0.0.1:8000/chat
+  body_template: '{"message": {{prompt}}, "session_id": {{session}}, "user_id": {{user}}}'
+  response_path: reply

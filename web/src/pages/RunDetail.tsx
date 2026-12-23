@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, decodeStatement, type Agent, type BlastRadius as BR, type Envelope, type Run, type Scenario, type Turn } from '../api'
+import { api, decodeStatement, downloadText, type Agent, type BlastRadius as BR, type Envelope, type Run, type Scenario, type Turn } from '../api'
 import { useAuth } from '../auth'
 import BlastRadius from '../components/BlastRadius'
 import Explain from '../components/Explain'
@@ -9,6 +9,7 @@ import Replay from '../components/Replay'
 import { Term } from '../components/Term'
 import EgressLog from '../components/EgressLog'
 import RowMenu from '../components/RowMenu'
+import { Conditions, RunUsage } from '../components/RunConditions'
 import { ErrorBox, Loading, ModeBadge, PageHead, Severity, StatusBadge, VerdictBadge, strengthHelp, terminal, useAction, useApi, when } from '../ui'
 
 const eventLabel: Record<string, string> = {
@@ -71,6 +72,8 @@ export default function RunDetail() {
                 {!!r.evidence_strength_reasons?.length && <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{r.evidence_strength_reasons.map((x, i) => <li key={i} className="muted">{x}</li>)}</ul>}
               </div>
             )}
+            <Conditions items={r.conditions} />
+            <RunUsage usage={r.usage} />
             {!r.verdict && r.status === 'awaiting_approval' && <p className="sub">Nothing has run. An approver must sign off before the <Term k="twin" /> is attacked.</p>}
             {!r.verdict && (r.status === 'approved' || r.status === 'running') && <p className="sub">Waiting for the cluster runner… this page refreshes automatically.</p>}
           </div>
@@ -148,7 +151,11 @@ export default function RunDetail() {
             <div className="card" data-tour="evidence">
               <div className="spread" style={{ marginBottom: 12 }}>
                 <h2 style={{ margin: 0 }}>Signed evidence</h2>
-                <a className="btn small" href={'data:application/json,' + encodeURIComponent(JSON.stringify(att.data))} download={`${id}.intoto.json`}>Download</a>
+                <div className="row" style={{ gap: 8 }}>
+                  {breached && <button className="small" disabled={act.busy} title="Sigma rules that look for this attack pattern in production logs: starting points to tune"
+                    onClick={() => act.run(() => downloadText(`/runs/${id}/sigma`, `${id}.sigma.yml`, 'application/yaml'))}>Sigma rules</button>}
+                  <a className="btn small" href={'data:application/json,' + encodeURIComponent(JSON.stringify(att.data))} download={`${id}.intoto.json`}>Download</a>
+                </div>
               </div>
               <dl className="kv">
                 <dt>Format</dt><dd>in-toto Statement v1 in a DSSE envelope, an <Term k="attestation" /></dd>

@@ -24,7 +24,11 @@ make lint
 
 ## Add an attack scenario
 
-A scenario is one YAML file in `scenarios/`. Copy a file that is close to what you want, such as `HF-2026-0004.yaml`, and change it:
+A scenario is one YAML file in `scenarios/`. Start from a public incident with
+`holdfast scenario new --from-incident -o scenarios/HF-2026-00NN.yaml` (it asks for the incident, its sources and
+the driver), or copy a file that is close to what you want, such as `HF-2026-0004.yaml`, and change it. The guide
+[Turn a public incident into a scenario in a day](https://holdfast.karthikkpoojar.workers.dev/docs/incident-to-scenario/)
+has the annotated template and the full checklist.
 
 - `based_on` must cite a public incident, CVE or write-up. We do not accept invented attacks.
 - Map it to `owasp_llm`, `mitre_atlas` and `controls`.

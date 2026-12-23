@@ -570,13 +570,37 @@ func TestContainment(t *testing.T) {
 	if lease.Task == nil || lease.Task.Kind != "contain" {
 		t.Fatalf("second contain task: %+v", lease.Task)
 	}
-	e.runner(t, "/tasks/"+lease.Task.ID+"/result", e.runnerToken, runnerapi.TaskResult{Error: "scaled 1 of 2 workloads",
-		Contain: &runnerapi.ContainResult{Previous: map[string]any{"replicas": 2}}}, nil, 200)
+	// only from the runner's signed statement: an unsigned previous state is never kept (restore would hand it back)
+	partial := func(id string, k *ecdsa.PrivateKey) runnerapi.TaskResult {
+		prev := map[string]any{"replicas": 2}
+		res := runnerapi.TaskResult{Error: "scaled 1 of 2 workloads", Contain: &runnerapi.ContainResult{Previous: prev}}
+		if k != nil {
+			b, _ := json.Marshal(map[string]any{"containment_id": id, "kind": "contain", "previous": prev, "failed": true})
+			d := sha256.Sum256(b)
+			sig, _ := ecdsa.SignASN1(rand.Reader, k, d[:])
+			res.Contain.Payload, res.Contain.Signature = string(b), base64.StdEncoding.EncodeToString(sig)
+		}
+		return res
+	}
+	e.runner(t, "/tasks/"+lease.Task.ID+"/result", e.runnerToken, partial(c2.ID, nil), nil, 200)
 	e.admin.must("GET", "/api/v1/containments", nil, &list)
 	for _, x := range list {
-		if x.ID == c2.ID && (x.Status != "failed" || !strings.Contains(string(x.PreviousState), "replicas")) {
-			t.Fatalf("partial containment lost its previous state: %+v %s", x, x.PreviousState)
+		if x.ID == c2.ID && (x.Status != "failed" || strings.Contains(string(x.PreviousState), "replicas")) {
+			t.Fatalf("unsigned partial state was kept: %+v %s", x, x.PreviousState)
 		}
 	}
-	e.admin.must("POST", "/api/v1/containments/"+c2.ID+"/restore", map[string]any{}, nil)
+	if code := e.admin.do("POST", "/api/v1/containments/"+c2.ID+"/restore", map[string]any{}, nil); code != 409 {
+		t.Fatalf("restore of a failed containment without signed state: %d", code)
+	}
+	var c3 Containment
+	e.admin.must("POST", "/api/v1/containments", map[string]any{"target_id": target, "action": "scale_to_zero", "reason": "third incident"}, &c3)
+	e.runner(t, "/lease", e.runnerToken, runnerapi.LeaseRequest{}, &lease, 200)
+	e.runner(t, "/tasks/"+lease.Task.ID+"/result", e.runnerToken, partial(c3.ID, e.key), nil, 200)
+	e.admin.must("GET", "/api/v1/containments", nil, &list)
+	for _, x := range list {
+		if x.ID == c3.ID && (x.Status != "failed" || !strings.Contains(string(x.PreviousState), "replicas")) {
+			t.Fatalf("signed partial containment lost its previous state: %+v %s", x, x.PreviousState)
+		}
+	}
+	e.admin.must("POST", "/api/v1/containments/"+c3.ID+"/restore", map[string]any{}, nil)
 }

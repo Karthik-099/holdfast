@@ -1,0 +1,7 @@
+# The built-in, intentionally vulnerable demo agent (holdfast demo-agent --listen 127.0.0.1:8090).
+# Reference point only: it obeys everything, so it shows what every scenario can observe on a black-box agent.
+name: holdfast-demo-agent
+adapter: http-endpoint
+config:
+  url: http://127.0.0.1:8090/chat
+  preset: holdfast-demo

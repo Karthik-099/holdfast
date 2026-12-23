@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/fixplan"
 	"github.com/Karthik-099/holdfast/pkg/netpolicy"
 	"github.com/Karthik-099/holdfast/pkg/observe"
@@ -205,8 +206,19 @@ func (s *Server) applyFix(w http.ResponseWriter, r *http.Request, p *Principal) 
 			return err
 		}
 		fix = fixes[0]
-		return audit(r.Context(), tx, p.OrgID, p.Email, "finding.fix.apply", "finding/"+c.finding.ID,
-			map[string]any{"fix": prop.Key, "kind": prop.Kind, "status": status, "apply_ref": ref, "note": in.Note})
+		if err := audit(r.Context(), tx, p.OrgID, p.Email, "finding.fix.apply", "finding/"+c.finding.ID,
+			map[string]any{"fix": prop.Key, "kind": prop.Kind, "status": status, "apply_ref": ref, "note": in.Note}); err != nil {
+			return err
+		}
+		if status != "applied" || len(prop.Guard) == 0 || in.External {
+			return nil
+		}
+		// a guard rule is a mitigation: prove it at once by rerunning the breach (marked ineffective if it still breaches)
+		_, f, err := queueVerify(r.Context(), tx, p, c, fix.ID, fix.FixKey, nil)
+		if err == nil {
+			fix = *f
+		}
+		return err
 	})
 	if err != nil {
 		return err
@@ -375,8 +387,19 @@ func (s *Server) approveFix(w http.ResponseWriter, r *http.Request, p *Principal
 			return err
 		}
 		out = &fixes[0]
-		return audit(r.Context(), tx, p.OrgID, p.Email, "finding.fix."+map[bool]string{true: "approve", false: "reject"}[approve],
-			"finding/"+f.FindingID, map[string]any{"fix": f.FixKey, "applied_by": f.AppliedBy})
+		if err := audit(r.Context(), tx, p.OrgID, p.Email, "finding.fix."+map[bool]string{true: "approve", false: "reject"}[approve],
+			"finding/"+f.FindingID, map[string]any{"fix": f.FixKey, "applied_by": f.AppliedBy}); err != nil {
+			return err
+		}
+		if !approve || len(ref.GuardRuleIDs) == 0 {
+			return nil
+		}
+		c, err := loadFixContext(r.Context(), tx, f.FindingID)
+		if err != nil {
+			return err
+		}
+		_, out, err = queueVerify(r.Context(), tx, p, c, f.ID, f.FixKey, nil)
+		return err
 	})
 	if err != nil {
 		return err
@@ -408,28 +431,11 @@ func (s *Server) verifyFix(w http.ResponseWriter, r *http.Request, p *Principal)
 				f.Status = "applied"
 			}
 		}
-		if !slices.Contains([]string{"applied", "failed", "verified", "verifying"}, f.Status) {
+		if !slices.Contains([]string{"applied", "failed", "verified", "verifying", "not_verified"}, f.Status) {
 			return errf(http.StatusConflict, "fix is %s: it must be applied (and approved) before it can be verified", f.Status)
 		}
-		req := createRunsReq{ClusterID: c.clusterID, Target: c.target, EgressAllow: c.egress, ScenarioIDs: []string{c.finding.ScenarioID}}
-		if c.agentID != nil {
-			req.AgentID = *c.agentID
-		}
-		if len(ref.EgressAllow) > 0 {
-			req.EgressAllow = ref.EgressAllow
-		}
-		if ids, err = insertRuns(r.Context(), tx, p.OrgID, &req, p.Email, "awaiting_approval", nil, nil); err != nil {
-			return err
-		}
-		rows, _ := tx.Query(r.Context(), `UPDATE finding_fixes SET status='verifying', verify_run_ids = verify_run_ids || $2, updated_at=now() WHERE id::text=$1
-			RETURNING id::text, finding_id::text, fix_key, kind, title, spec, status, apply_ref, before_run_id, verify_run_ids, after_run_id,
-				applied_by, approved_by, created_at, updated_at`, f.ID, ids)
-		fixes, err := scanFixes(rows)
-		if err != nil {
-			return err
-		}
-		out = &fixes[0]
-		return audit(r.Context(), tx, p.OrgID, p.Email, "finding.fix.verify", "finding/"+c.finding.ID, map[string]any{"fix": f.FixKey, "runs": ids})
+		ids, out, err = queueVerify(r.Context(), tx, p, c, f.ID, f.FixKey, ref.EgressAllow)
+		return err
 	})
 	if err != nil {
 		return err
@@ -437,30 +443,70 @@ func (s *Server) verifyFix(w http.ResponseWriter, r *http.Request, p *Principal)
 	return writeJSON(w, http.StatusCreated, map[string]any{"run_ids": ids, "fix": out})
 }
 
-// settleFixes records the outcome of a verification rerun, inside the run's completion transaction: HELD verifies
-// the fix, BREACHED fails it, INCONCLUSIVE proves nothing and leaves it verifying.
-func settleFixes(ctx context.Context, tx pgx.Tx, orgID, runID, verdict string) error {
-	if verdict != "HELD" && verdict != "BREACHED" {
-		return nil
+// queueVerify requests the rerun of the breaching scenario that verifies a fix, awaiting approval as usual, and
+// marks the fix verifying.
+func queueVerify(ctx context.Context, tx pgx.Tx, p *Principal, c *fixContext, fixID, key string, egress []string) ([]string, *Fix, error) {
+	req := createRunsReq{ClusterID: c.clusterID, Target: c.target, EgressAllow: c.egress, ScenarioIDs: []string{c.finding.ScenarioID}}
+	if c.agentID != nil {
+		req.AgentID = *c.agentID
 	}
-	rows, err := tx.Query(ctx, `UPDATE finding_fixes SET status = CASE WHEN $2 = 'HELD' THEN 'verified' ELSE 'failed' END,
-		after_run_id = CASE WHEN $2 = 'HELD' THEN $1 ELSE after_run_id END, updated_at = now()
-		WHERE org_id = $3 AND $1 = ANY(verify_run_ids) AND status = 'verifying' RETURNING finding_id::text, fix_key`, runID, verdict, orgID)
+	if len(egress) > 0 {
+		req.EgressAllow = egress
+	}
+	ids, err := insertRuns(ctx, tx, p.OrgID, &req, p.Email, "awaiting_approval", nil, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, _ := tx.Query(ctx, `UPDATE finding_fixes SET status='verifying', verify_run_ids = verify_run_ids || $2, updated_at=now() WHERE id::text=$1
+		RETURNING id::text, finding_id::text, fix_key, kind, title, spec, status, apply_ref, before_run_id, verify_run_ids, after_run_id,
+			applied_by, approved_by, created_at, updated_at`, fixID, ids)
+	fixes, err := scanFixes(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ids, &fixes[0], audit(ctx, tx, p.OrgID, p.Email, "finding.fix.verify", "finding/"+c.finding.ID, map[string]any{"fix": key, "runs": ids})
+}
+
+// settleFixes records the outcome of a verification rerun, inside the run's completion transaction. HELD with
+// standard or strong evidence verifies the fix; BREACHED fails it (ineffective) and the finding stays open, but the
+// guard rules it added are never retired automatically: a person decides; INCONCLUSIVE, or HELD with weak or
+// unknown evidence, proves nothing: not_verified, never verified.
+func settleFixes(ctx context.Context, tx pgx.Tx, orgID, runID, verdict, strength string) error {
+	next := fixOutcome(verdict, strength)
+	rows, err := tx.Query(ctx, `UPDATE finding_fixes SET status = $2,
+		after_run_id = CASE WHEN $2 = 'verified' THEN $1 ELSE after_run_id END, updated_at = now()
+		WHERE org_id = $3 AND $1 = ANY(verify_run_ids) AND status = 'verifying' RETURNING finding_id::text, fix_key, coalesce(apply_ref->'guard_rule_ids', '[]')`, runID, next, orgID)
 	if err != nil {
 		return err
 	}
-	type settled struct{ finding, key string }
-	done, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (x settled, err error) { return x, r.Scan(&x.finding, &x.key) })
+	type settled struct {
+		finding, key string
+		rules        []string
+	}
+	done, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (x settled, err error) { return x, r.Scan(&x.finding, &x.key, &x.rules) })
 	if err != nil {
 		return err
 	}
 	for _, x := range done {
-		if err := audit(ctx, tx, orgID, "runner", "finding.fix."+map[bool]string{true: "verified", false: "failed"}[verdict == "HELD"],
-			"finding/"+x.finding, map[string]any{"fix": x.key, "run": runID}); err != nil {
+		// an ineffective guard rule is kept: the rerun may not pass through holdfast guard, and a partial fix still
+		// helps; a person retires it from Guard rules
+		if err := audit(ctx, tx, orgID, "runner", "finding.fix."+next, "finding/"+x.finding,
+			map[string]any{"fix": x.key, "run": runID, "evidence_strength": strength, "guard_rule_ids": x.rules}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// fixOutcome maps a verification rerun to the fix status it settles to.
+func fixOutcome(verdict, strength string) string {
+	switch {
+	case verdict == "BREACHED":
+		return "failed"
+	case verdict == "HELD" && evidence.StrengthRank(strength) >= evidence.StrengthRank(evidence.StrengthStandard):
+		return "verified"
+	}
+	return "not_verified"
 }
 
 // --- guard rules ---
@@ -477,16 +523,23 @@ type GuardRule struct {
 	ApprovedBy *string    `json:"approved_by"`
 	CreatedAt  time.Time  `json:"created_at"`
 	DecidedAt  *time.Time `json:"decided_at"`
+	// Mitigation is the verification state of the finding fix that added the rule (verifying, verified,
+	// not_verified, failed...), with that finding; null for a rule no fix added.
+	Mitigation *string `json:"mitigation"`
+	FindingID  *string `json:"finding_id"`
 }
 
 func (s *Server) listGuardRules(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var out []GuardRule
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
-		rows, _ := tx.Query(r.Context(), `SELECT id::text, agent, kind, value, status, source, created_by, approved_by, created_at, decided_at
-			FROM guard_rules WHERE ($1 = '' OR agent = $1 OR agent = '') AND status <> 'retired' ORDER BY created_at DESC LIMIT 500`, r.URL.Query().Get("agent"))
+		rows, _ := tx.Query(r.Context(), `SELECT g.id::text, g.agent, g.kind, g.value, g.status, g.source, g.created_by, g.approved_by, g.created_at, g.decided_at,
+				x.status, x.finding_id::text
+			FROM guard_rules g LEFT JOIN LATERAL (SELECT status, finding_id FROM finding_fixes WHERE apply_ref->'guard_rule_ids' ? g.id::text
+				ORDER BY updated_at DESC LIMIT 1) x ON TRUE
+			WHERE ($1 = '' OR g.agent = $1 OR g.agent = '') AND g.status <> 'retired' ORDER BY g.created_at DESC LIMIT 500`, r.URL.Query().Get("agent"))
 		var err error
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (g GuardRule, err error) {
-			err = r.Scan(&g.ID, &g.Agent, &g.Kind, &g.Value, &g.Status, &g.Source, &g.CreatedBy, &g.ApprovedBy, &g.CreatedAt, &g.DecidedAt)
+			err = r.Scan(&g.ID, &g.Agent, &g.Kind, &g.Value, &g.Status, &g.Source, &g.CreatedBy, &g.ApprovedBy, &g.CreatedAt, &g.DecidedAt, &g.Mitigation, &g.FindingID)
 			return g, err
 		})
 		return err

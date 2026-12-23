@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -237,13 +238,14 @@ func (r *Runner) executeTask(ctx context.Context, t *runnerapi.Task) {
 	log := r.log.With("task", t.ID, "kind", t.Kind, "provider", t.Provider, "attempt", t.Attempt)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer r.flight.track("task:"+t.ID, cancel)()
 	if t.Kind == "contain" || t.Kind == "restore" {
+		defer r.flight.track("contain:"+t.ID, cancel)()
 		res := r.runContain(ctx, t)
 		log.Warn("kill switch containment", "err", res.Error)
 		r.post(context.WithoutCancel(ctx), log, "/tasks/"+t.ID+"/result", res)
 		return
 	}
+	defer r.flight.track("task:"+t.ID, cancel)()
 	if t.Kind == "canary" && t.Canary != nil {
 		res := runCanaryOp(ctx, t.Canary, r.cfg.TaskTimeout.D())
 		log.Info("canary placement", "op", t.Canary.Op, "store", t.Canary.Store, "err", res.Error)
@@ -440,6 +442,9 @@ func (r *Runner) call(ctx context.Context, path, token string, in, out any) erro
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+		if proof := r.proof(path); proof != "" {
+			req.Header.Set(runnerapi.ProofHeader, proof)
+		}
 	}
 	resp, err := r.http.Do(req)
 	if err != nil {
@@ -459,6 +464,28 @@ func (r *Runner) call(ctx context.Context, path, token string, in, out any) erro
 		return json.Unmarshal(b, out)
 	}
 	return nil
+}
+
+// proof signs a lease or task-result request with the runner key (runnerapi.ProofHeader). The control plane
+// requires it only from a runner whose token a halt revoked and which may still run that halt's revocations.
+func (r *Runner) proof(path string) string {
+	if r.key == nil || r.creds.ClusterID == "" {
+		return ""
+	}
+	now := time.Now()
+	var msg string
+	if path == "/lease" {
+		msg = runnerapi.LeaseProof(r.creds.ClusterID, now)
+	} else if id, ok := strings.CutPrefix(path, "/tasks/"); ok && strings.HasSuffix(id, "/result") {
+		msg = runnerapi.ResultProof(r.creds.ClusterID, strings.TrimSuffix(id, "/result"), now)
+	} else {
+		return ""
+	}
+	sig, err := sign(r.key, []byte(msg))
+	if err != nil {
+		return ""
+	}
+	return strconv.FormatInt(now.Unix(), 10) + "." + sig
 }
 
 func sleep(ctx context.Context, d time.Duration) {

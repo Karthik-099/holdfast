@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"path/filepath"
@@ -145,4 +146,27 @@ func must(b []byte, err error) []byte {
 		panic(err)
 	}
 	return b
+}
+
+func TestScenarioNewFromIncident(t *testing.T) {
+	drv := "tool-output"
+	title, refs, err := askIncident(bufio.NewReader(strings.NewReader("Clinejection: \"triage\" bot\nhttps://a.example/1, https://b.example/2\nrag\n")), "", "", true, &drv)
+	if err != nil || title != `Clinejection: "triage" bot` || len(refs) != 2 || refs[1] != "https://b.example/2" || drv != "rag" {
+		t.Fatalf("%q %v %v %s", title, refs, err, drv)
+	}
+	if _, _, err := askIncident(bufio.NewReader(strings.NewReader("")), "T", "javascript:alert(1)", false, &drv); err == nil {
+		t.Error("a source must be an http(s) URL")
+	}
+	if _, _, err := askIncident(bufio.NewReader(strings.NewReader("")), "", "", false, &drv); err == nil {
+		t.Error("no title and nothing to read must fail, not write an empty scenario")
+	}
+	out := filepath.Join(t.TempDir(), "s.yaml")
+	if code, err := scenarioNew([]string{"--from-incident", "--title", `Quote " and: colon`, "--source", "https://a.example/x", "--driver", "document", "-o", out}); err != nil || code != 0 {
+		t.Fatalf("code %d, %v", code, err)
+	}
+	b, _ := os.ReadFile(out)
+	s, errs, _ := lintOne(b)
+	if len(errs) > 0 || s.Name != `Quote " and: colon` || s.BasedOn.Refs[0] != "https://a.example/x" || s.Driver != "document" {
+		t.Fatalf("%v %+v", errs, s)
+	}
 }

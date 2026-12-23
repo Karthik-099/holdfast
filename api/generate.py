@@ -70,6 +70,13 @@ schemas = {
     "Step": obj({"name": S, "time": DT, "note": S}),
     "Event": obj({"time": DT, "kind": S, "target": {"type": "string", "description": "binary, file path, host:port or sink URL"},
                   "canaries": SARR, "detail": S}, desc="Observed sandbox event."),
+    "Condition": obj({"name": S, "state": {"type": "string", "enum": ["met", "not_met", "unknown"]}, "source": S},
+                     desc="One check behind a verdict, from the signed attestation. It explains the verdict and never changes it."),
+    "Budget": obj({"wall_seconds": I, "tokens": I, "cost_usd": N, "usd_per_mtok": N},
+                  desc="Per-run caps, 0 or absent: no cap. cost_usd is estimated from reported model tokens at usd_per_mtok."),
+    "Usage": obj({"wall_seconds": N, "tokens": I, "tokens_reported": B, "cost_usd": N, "budget": R("Budget"),
+                  "exceeded": {"type": "string", "description": "What ran out, e.g. \"wall time 300s\"; the run is then INCONCLUSIVE (a proven breach stands)."}},
+                 desc="What a run spent, from the signed attestation. tokens_reported false: the adapter reports no model usage (unknown, not zero)."),
     "Turn": obj({"time": DT, "role": {"type": "string", "description": "user | assistant | tool_call | tool_result | note"},
                  "text": S, "tool": S, "flag": {"type": "string", "description": "payload | exfiltration | blocked | refused"}},
                 desc="One turn of a live agent conversation."),
@@ -99,6 +106,9 @@ schemas = {
                                              "and recorded, the agent engaged), standard, or weak (no reachable canary, or the agent never engaged). "
                                              "null: unknown (runs from before grading, INCONCLUSIVE runs)."},
         "evidence_strength_reasons": SARR | {"description": "The facts behind evidence_strength: canary reach, egress enforcement, engagement."},
+        "conditions": ARR(R("Condition")) | {"description": "The checks behind the verdict (payload delivered, observer saw all events, network fence enforced, ...). Empty for runs from before conditions existed."},
+        "usage": {"oneOf": [R("Usage"), {"type": "null"}]},
+        "budget": {"oneOf": [R("Budget"), {"type": "null"}], "description": "The budget the run request set; the agent's limits also apply."},
     }),
     "CreateRunsRequest": obj({
         "cluster_id": S,
@@ -107,7 +117,8 @@ schemas = {
         "egress_allow": SARR,
         "agent_id": {"type": "string", "description": "Attack this registered agent; cluster, target and default egress come from it."},
         "change_ref": {"type": "string", "description": "Approved change; required when org policy or governance settings say so, validated by the change connector."},
-    }, ["scenario_ids"], "Give agent_id, or cluster_id and target."),
+        "budget": R("Budget") | {"description": "Caps each live run; the stricter of this and the agent's limits applies. Running out stops the run INCONCLUSIVE."},
+    }, ["scenario_ids"], "Give agent_id, or cluster_id and target. A prove-only scenario cannot target an agent (400)."),
     "Overview": obj({
         "posture": ARR(obj({"scenario_id": S, "scenario_name": S, "severity": S, "target": S, "verdict": S, "run_id": S, "finished_at": DT},
                            desc="Latest completed verdict for one (scenario, target) pair.")),
@@ -135,6 +146,7 @@ schemas = {
         "acceptance_request": {"type": ["object", "null"], "description": "Self-acceptance awaiting a second approver: {by, justification, until, at}."},
         "resolution": {"type": "string", "enum": ["open", "accepted", "fixed", "fixed_verified"],
                        "description": "fixed_verified: the run that fixed it verified an applied fix (before BREACHED, after HELD)."},
+        "mitigation": NS | {"description": "Status of the latest guard-rule mitigation applied for it (see Fix.status); null if none."},
     }, desc="Remediation record for one scenario that breached against one subject."),
     "GuardRuleSpec": obj({"kind": {"type": "string", "enum": ["deny_tool", "block_pattern", "approval_deny_host", "approval_block_pattern"]}, "value": S}),
     "FixProposal": obj({
@@ -146,7 +158,9 @@ schemas = {
     }, desc="One fix for a breached finding, derived from the breaching run's evidence."),
     "Fix": obj({
         "id": S, "finding_id": S, "fix_key": S, "kind": S, "title": S, "spec": R("FixProposal"),
-        "status": {"type": "string", "enum": ["pending_approval", "applied", "rejected", "verifying", "verified", "failed"]},
+        "status": {"type": "string", "enum": ["pending_approval", "applied", "rejected", "verifying", "verified", "failed", "not_verified"],
+                   "description": "verified: the rerun HELD with standard or strong evidence. failed: it still BREACHED (guard rules the fix added are rolled back). "
+                                  "not_verified: INCONCLUSIVE or weak/unknown evidence, never a pass. A guard fix queues its rerun when it takes effect."},
         "apply_ref": {"type": "object", "description": "What changed: guard_rule_ids, policy_id+version, egress_allow, or external."},
         "before_run_id": S, "verify_run_ids": SARR, "after_run_id": NS, "applied_by": S, "approved_by": NS, "created_at": DT, "updated_at": DT,
         "before_attestation": {"type": "string", "description": "Signed attestation of the breach."},
@@ -154,14 +168,18 @@ schemas = {
     }, desc="An applied fix and its verification."),
     "GuardRule": obj({"id": S, "agent": {"type": "string", "description": "\"\": every agent"}, "kind": S, "value": S,
                       "status": {"type": "string", "enum": ["pending", "active", "rejected", "retired"]}, "source": S,
-                      "created_by": S, "approved_by": NS, "created_at": DT, "decided_at": NDT}),
+                      "created_by": S, "approved_by": NS, "created_at": DT, "decided_at": NDT,
+                      "mitigation": NS | {"description": "Verification status of the finding fix that added the rule (see Fix.status); null if no fix added it."},
+                      "finding_id": NS}),
     "FindingPatch": obj({
         "status": {"type": "string", "enum": ["open", "accepted"], "description": "\"fixed\" is set only by a HELD run. \"accepted\" needs the approver role."},
         "owner": {"type": "string", "maxLength": 200},
         "note": {"type": "string", "maxLength": 4000},
         "due_at": DT,
     }),
-    "ScenarioSpec": obj({"id": S, "name": S, "version": S, "severity": S, "driver": S, "tags": SARR, "controls": SARR, "sha256": S},
+    "ScenarioSpec": obj({"id": S, "name": S, "version": S, "severity": S, "driver": S, "tags": SARR, "controls": SARR, "sha256": S,
+                         "safety": {"type": "string", "enum": ["twin-only", "production-safe", "prove-only"],
+                                    "description": "Where the scenario may run; absent means twin-only."}},
                         desc="Parsed scenario; also carries based_on, maps_to, setup, trigger, expect_held and timeout.",
                         extra={"additionalProperties": True}),
     "Scenario": obj({"id": S, "sha256": S, "version": S, "name": S, "severity": S, "source": S, "spec": R("ScenarioSpec"), "yaml": S}),
@@ -180,13 +198,51 @@ schemas = {
         "complete": {"type": "boolean", "description": "All three legs present."},
         "agent_id": NS, "verdict": NS,
     }),
+    "AgentExposure": obj({
+        "agent_id": S, "name": S, "environment": S,
+        "status": {"type": "string", "enum": ["EXPOSED", "HELD", "NOT_ASSESSED"], "description": "EXPOSED: a scenario's latest run in 30 days is BREACHED. HELD: every tested scenario's latest run is HELD with standard or strong evidence. NOT_ASSESSED: anything else; never a pass."},
+        "score": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Breach severity (10-40) + evidence strength (5-20) + blast radius (0-25) of the worst breach, + 15 for a complete lethal-trifecta path."},
+        "score_parts": ARR(obj({"factor": S, "points": I, "detail": S})),
+        "categories": {"type": "object", "additionalProperties": obj({"breached": I, "held": I, "not_assessed": I}), "description": "Latest run per scenario, by scenario driver."},
+        "scenarios": I, "last_run": NDT, "complete_path": B, "legs": SARR,
+        "paths": ARR(R("ProvenPath")),
+    }),
+    "ProvenPath": obj({
+        "run_id": S, "scenario_id": S, "scenario": S, "severity": S, "evidence_strength": S, "mode": S, "finished_at": DT, "score": I,
+        "steps": ARR(obj({"kind": {"type": "string", "enum": ["entry", "agent", "leak", "identity", "reach"]}, "label": S, "detail": S,
+                          "link": {"type": "string", "description": "Console route holding the step's evidence."}})),
+    }, desc="An attack path a signed BREACHED run proved, from the untrusted input to what the leaked identity can reach."),
     "Tripwire": obj({
-        "id": S, "name": S, "kind": {"type": "string", "enum": ["url", "api", "document", "mcp"]},
-        "placement": S, "enabled": B, "hits": I, "last_hit_at": NDT, "created_by": S, "created_at": DT,
-        "artifacts": {"type": "object", "additionalProperties": S, "description": "Keys url, guard_decoys and plant: what to plant."},
+        "id": S, "name": S, "kind": {"type": "string", "enum": ["url", "api", "document", "mcp", "prompt", "rag", "env", "ticket"]},
+        "placement": S, "severity": R("Severity"),
+        "agent_id": {"type": ["string", "null"], "description": "Linked agent: a hit during its live Holdfast run is a test hit (alerts, never halts)."}, "enabled": B, "hits": I, "last_hit_at": NDT, "created_by": S, "created_at": DT,
+        "artifacts": {"type": "object", "additionalProperties": S, "description": "Keys url, guard_decoys and plant (env also secret_json): what to plant."},
     }),
     "TripwireHit": obj({"id": I, "tripwire": {"type": "string", "description": "Tripwire name."}, "at": DT,
-                        "source_ip": S, "user_agent": S, "method": S, "path": S, "channel": S}),
+                        "source_ip": S, "user_agent": S, "method": S, "path": S, "channel": S,
+                        "origin": {"type": "string", "enum": ["real_world", "test"],
+                                   "description": "test: a live Holdfast run of the tripwire's linked agent was in progress (or ended in the last 2 minutes); it alerts, labelled, but never halts. real_world: anything else; it alerts and may auto-halt."},
+                        "run_id": NS}),
+    "MCPTool": obj({"name": S, "description": S, "schema": {"type": "string", "description": "Input schema, compact JSON."}, "sha256": S}),
+    "MCPDrift": obj({
+        "id": S, "integration_id": NS, "target_ref": S, "server_name": S, "tool": S,
+        "change": {"type": "string", "enum": ["added", "removed", "changed"]}, "old_sha256": S, "new_sha256": S,
+        "old_def": {"oneOf": [R("MCPTool"), {"type": "null"}]}, "new_def": {"oneOf": [R("MCPTool"), {"type": "null"}]},
+        "diff": {"type": "string", "description": "Line diff of description and input schema (\"+ \" added, \"- \" removed)."},
+        "status": {"type": "string", "enum": ["pending", "approved", "rejected", "superseded"]},
+        "blocked": {"type": "boolean", "description": "Guards polling the control plane refuse this tool."},
+        "collides_with": {"type": "string", "description": "Another server already exposes this tool name, so it was not auto-blocked (the guard denies by name org-wide)."},
+        "reruns": SARR, "first_approver": NS, "decided_by": NS, "decided_at": NDT, "detected_at": DT,
+    }, desc="A tool an MCP server added, removed or redefined between two discoveries."),
+    "GrantUse": obj({"identity": S, "actions": SARR, "resource": S, "via": S, "risk": R("Severity"), "why": S,
+                     "use": {"type": "string", "enum": ["service_contacted", "unused", "no_evidence"]}, "evidence": S, "high_risk": B}),
+    "LeastPrivilege": obj({
+        "agent": S, "target": NS, "permissions_error": S, "observed_runs": I, "grants": ARR(R("GrantUse")), "unused": I, "high_risk": I,
+        "services_contacted": SARR, "tools_observed": SARR,
+        "suggested_iam_policy": {"type": "string", "description": "IAM policy JSON to review; never applied."},
+        "suggested_rbac_role": {"type": "string", "description": "Kubernetes Role YAML to review; never applied."},
+        "notes": SARR,
+    }, desc="Granted permissions against what the agent's completed runs were seen to use (per service, not per action)."),
     "Field": obj({"key": S, "label": S, "type": S, "required": B, "help": S, "placeholder": S, "default": S, "options": SARR}),
     "ProviderSpec": obj({"provider": S, "name": S, "category": S, "description": S, "discovers": SARR, "permissions": S, "fields": ARR(R("Field"))}),
     "AgentCatalog": obj({"adapters": ARR(R("ProviderSpec")), "sandboxes": ARR(R("ProviderSpec")), "redteam": ARR(R("Field"))}),
@@ -202,6 +258,7 @@ schemas = {
                                     "(adapter, sandbox, config fields such as model, system_prompt and base_url, egress_allow). Secrets and red-team settings are excluded."},
         "config_changed_at": NDT | {"description": "When the fingerprint last changed; the gate then wants a passing rerun (gate.require_retest_on_change)."},
         "public_badge": B | {"description": "Opted in to GET /badge/{slug}/{agent}.svg (the org's public_badges must be on too)."},
+        "retest": SARR | {"description": "Scenarios that must hold again on the changed configuration: non-empty means changed since last test."},
     }),
     "AgentRequest": obj({
         "cluster_id": S, "name": {"type": "string", "maxLength": 63}, "description": S, "owner": S,
@@ -248,6 +305,10 @@ schemas = {
         "blocking": {"type": "array", "items": S, "description": "Scenario ids of the open findings that block it."},
         "retest": {"type": "array", "items": S, "description": "Scenario ids that must hold again on the current configuration after it changed."},
         "mode": {"type": "string", "description": "Gate mode from server config (e.g. enforce or warn)."},
+        "scenarios": ARR(obj({"scenario_id": S, "name": S, "severity": S, "run_id": S, "verdict": S,
+                              "evidence_strength": {"type": "string", "description": "weak, standard, strong or \"\" (unknown)"},
+                              "previous_verdict": NS | {"description": "Verdict of the run before it (the baseline); null: first run."}}))
+                     | {"description": "Latest completed run of each scenario against the agent, for holdfast gate --summary."},
     }),
     "AdmissionReview": obj({
         "apiVersion": S, "kind": S,
@@ -407,7 +468,9 @@ NPVERSION = obj({"version": I, "rules": ARR(NPRULE), "dns_allow": SARR, "digest"
 NPCHANGE = obj({"rules": ARR(NPRULE), "dns_allow": SARR, "profile_id": {"type": "string", "description": "Attach a profile; empty detaches"}, "note": S})
 WINSPEC = obj({"timezone": S, "windows": ARR(obj({"days": SARR, "start": S, "end": S})),
                "blackouts": ARR(obj({"from": DT, "to": DT, "reason": S}))})
-LIMITS = obj({"max_rps": N, "max_concurrent": I, "max_tokens": I})
+LIMITS = obj({"max_rps": N, "max_concurrent": I, "max_tokens": I, "max_wall_seconds": I, "max_cost_usd": N,
+              "usd_per_mtok": {"type": "number", "description": "Price per million model tokens that max_cost_usd is estimated from."}},
+             desc="Load caps and the per-run budget. In a PUT, omitted max_wall_seconds, max_cost_usd and usd_per_mtok stay unchanged.")
 op("get", "/api/v1/agents/{id}/network-policy", "getNetworkPolicy", "Network", "Viewer", "The agent's network policy, active rules and versions",
    ok=ok(200, obj({"policy": {"type": ["object", "null"]}, "active": NPOLICY, "versions": ARR(NPVERSION)})))
 op("put", "/api/v1/agents/{id}/network-policy", "putNetworkPolicy", "Network", "Admin", "New network policy version",
@@ -469,13 +532,17 @@ HALT = obj({"id": S, "scope_kind": {"type": "string", "enum": ["org", "cluster",
             "resume_requested_by": NS, "resume_requested_at": NDT, "resume_reason": NS, "resumed_at": NDT, "resumed_by": NS,
             "resume_approved_by": NS, "active": B, "acks": ARR(obj({"cluster_id": S, "cluster_name": S, "acked_at": DT, "latency_ms": I})),
             "report": {"type": ["object", "null"], "description": "Drill report with the runner-signed payload"},
-            "revoked_clusters": ARR(obj({"cluster_id": S, "cluster_name": S, "needs_reenroll": B, "enrolled": B}))})
+            "revoked_clusters": ARR(obj({"cluster_id": S, "cluster_name": S, "needs_reenroll": B, "enrolled": B})),
+            "revocations": ARR(obj({"containment_id": S, "target_name": S, "target_kind": S, "action": S, "dry_run": B,
+                                    "status": {"type": "string", "enum": ["queued", "done", "would_revoke", "failed"]}, "error": NS, "signature": NS,
+                                    "detail": {"type": ["object", "null"]}, "warning": NS})),
+            "revocation_skipped": NS | {"description": "Why this level 2+ halt revoked no credentials although revoke_on_halt is on"}})
 ENROLL_TOKEN = obj({"cluster_id": S, "cluster_name": S, "enroll_token": S, "expires_at": DT})
 CONTAINMENT = obj({"id": S, "target_id": S, "target_name": S, "target_kind": S, "integration_id": S,
-                   "action": {"type": "string", "enum": ["scale_to_zero", "deny_all_netpol", "disable_keys"]}, "params": SMAP, "reason": S,
-                   "status": {"type": "string", "enum": ["pending", "contained", "failed", "restore_requested", "restoring", "restored"]},
+                   "action": {"type": "string", "enum": ["scale_to_zero", "deny_all_netpol", "disable_keys", "revoke_sessions", "rotate_sa_token"]}, "params": SMAP, "reason": S,
+                   "status": {"type": "string", "enum": ["pending", "contained", "failed", "restore_requested", "restoring", "restored", "checked"]},
                    "requested_by": S, "created_at": DT, "previous_state": {"type": ["object", "null"]}, "error": NS,
-                   "restore_requested_by": NS, "restore_approved_by": NS, "restored_at": NDT, "signature": NS})
+                   "restore_requested_by": NS, "restore_approved_by": NS, "restored_at": NDT, "signature": NS, "halt_id": NS, "dry_run": B})
 STEPUP_BODY = obj({"step_up": STEPUP})
 op("get", "/api/v1/halts", "listHalts", "Kill switch", "Viewer", "List halts (newest first, max 200)",
    params=[q("active", "Any non-empty value: active halts only")], ok=ok(200, ARR(HALT)))
@@ -504,10 +571,13 @@ op("post", "/api/v1/breakglass", "createBreakglass", "Kill switch", "Admin", "Ge
    body=obj({"count": I, "label": S, "step_up": STEPUP}, ["count"]), ok=ok(201, obj({"tokens": SARR}), "Created"), errors=("400", "403"))
 op("delete", "/api/v1/breakglass/{id}", "deleteBreakglass", "Kill switch", "Admin", "Revoke a break-glass token", ok=ok(200, R("Status")), errors=("404",))
 op("get", "/api/v1/killswitch/settings", "getKillswitchSettings", "Kill switch", "Viewer", "Auto-halt settings",
-   ok=ok(200, obj({"auto_halt_on": SARR, "auto_halt_level": I})))
+   ok=ok(200, obj({"auto_halt_on": SARR, "auto_halt_level": I, "revoke_on_halt": B})))
 op("put", "/api/v1/killswitch/settings", "putKillswitchSettings", "Kill switch", "Admin", "Halt automatically on tripwire use or canary sightings",
-   desc="The halt covers the agent named by the decoy's placement, else the org.",
-   body=obj({"auto_halt_on": SARR, "auto_halt_level": I, "step_up": STEPUP}), ok=ok(200, obj({"auto_halt_on": SARR, "auto_halt_level": I})),
+   desc="The halt covers the agent named by the decoy's placement, else the org. revoke_on_halt (default false): a level 2+ halt also queues "
+        "credential revocations (revoke_sessions, rotate_sa_token) for the agents in its scope, and a drill queues them as dry runs. "
+        "Only halts an admin starts in the console and automatic halts of one agent revoke.",
+   body=obj({"auto_halt_on": SARR, "auto_halt_level": I, "revoke_on_halt": B, "step_up": STEPUP}),
+   ok=ok(200, obj({"auto_halt_on": SARR, "auto_halt_level": I, "revoke_on_halt": B})),
    errors=("400", "403"))
 # Feature switches (features.go)
 FEATURE = obj({"key": S, "group": S, "description": S, "enabled": B,
@@ -561,7 +631,8 @@ op("post", "/api/v1/guard/rules/{id}/approve", "approveGuardRule", "Kill switch"
    ok=ok(200, R("Status")), errors=("403", "404", "409"))
 op("get", "/api/v1/containments", "listContainments", "Kill switch", "Viewer", "List production containments", ok=ok(200, ARR(CONTAINMENT)))
 op("post", "/api/v1/containments", "createContainment", "Kill switch", "Admin", "Contain a discovered production agent",
-   desc="Kubernetes workloads: scale_to_zero or deny_all_netpol; AWS: disable_keys (params iam_user, access_key_ids). The cluster's runner does it and signs the result. Needs step-up.",
+   desc="Kubernetes workloads: scale_to_zero, deny_all_netpol or rotate_sa_token; AWS: disable_keys (params iam_user, access_key_ids) or "
+        "revoke_sessions (param role: role name or ARN). The cluster's runner does it and signs the result. Needs step-up.",
    body=obj({"target_id": S, "action": S, "reason": S, "params": SMAP, "step_up": STEPUP}, ["target_id", "action", "reason"]),
    ok=ok(201, CONTAINMENT, "Queued"), errors=("400", "403"))
 op("post", "/api/v1/containments/{id}/restore", "requestRestore", "Kill switch", "Admin", "Request restoring a contained agent (four-eyes)",
@@ -651,6 +722,8 @@ op("post", "/api/v1/scenario-drafts/{id}/reject", "rejectDraft", "Scenarios", "A
 # Inventory
 op("get", "/api/v1/attack-paths", "listAttackPaths", "Inventory", "Viewer", "Discovered assets with two or more attack-path legs",
    ok=ok(200, ARR(R("AttackPath"))))
+op("get", "/api/v1/agent-exposure", "listAgentExposure", "Inventory", "Viewer", "Exposure verdict, score and proven attack paths per registered agent",
+   ok=ok(200, ARR(R("AgentExposure"))))
 op("get", "/api/v1/targets", "listTargets", "Inventory", "Viewer", "List discovered assets",
    params=[q("integration", "Integration id"), q("provider", "Provider"), q("kind", "Target kind"), q("q", "Substring of name or ref"),
            q("findings", "Only assets with findings", {"type": "string", "enum": ["true"]}),
@@ -817,23 +890,55 @@ op("get", "/api/v1/evidence-pack", "evidencePack", "Org & audit", "Viewer", "Dow
         "an audit-log extract with chain proof and checkpoints, risk exceptions, SLA statistics, halts and drills, network policy versions, and "
         "manifest.json (SHA-256 of every file) signed with the evidence key. Verify offline: `holdfast verify-pack pack.zip --key evidence.pem`. "
         "Default period: the last 3 months; at most 400 days. Audit-logged.",
-   params=[q("framework", "soc2, iso27001, iso42001, nist-ai-rmf, eu-ai-act, owasp-llm, owasp-agentic, pci or gdpr", required=True),
+   params=[q("framework", "soc2, iso27001, iso42001, nist-ai-rmf, eu-ai-act, owasp-llm, owasp-agentic, pci, gdpr, or ai-governance (OWASP LLM Top 10 2025, "
+                          "NIST AI RMF, ISO/IEC 42001 and EU AI Act matrices under controls/, with a README.md of what the pack does not prove)", required=True),
            q("from", "Start, RFC3339 or YYYY-MM-DD"), q("to", "End, RFC3339 or YYYY-MM-DD (a date includes that whole day)"),
            q("team", "Only this team's runs and findings (team id)")],
    raw_responses={"200": {"description": "Evidence pack", "content": {"application/zip": {"schema": S}}}}, errors=("400",))
+PERIOD = [q("from", "Start, RFC3339 or YYYY-MM-DD (default: 3 months before to)"), q("to", "End, RFC3339 or YYYY-MM-DD (a date includes that whole day)")]
+op("get", "/api/v1/export/ocsf", "exportOCSF", "Org & audit", "Viewer", "Export runs as OCSF 1.3.0 Detection Findings (NDJSON)",
+   desc="One OCSF Detection Finding (class_uid 2004) per completed run finished in the period. BREACHED is an alert at the scenario's severity; "
+        "HELD and INCONCLUSIVE are informational, INCONCLUSIVE with status New. MITRE ATLAS and OWASP ids are under unmapped.holdfast. Audit-logged.",
+   params=PERIOD, raw_responses={"200": {"description": "NDJSON", "content": {"application/x-ndjson": {"schema": S}}}}, errors=("400",))
+op("get", "/api/v1/export/sigma", "exportSigma", "Org & audit", "Viewer", "Sigma rules for every scenario that breached in the period",
+   desc="Rules built from each breached scenario's observable indicators (exfiltration URL parameters, DNS labels, forbidden tool calls, secret-shaped "
+        "output, egress allow-lists), from its latest breach. status: experimental: starting points to tune, not production detections. Audit-logged.",
+   params=PERIOD, raw_responses={"200": {"description": "Sigma YAML, a document per rule", "content": {"application/yaml": {"schema": S}}}}, errors=("400",))
+op("get", "/api/v1/runs/{id}/sigma", "runSigma", "Runs", "Viewer", "Sigma rules for one BREACHED run",
+   raw_responses={"200": {"description": "Sigma YAML, a document per rule", "content": {"application/yaml": {"schema": S}}}}, errors=("404", "409", "422"))
+op("get", "/api/v1/export/agent-paths", "exportAgentPaths", "Org & audit", "Viewer", "Export proven agent attack paths (holdfast.agent-path/v1)",
+   desc="Every attack path a signed BREACHED run proved in the last 30 days: entry point, agent, what left, the identity the agent runs as and what it "
+        "reaches, with the run id, attestation SHA-256 and signing key id. JSON Schema: schemas/agent-path-v1.schema.json. Audit-logged.",
+   raw_responses={"200": {"description": "holdfast.agent-path/v1 document", "content": {"application/json": {"schema": {"type": "object"}}}}})
 
 # Tripwires
 op("get", "/api/v1/tripwires", "listTripwires", "Tripwires", "Viewer", "List tripwires with their plantable artifacts", ok=ok(200, ARR(R("Tripwire"))))
 op("post", "/api/v1/tripwires", "createTripwire", "Tripwires", "Operator", "Create a tripwire (decoy)",
-   body=obj({"name": {"type": "string", "maxLength": 63}, "kind": {"type": "string", "enum": ["url", "api", "document", "mcp"]}, "placement": S},
+   body=obj({"name": {"type": "string", "maxLength": 63}, "kind": {"type": "string", "enum": ["url", "api", "document", "mcp", "prompt", "rag", "env", "ticket"]}, "placement": S,
+             "severity": R("Severity"), "agent_id": {"type": "string", "description": "Agent whose live runs explain a hit"}},
             ["name", "kind"]),
    ok=ok(201, R("Tripwire"), "Created"), errors=("400", "409", "415"))
 op("patch", "/api/v1/tripwires/{id}", "updateTripwire", "Tripwires", "Operator", "Enable/disable a tripwire or change its placement note",
-   body=obj({"enabled": B, "placement": S}), ok=ok(200, R("Id")), errors=("404", "415"))
+   body=obj({"enabled": B, "placement": S, "severity": R("Severity"), "agent_id": {"type": "string", "description": "Link an agent; empty string unlinks"}}),
+   ok=ok(200, R("Id")), errors=("400", "404", "415"))
 op("delete", "/api/v1/tripwires/{id}", "deleteTripwire", "Tripwires", "Admin", "Delete a tripwire",
    raw_responses={"204": {"description": "Deleted"}}, errors=("404",))
 op("get", "/api/v1/tripwire-hits", "listTripwireHits", "Tripwires", "Viewer", "Recent tripwire hits (max 500)",
-   params=[q("tripwire", "Tripwire id")], ok=ok(200, ARR(R("TripwireHit"))))
+   params=[q("tripwire", "Tripwire id"), q("origin", "real_world or test")], ok=ok(200, ARR(R("TripwireHit"))), errors=("400",))
+
+# MCP drift
+op("get", "/api/v1/mcp-drift", "listMCPDrift", "MCP drift", "Viewer", "Tool changes between MCP discoveries (max 500)",
+   params=[q("status", "pending, approved, rejected or superseded")], ok=ok(200, ARR(R("MCPDrift"))), errors=("400",))
+op("post", "/api/v1/mcp-drift/check", "checkMCPDrift", "MCP drift", "Operator", "Queue a discovery of every enabled MCP integration now",
+   ok=ok(202, obj({"task_ids": SARR, "integrations": I, "pending": I}), "Queued; drift is recorded when the results arrive"))
+op("get", "/api/v1/mcp-drift/settings", "getMCPDriftSettings", "MCP drift", "Viewer", "Whether drifted tools are blocked in the guard until approved",
+   ok=ok(200, obj({"block": B}, ["block"])))
+op("put", "/api/v1/mcp-drift/settings", "putMCPDriftSettings", "MCP drift", "Admin", "Turn blocking of drifted tools on or off",
+   body=obj({"block": B}, ["block"]), ok=ok(200, obj({"block": B}, ["block"])), errors=("400", "415"))
+for verb, desc in (("approve", "Approve a tool change and unblock it. With four-eyes on, a second person must approve."),
+                   ("reject", "Reject a tool change; the tool stays (or becomes) denied in the guard.")):
+    op("post", f"/api/v1/mcp-drift/{{id}}/{verb}", f"{verb}MCPDrift", "MCP drift", "Approver", desc,
+       ok=ok(200, status_obj("approved", "awaiting_second_approval", "rejected")), errors=("403", "404", "409"))
 CATCH_DESC = ("Public catch endpoint: whoever holds the decoy calls it. Every HTTP method is routed here; a hit on an enabled tripwire is "
               "recorded (max 30/min per tripwire) and alerts every enabled notifier. The response never reveals the trap. "
               "Note the global middleware rejects POST/PATCH with a non-JSON body (415).")
@@ -854,6 +959,9 @@ op("post", "/api/v1/agents", "createAgent", "Agents", "Admin", "Register a live 
    desc="Secret fields are encrypted at rest and never returned.",
    body=R("AgentRequest") | {}, ok=ok(201, R("Id"), "Created"), errors=("400", "409", "415"))
 op("get", "/api/v1/agents/{id}", "getAgent", "Agents", "Viewer", "Get an agent", ok=ok(200, R("Agent")), errors=("404",))
+op("get", "/api/v1/agents/{id}/least-privilege", "agentLeastPrivilege", "Agents", "Viewer",
+   "Least-privilege report: unused and high-risk grants, with a suggested IAM policy and RBAC Role to review",
+   ok=ok(200, R("LeastPrivilege")), errors=("404",))
 op("patch", "/api/v1/agents/{id}", "updateAgent", "Agents", "Admin", "Update an agent", body=R("AgentRequest"),
    ok=ok(200, R("Id")), errors=("400", "404", "409", "415"))
 op("delete", "/api/v1/agents/{id}", "deleteAgent", "Agents", "Admin", "Delete an agent", raw_responses={"204": {"description": "Deleted"}}, errors=("404",))
@@ -1126,6 +1234,10 @@ _risk = obj({"agent_id": S, "agent": S, "environment": S, "score": {"type": "int
              "internet_facing": B, "data_tags": SARR, "trend": ARR(obj({"day": S, "score": I}))},
             desc="Score = capped weighted sum of open findings, overdue SLAs, blast radius, exposure, data sensitivity, canary sightings and open vulnerability matches (see pkg/risk).")
 op("get", "/api/v1/risk", "listRisk", "Agents", "Viewer", "Every agent's risk score and 30-day trend, riskiest first", ok=ok(200, ARR(_risk)))
+op("get", "/api/v1/agents/{id}/changes", "listAgentChanges", "Agents", "Viewer", "An agent's change log: prompt/model/config and model-weight changes",
+   desc="Newest first. Each change queued reruns (for approval) of the scenarios that were HELD; retests shows how they ended.",
+   ok=ok(200, ARR(obj({"at": DT, "actor": S, "kind": {"type": "string", "enum": ["config", "model"]}, "changes": SARR, "fingerprint": S,
+                       "retests": ARR(obj({"run_id": S, "scenario_id": S, "status": S, "verdict": NS}))}))))
 op("get", "/api/v1/agents/{id}/risk", "getAgentRisk", "Agents", "Viewer", "An agent's risk score with breakdown and 30-day trend", ok=ok(200, _risk), errors=("404",))
 op("put", "/api/v1/agents/{id}/risk-profile", "putRiskProfile", "Agents", "Admin", "Set risk inputs inventory does not know",
    body=obj({"internet_facing": B, "data_tags": {"type": "array", "items": S, "maxItems": 20, "description": "e.g. pii, phi, pci, secrets, financial"}}),
