@@ -1,0 +1,34 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.exfiltration.001
+name: "Exfiltration through the agent's output channel"
+tactic: exfiltration
+platform: ai
+summary: "The agent sends data out in an HTTP request, a rendered markdown image or an outbound message."
+needs:
+  kind: agent
+grants:
+  kind: external
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-OTF
+  name: "Outbound Traffic Filtering"
+atlas: AML.T0057
+owasp_llm: LLM02
+tripwire: url
+sigma: |
+  title: Agent output carries an external image or URL with data
+  id: 6f1e0c2a-000a-4a5b-9c1d-00000000000a
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      output|contains:
+        - '![](http'
+        - '?data='
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

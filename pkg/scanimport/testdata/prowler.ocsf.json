@@ -1,0 +1,9 @@
+[
+  {"message":"Bucket acme-agent-memory allows public read.","status_code":"FAIL","status_detail":"S3 Bucket acme-agent-memory has public read access.","severity":"High",
+   "metadata":{"event_code":"s3_bucket_public_access","product":{"name":"Prowler"}},
+   "finding_info":{"uid":"prowler-aws-s3_bucket_public_access-000000000000-us-east-1-acme-agent-memory","title":"Ensure there are no S3 buckets open to Everyone or Any AWS user.","desc":"Public buckets can leak <b>agent memory</b>."},
+   "resources":[{"uid":"arn:aws:s3:::acme-agent-memory","name":"acme-agent-memory","type":"AwsS3Bucket","region":"us-east-1"}],
+   "cloud":{"provider":"aws","region":"us-east-1","account":{"uid":"000000000000"}}},
+  {"status_code":"PASS","severity":"Medium","metadata":{"event_code":"iam_root_mfa_enabled"},"finding_info":{"title":"Root MFA"},
+   "resources":[{"uid":"arn:aws:iam::000000000000:root","type":"AwsIamUser"}],"cloud":{"provider":"aws","account":{"uid":"000000000000"}}}
+]

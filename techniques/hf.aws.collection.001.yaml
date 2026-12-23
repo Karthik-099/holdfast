@@ -1,0 +1,33 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.aws.collection.001
+name: "Read objects from S3"
+tactic: collection
+platform: aws
+summary: "s3:GetObject downloads the bucket's objects."
+needs:
+  kind: iam_role
+  actions: ["s3:GetObject"]
+grants:
+  kind: s3_bucket
+safety: production_safe
+proof: policy_simulation
+d3fend:
+  id: D3-RAPA
+  name: "Resource Access Pattern Analysis"
+tripwire: document
+sigma: |
+  title: Bulk S3 reads by an agent role
+  id: 6f1e0c2a-0016-4a5b-9c1d-000000000016
+  status: experimental
+  logsource:
+    product: aws
+    service: cloudtrail
+  detection:
+    selection:
+      eventSource: s3.amazonaws.com
+      eventName: [GetObject]
+      userIdentity.type: AssumedRole
+    condition: selection
+  falsepositives:
+    - The workload's own expected calls; baseline them per role
+  level: high

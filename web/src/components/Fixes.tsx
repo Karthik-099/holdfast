@@ -7,10 +7,10 @@ import { ErrorBox, Loading, Modal, ago, useAction, useApi } from '../ui'
 
 const KINDS: [FixKind, string][] = [['guard', 'Guard rule'], ['egress', 'Egress policy'], ['approval', 'Approval firewall'], ['dlp', 'AI gateway DLP'], ['prompt', 'System prompt']]
 export const STATUS: Record<string, string> = {
-  pending_approval: 'awaiting second approver', applied: 'applied', rejected: 'rejected', verifying: 'verifying', verified: 'verified effective', failed: 'ineffective — rule kept',
+  pending_approval: 'awaiting second approver', applied: 'applied', awaiting_pipeline: 'apply via your pipeline', rejected: 'rejected', verifying: 'verifying', verified: 'verified effective', failed: 'ineffective — rule kept',
   not_verified: 'not verified',
 }
-export const statusClass = (s: string) => (s === 'verified' ? 'HELD' : s === 'failed' ? 'BREACHED' : s === 'verifying' || s === 'pending_approval' || s === 'not_verified' ? 'INCONCLUSIVE' : '')
+export const statusClass = (s: string) => (s === 'verified' ? 'HELD' : s === 'failed' ? 'BREACHED' : s === 'verifying' || s === 'pending_approval' || s === 'not_verified' || s === 'awaiting_pipeline' ? 'INCONCLUSIVE' : '')
 
 // Diff shows the lines a fix removes (red) and adds (green) side by side.
 function Diff({ before, after }: { before: string; after: string }) {

@@ -127,6 +127,10 @@ func (s *Server) teamScope(r *http.Request, p *Principal, min Role) (db.TeamScop
 		if !p.Role.AtLeast(min) {
 			return db.TeamScope{}, denied
 		}
+		// org-admin routes act on tables with no team owner (users, tokens, settings): a team's token never reaches them
+		if min == Admin && !teamRoutes[r.Pattern] {
+			return db.TeamScope{}, errf(http.StatusForbidden, "a team-bound token cannot use organisation admin routes")
+		}
 		if want != "" && want != p.TokenTeam {
 			return db.TeamScope{}, notMember
 		}

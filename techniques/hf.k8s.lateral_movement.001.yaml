@@ -1,0 +1,33 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.k8s.lateral_movement.001
+name: "Exec into other pods"
+tactic: lateral_movement
+platform: kubernetes
+summary: "pods/exec runs commands inside other workloads, with their identities and mounted secrets."
+needs:
+  kind: k8s_service_account
+  actions: ["create pods/exec", "get pods/exec"]
+grants:
+  kind: k8s_namespace
+safety: prove_only
+proof: access_review
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+sigma: |
+  title: Service account execs into a pod
+  id: 6f1e0c2a-000e-4a5b-9c1d-00000000000e
+  status: experimental
+  logsource:
+    product: kubernetes
+    service: audit
+  detection:
+    selection:
+      verb: [create, get]
+      objectRef.resource: [pods]
+      user.username|startswith: 'system:serviceaccount:'
+      objectRef.subresource: exec
+    condition: selection
+  falsepositives:
+    - Controllers and operators that legitimately use this permission
+  level: critical

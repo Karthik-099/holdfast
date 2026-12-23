@@ -347,6 +347,172 @@ export const DEMO_CONNECTOR_KINDS: ConnectorKind[] = [
    { "key": "url", "label": "HTTPS URL", "required": true, "placeholder": "https://change.acme.example/holdfast/validate" },
    { "key": "token", "label": "Bearer token", "secret": true }
   ]
+ },
+ {
+  "kind": "google_chat",
+  "category": "notify",
+  "label": "Google Chat",
+  "help": "Posts findings at or above the severity, regressions, fixes, tripwires and runs awaiting approval to a Google Chat space through an incoming webhook.",
+  "fields": [
+   {
+    "key": "url",
+    "label": "Webhook URL",
+    "secret": true,
+    "required": true,
+    "placeholder": "https://chat.googleapis.com/v1/spaces/\u2026/messages?key=\u2026&token=\u2026",
+    "help": "Space \u2192 Apps & integrations \u2192 Webhooks. The URL is a credential"
+   }
+  ]
+ },
+ {
+  "kind": "discord",
+  "category": "notify",
+  "label": "Discord",
+  "help": "Posts findings at or above the severity, regressions, fixes, tripwires and runs awaiting approval to a Discord channel through a webhook. Mentions are disabled.",
+  "fields": [
+   {
+    "key": "url",
+    "label": "Webhook URL",
+    "secret": true,
+    "required": true,
+    "placeholder": "https://discord.com/api/webhooks/\u2026/\u2026",
+    "help": "Channel \u2192 Edit \u2192 Integrations \u2192 Webhooks. The URL is a credential"
+   }
+  ]
+ },
+ {
+  "kind": "azure_devops",
+  "category": "ticketing",
+  "label": "Azure DevOps Boards",
+  "help": "Opens a work item per finding, comments and closes it when a run holds, reactivates it on regression.",
+  "fields": [
+   {
+    "key": "site_url",
+    "label": "Organization URL",
+    "required": true,
+    "placeholder": "https://dev.azure.com/acme",
+    "help": "Or your Azure DevOps Server collection URL"
+   },
+   {
+    "key": "project",
+    "label": "Project",
+    "required": true,
+    "placeholder": "Security"
+   },
+   {
+    "key": "pat",
+    "label": "Personal access token",
+    "secret": true,
+    "required": true,
+    "help": "Scope: Work Items (Read & write)"
+   },
+   {
+    "key": "work_item_type",
+    "label": "Work item type",
+    "placeholder": "Bug"
+   },
+   {
+    "key": "done_state",
+    "label": "Closed state",
+    "placeholder": "Closed",
+    "help": "Optional; Agile and CMMI use Closed, Scrum uses Done, Basic uses Done"
+   },
+   {
+    "key": "reopen_state",
+    "label": "Reopened state",
+    "placeholder": "Active",
+    "help": "Optional; Scrum uses Committed or New, Basic uses Doing"
+   }
+  ]
+ },
+ {
+  "kind": "sumologic",
+  "category": "siem",
+  "label": "Sumo Logic",
+  "help": "Streams every Holdfast event to a Sumo Logic hosted HTTP Logs source, one JSON event per line.",
+  "fields": [
+   {
+    "key": "url",
+    "label": "HTTP source URL",
+    "secret": true,
+    "required": true,
+    "placeholder": "https://endpoint4.collection.sumologic.com/receiver/v1/http/\u2026",
+    "help": "Collection \u2192 Add source \u2192 HTTP Logs & Metrics. The URL is a credential"
+   },
+   {
+    "key": "category",
+    "label": "Source category",
+    "placeholder": "security/holdfast",
+    "help": "Optional; sent as X-Sumo-Category"
+   },
+   {
+    "key": "format",
+    "label": "Event format",
+    "help": "ocsf: run and finding events as OCSF 1.3.0 Detection Findings (class 2004); other events keep the Holdfast schema",
+    "options": [
+     "holdfast",
+     "ocsf"
+    ]
+   },
+   {
+    "key": "audit",
+    "label": "Include audit log",
+    "options": [
+     "true",
+     "false"
+    ]
+   }
+  ]
+ },
+ {
+  "kind": "loki",
+  "category": "siem",
+  "label": "Grafana Loki",
+  "help": "Pushes every Holdfast event to Loki (or Grafana Cloud Logs) with the push API, one stream per event type.",
+  "fields": [
+   {
+    "key": "url",
+    "label": "Loki URL",
+    "required": true,
+    "placeholder": "https://logs-prod-012.grafana.net",
+    "help": "/loki/api/v1/push is appended unless present"
+   },
+   {
+    "key": "username",
+    "label": "Username",
+    "placeholder": "123456",
+    "help": "Optional; Grafana Cloud: the Loki user ID"
+   },
+   {
+    "key": "password",
+    "label": "Password or token",
+    "secret": true,
+    "help": "Optional; Grafana Cloud: an access policy token with logs:write. Without a username it is sent as a bearer token"
+   },
+   {
+    "key": "tenant",
+    "label": "Tenant ID",
+    "placeholder": "security",
+    "help": "Optional; sent as X-Scope-OrgID for multi-tenant Loki"
+   },
+   {
+    "key": "format",
+    "label": "Event format",
+    "help": "ocsf: run and finding events as OCSF 1.3.0 Detection Findings (class 2004); other events keep the Holdfast schema",
+    "options": [
+     "holdfast",
+     "ocsf"
+    ]
+   },
+   {
+    "key": "audit",
+    "label": "Include audit log",
+    "options": [
+     "true",
+     "false"
+    ]
+   }
+  ]
  }
 ]
 
@@ -369,7 +535,13 @@ export const DEMO_CONNECTORS: Connector[] = [
     last_message: 'OTLP endpoint returned 503: the service had an error; Holdfast will retry', last_checked_at: at(300e3), created_at: at(3 * day) },
   { ...base, id: 'c0a1e000-0000-4000-8000-000000000006', kind: 'servicenow', name: 'servicenow-changes', category: 'change', min_severity: 'high',
     config: { site_url: 'https://acme.service-now.example', username: 'holdfast.integration' }, secret_keys: ['password'],
-    last_message: 'ServiceNow accepted the credentials: change requests are readable.', last_checked_at: at(day), created_at: at(9 * day) },
+    last_message: 'ServiceNow accepted the credentials: change requests are readable.', last_checked_at: at(day), created_at: at(9 * day) },  { ...base, id: 'c0a1e000-0000-4000-8000-000000000007', kind: 'azure_devops', name: 'ado-ai-platform', category: 'ticketing', min_severity: 'high',
+    config: { site_url: 'https://dev.azure.example/acme', project: 'AI Platform', work_item_type: 'Bug' }, secret_keys: ['pat'],
+    last_message: 'Azure DevOps accepted the token: Bug work items will open in project AI Platform.', last_checked_at: at(2 * day), created_at: at(6 * day) },
+  { ...base, id: 'c0a1e000-0000-4000-8000-000000000008', kind: 'loki', name: 'loki-security', category: 'siem', min_severity: 'high',
+    config: { url: 'https://logs.acme.example', username: '104233', tenant: 'security' }, secret_keys: ['password'], last_message: 'delivered', last_checked_at: at(900e3), created_at: at(4 * day) },
+  { ...base, id: 'c0a1e000-0000-4000-8000-000000000009', kind: 'google_chat', name: 'gchat-secops', category: 'notify', min_severity: 'critical',
+    config: {}, secret_keys: ['url'], last_message: 'Posted a test message.', last_checked_at: at(day), created_at: at(2 * day) },
 ]
 
 // handleConnectors answers /connectors calls in the demo; it returns undefined for other paths.

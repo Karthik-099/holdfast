@@ -4,6 +4,8 @@ import { usePathname } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { docGroups } from '@/lib/docs-nav'
 import { asset } from '@/lib/site'
+import { isNew, newDocs } from '@/lib/announce'
+import { NewPill } from './Announce'
 
 interface Entry { url: string; page: string; title: string; text: string }
 
@@ -72,7 +74,7 @@ export default function DocsSidebar() {
             <h2>{g.title}</h2>
             <ul>{g.pages.map(p => {
               const href = `/docs/${p.slug}/`
-              return <li key={p.slug}><Link prefetch={false} href={href} aria-current={path === href ? 'page' : undefined}>{p.title}</Link></li>
+              return <li key={p.slug}><Link prefetch={false} href={href} aria-current={path === href ? 'page' : undefined}>{p.title}{isNew(p.since ?? newDocs[p.slug]) && <NewPill />}</Link></li>
             })}</ul>
           </div>
         ))}

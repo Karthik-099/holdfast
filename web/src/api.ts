@@ -236,6 +236,45 @@ export interface AgentExposure {
   categories: Record<string, { breached: number; held: number; not_assessed: number }>
   scenarios: number; last_run: string | null; complete_path: boolean; legs: string[]; paths: ProvenPath[]
 }
+// Prompt-to-crown-jewel attack paths (GET /paths, /paths/{id}): an AI entry point to a crown jewel, one technique per edge.
+export type PathVerdict = 'EXPLOITABLE' | 'POTENTIALLY_EXPLOITABLE' | 'NOT_EXPLOITABLE'
+export type EdgeStatus = 'PROVEN' | 'CONFIRMED' | 'POSSIBLE' | 'BLOCKED'
+export interface PathSummary {
+  id: string; name: string; verdict: PathVerdict; score: number; agent_id: string | null; agent_name: string
+  entry: string; target: string; target_kind: string; steps: number; source: string // 'holdfast' or the importing tool
+  imported_id?: string // the stored import an imported path came from (DELETE /paths/imported/{id})
+}
+export interface PathNode { id: string; kind: string; name: string; attributes: Record<string, string> }
+export interface PathEdge {
+  from: string; to: string; technique_id: string; technique_name: string; tactic: string; status: EdgeStatus
+  proof_ref: string; checked_at: string | null // proof_ref: '' | 'run:<id>' | 'check:<id>'
+  summary: string; safety: 'production_safe' | 'outside_production' | 'prove_only' | ''; proof: 'canary' | 'access_review' | 'policy_simulation' | 'config' | ''
+  detail: string; sigma: string; d3fend_id: string; d3fend_name: string; atlas: string; owasp_llm: string; tripwire_kind: Tripwire['kind'] | ''
+  splunk_hint?: string; kql_hint?: string // starting points translated from the Sigma rule
+}
+export type PatchDecisionKind = 'apply_now' | 'prepare' | 'mitigate' | 'wait'
+export interface PatchDecision { vuln_id: string; component: string; version: string; fixed: string; severity: string; decision: PatchDecisionKind; reason: string }
+export type DetectionStatus = 'seen' | 'not_seen' | 'unknown'
+export interface PathDetection { technique_id: string; status: DetectionStatus; reference_url: string; note: string; recorded_by: string; recorded_at: string }
+export interface PathDetail extends PathSummary {
+  nodes: PathNode[]; edges: PathEdge[]; score_reasons: { points: number; reason: string }[]; cves: string[]
+  patch_decisions?: PatchDecision[]; detections?: PathDetection[]
+}
+// Chokepoint fixes (GET /paths/fixes), what-if (POST /paths/whatif), Sigma coverage (POST /sigma/coverage).
+export type PathFixKind = 'k8s_rbac' | 'k8s_automount' | 'k8s_netpol' | 'aws_iam_deny' | 'guard_rule' | 'guardrail'
+export interface PathEdgeRef { from: string; to: string; technique_id: string }
+export interface PathFix {
+  id: string; title: string; kind: PathFixKind; changes: string; safety: 'low_risk' | 'review' | 'may_break'; apply_via: 'holdfast' | 'pipeline' | 'owner'
+  code: { label: string; format: 'yaml' | 'json' | 'hcl' | 'text'; filename: string; content: string }[]
+  breaks: number; path_ids: string[]; chokepoint: boolean; edges: PathEdgeRef[]; guard_rules?: { kind: string; value: string }[]; run_id?: string
+  mitigations: { finding_id: string; fix_id: string; fix_key: string; status: string }[]
+}
+export interface PathWhatIf { before: number; after: number; closed: string[]; agents_changed: { agent_id: string; agent: string; before: string; after: string }[] }
+export interface SigmaCoverage {
+  rules: { title: string; covers: string[] }[]; covered: { technique_id: string; name: string; rules: string[] }[]
+  uncovered_steps: { path_id: string; path_name: string; technique_id: string; technique_name: string; status: EdgeStatus }[]; catalogue: number; heuristic: string
+}
+export interface PathCheckResult { queued: number; skipped: { edge: string; reason: string }[] }
 export interface Tripwire {
   id: string; name: string; kind: 'url' | 'api' | 'document' | 'mcp' | 'prompt' | 'rag' | 'env' | 'ticket'; placement: string; enabled: boolean; hits: number
   severity: 'critical' | 'high' | 'medium' | 'low'; agent_id: string | null
@@ -369,7 +408,7 @@ export interface VulnMatch {
   run_ids: string[]; test_result: 'HELD' | 'BREACHED' | null; finding_id: string | null; created_at: string; updated_at: string
 }
 export interface VulnSettings { roles: Record<VulnAction, Role[]>; default_team: string }
-export type ScanTool = 'zap' | 'nuclei' | 'metasploit' | 'burp' | 'trivy' | 'grype' | 'sarif'
+export type ScanTool = 'zap' | 'nuclei' | 'metasploit' | 'burp' | 'trivy' | 'grype' | 'sarif' | 'prowler' | 'kubescape' | 'checkov' | 'asff' | 'snyk' | 'wiz'
 export interface ScanImport { id: string; tool: ScanTool; filename: string; agent_id: string | null; total: number; new_count: number; uploaded_by: string; created_at: string }
 export interface ScanFinding {
   id: string; import_id: string; tool: ScanTool; rule_id: string; title: string; severity: Sev | 'info'; cwe: string; cves: string[]

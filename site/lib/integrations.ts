@@ -18,6 +18,8 @@ export interface IntegrationInfo {
   setup?: string
   /** configuration keys exactly as the adapter / provider spec declares them */
   fields?: [string, string][]
+  /** shows the "New" tag on cards and pages */
+  isNew?: boolean
 }
 
 export const categories = ['Live agent', 'Model harness', 'Sandbox', 'Platform', 'Cloud', 'Agents', 'Network', 'Runtime', 'Alerts', 'Workflow', 'Identity', 'Data', 'Voice'] as const
@@ -696,6 +698,119 @@ config:
     slug: 'admission-policies', name: 'Kyverno & Gatekeeper gates', category: 'Platform', status: 'live', chip: 'GATE',
     summary: 'Block a Deployment of an agent with open findings at admission, using the policy engine you already run: a Kyverno ClusterPolicy that calls the Holdfast gate API, or a Gatekeeper ConstraintTemplate backed by an external-data provider the operator serves. An alternative to the built-in validating webhook.',
     access: 'Kyverno 1.13 to 1.19 or Gatekeeper 3.11+ with external data enabled. Both fail closed when Holdfast is unreachable.',
+  },
+  {
+    slug: 'prowler', name: 'Prowler', category: 'Cloud', status: 'live', chip: 'PRW', isNew: true,
+    summary: 'Import Prowler cloud posture results for AWS, Azure, Google Cloud or Kubernetes. Each failed check becomes a tracked finding tied to the account and resource, so it can become a step on an attack path to an agent.',
+    finds: 'Failed checks only (status_code FAIL): check id, title, severity, account, resource ARN or id and resource type. A later import without the finding marks it fixed.',
+    access: 'None: you upload the report. Console: Vulnerabilities → Imports → Prowler, or the CLI.',
+    setup: `$ prowler aws --output-formats json-ocsf --output-directory out\n$ holdfast import --format prowler out/prowler-output-*.ocsf.json`,
+  },
+  {
+    slug: 'kubescape', name: 'Kubescape', category: 'Platform', status: 'live', chip: 'KSC', isNew: true,
+    summary: 'Import Kubescape cluster scans. Each failed control on a workload becomes a finding on that cluster, with the workload kind and id, ready to join an attack path that runs through the agent\'s pod.',
+    finds: 'Failed controls per resource: control id (C-0057...), name, severity from the control\'s score factor (9+ critical, 7+ high, 4+ medium, else low), cluster, resource id and kind.',
+    access: 'None: you upload the JSON report.',
+    setup: `$ kubescape scan --format json --output results.json\n$ holdfast import --format kubescape results.json`,
+  },
+  {
+    slug: 'checkov', name: 'Checkov', category: 'Workflow', status: 'live', chip: 'CKV', isNew: true,
+    summary: 'Import Checkov infrastructure-as-code results (Terraform, CloudFormation, Kubernetes manifests, Dockerfiles...). Failed policies become findings on the repository, with the file, line and resource.',
+    finds: 'failed_checks only: check id, name, severity (open-source Checkov leaves it empty; Holdfast then uses medium), file and first line, resource address. Single-framework and multi-framework reports are both read.',
+    access: 'None: you upload the JSON report. Pass --repo-id so reports of different repositories do not close each other\'s findings.',
+    setup: `$ checkov -d . -o json --repo-id acme/agent-infra > checkov.json\n$ holdfast import --format checkov checkov.json`,
+  },
+  {
+    slug: 'aws-security-hub', name: 'AWS Security Hub (ASFF)', category: 'Cloud', status: 'live', logo: 'aws', isNew: true,
+    summary: 'Import AWS Security Hub findings in the AWS Security Finding Format, including Foundational Security Best Practices controls and Inspector vulnerabilities, per account and resource.',
+    finds: 'Active findings that are not PASSED, RESOLVED, SUPPRESSED or ARCHIVED: security control id (or generator id), title, severity label, account, resource ARN and type, and for Inspector the CVE, package, version and fixed version.',
+    access: 'None in Holdfast: export with securityhub:GetFindings and upload the file.',
+    setup: `$ aws securityhub get-findings --filters '{"RecordState":[{"Value":"ACTIVE","Comparison":"EQUALS"}]}' --output json > asff.json\n$ holdfast import --format asff asff.json`,
+  },
+  {
+    slug: 'snyk', name: 'Snyk Open Source', category: 'Workflow', status: 'live', chip: 'SNYK', isNew: true,
+    summary: 'Import snyk test results for your agent\'s dependencies (LangChain, LlamaIndex, model servers...). Each vulnerable package becomes a finding with its CVE, CWE and fixed version, and AI-related ones are mapped to the scenarios that can prove them.',
+    finds: 'Vulnerabilities per project: Snyk id, title, severity, package, version, fixed-in versions, CVE and CWE. A vulnerability reached through several dependency paths is one finding.',
+    access: 'None: you upload the JSON output. --all-projects output (an array) is read too.',
+    setup: `$ snyk test --json > snyk.json\n$ holdfast import --format snyk snyk.json --agent <agent-id>`,
+  },
+  {
+    slug: 'wiz', name: 'Wiz', category: 'Cloud', status: 'live', chip: 'WIZ', isNew: true,
+    summary: 'Import Wiz issues and vulnerability findings exported from the Wiz GraphQL API. Issues land on the cloud account and resource Wiz flagged, so a toxic combination around an agent\'s role or model server becomes an attack-path step.',
+    finds: 'Open issues (sourceRule id and name, severity, entitySnapshot externalId, type and subscriptionExternalId) and vulnerability findings (CVE, detailedName package, version, fixedVersion, vulnerableAsset). RESOLVED and REJECTED nodes are skipped.',
+    access: 'None in Holdfast: run an issues or vulnerabilityFindings query with a Wiz service account and save the JSON response. Accepted shapes: {"data":{"issues":{"nodes":[...]}}} (or vulnerabilityFindings), {"nodes":[...]} or a bare array of nodes.',
+    setup: `# save the GraphQL response of your issues query (sourceRule, severity, status, description, entitySnapshot)\n$ holdfast import --format wiz wiz-issues.json`,
+  },
+  {
+    slug: 'google-chat', name: 'Google Chat', category: 'Alerts', status: 'live', logo: 'google', isNew: true,
+    summary: 'Posts findings at or above a severity, regressions, fixes, tripwire hits, canary sightings and runs awaiting approval to a Google Chat space through an incoming webhook, with a link to the console.',
+    finds: 'Events: finding.opened, finding.regressed, finding.fixed, run.awaiting_approval, run.decided, tripwire.triggered, canary.sighted, vuln.*.',
+    access: 'A space webhook URL (Space → Apps & integrations → Webhooks). It is a credential, sealed at rest. Angle brackets are removed from messages so tenant text cannot mention @all.',
+    fields: [['url', 'Secret. Required. https://chat.googleapis.com/v1/spaces/…/messages?key=…&token=…']],
+  },
+  {
+    slug: 'discord', name: 'Discord', category: 'Alerts', status: 'live', chip: 'DSC', isNew: true,
+    summary: 'Posts the same events as Google Chat to a Discord channel webhook. Mentions are disabled on every message, so an agent name or summary cannot ping @everyone or a role.',
+    finds: 'Events: finding.opened, finding.regressed, finding.fixed, run.awaiting_approval, run.decided, tripwire.triggered, canary.sighted, vuln.*.',
+    access: 'A channel webhook URL (Channel → Edit → Integrations → Webhooks), sealed at rest.',
+    fields: [['url', 'Secret. Required. https://discord.com/api/webhooks/…/…']],
+  },
+  {
+    slug: 'azure-devops', name: 'Azure DevOps Boards', category: 'Workflow', status: 'live', logo: 'microsoft', isNew: true,
+    summary: 'Opens a work item per finding with the evidence and a console link, comments and closes it when a run holds, and reactivates it on regression. Works with Azure DevOps Services and Azure DevOps Server.',
+    finds: 'Events: finding.opened, finding.fixed, finding.regressed, vuln.matched, vuln.resolved.',
+    access: 'A personal access token with Work Items (Read & write). Changing the organization URL requires re-entering the token.',
+    fields: [
+      ['site_url', 'Required. Organization URL, e.g. https://dev.azure.com/acme, or your server collection URL.'],
+      ['project', 'Required. Project name.'],
+      ['pat', 'Secret. Required. Personal access token.'],
+      ['work_item_type', 'Default Bug. Bugs also get Severity and Repro Steps.'],
+      ['done_state', 'Default Closed (Scrum and Basic: Done).'],
+      ['reopen_state', 'Default Active (Scrum: Committed or New, Basic: Doing).'],
+    ],
+  },
+  {
+    slug: 'sumo-logic', name: 'Sumo Logic', category: 'Alerts', status: 'live', chip: 'SUMO', isNew: true,
+    summary: 'Streams every Holdfast event, including the audit log, to a Sumo Logic hosted HTTP Logs source, one JSON event per line, in the Holdfast schema or as OCSF Detection Findings.',
+    finds: 'Every event type, batched with retries from the durable outbox.',
+    access: 'An HTTP Logs & Metrics source URL (it embeds the token, so it is stored as a secret).',
+    fields: [['url', 'Secret. Required. The source URL.'], ['category', 'Optional X-Sumo-Category.'], ['format', 'holdfast (default) or ocsf.'], ['audit', 'Include the audit log: true (default) or false.']],
+  },
+  {
+    slug: 'loki', name: 'Grafana Loki', category: 'Alerts', status: 'live', logo: 'grafana', isNew: true,
+    summary: 'Pushes every Holdfast event to Loki or Grafana Cloud Logs through the push API, one stream per event type labelled service_name="holdfast".',
+    finds: 'Every event type, batched with retries from the durable outbox. Query with {service_name="holdfast", event_type="finding.opened"}.',
+    access: 'Grafana Cloud: the Loki user id and an access policy token with logs:write. Self-hosted: optional basic auth or bearer token, and a tenant id for multi-tenant Loki.',
+    fields: [['url', 'Required. e.g. https://logs-prod-012.grafana.net; /loki/api/v1/push is appended.'], ['username', 'Optional basic-auth user.'], ['password', 'Secret. Password or token; without a username it is sent as a bearer token.'], ['tenant', 'Optional X-Scope-OrgID.'], ['format', 'holdfast (default) or ocsf.'], ['audit', 'true (default) or false.']],
+  },
+  {
+    slug: 'azure-ai-foundry', name: 'Azure AI Foundry agents', category: 'Agents', status: 'live', logo: 'azure', isNew: true,
+    summary: 'Lists the agents in an Azure AI Foundry project through the Foundry Agents API, read-only, and adds each one to the inventory with its model, tools and data sources, so attack paths and scenarios can target it.',
+    finds: 'Agents (azure-foundry-agent targets) with agent id, model deployment, tools (function, OpenAPI, code interpreter, file search, Bing, Azure AI Search...) and data sources (vector stores, AI Search indexes, files).',
+    access: 'An Entra identity with read access to the project (Azure AI User). The runner\'s managed or workload identity, or a service principal. The token is only sent to *.services.ai.azure.com hosts.',
+    fields: [['endpoint', 'Required. https://<resource>.services.ai.azure.com/api/projects/<project>'], ['tenant_id', 'Service principal only.'], ['client_id', 'Service principal only.'], ['client_secret', 'Secret. Service principal only.'], ['api_version', 'Default 2025-05-01.']],
+  },
+  {
+    slug: 'langfuse', name: 'Langfuse', category: 'Agents', status: 'live', chip: 'LF', isNew: true,
+    summary: 'Reads recent traces from Langfuse Cloud or a self-hosted Langfuse, read-only, and infers the agents you run: each trace name is an agent, with the tools it called and the models it used.',
+    finds: 'Agents (langfuse-agent targets) with tools (TOOL and SPAN observation names), models (from GENERATION observations) and trace counts over the window.',
+    access: 'A project public key and secret key (Project → Settings → API keys).',
+    fields: [['host', 'Default https://cloud.langfuse.com (or https://us.cloud.langfuse.com, or your own).'], ['public_key', 'Required.'], ['secret_key', 'Secret. Required.'], ['days', 'Look-back window, 1 to 90. Default 7.']],
+  },
+  {
+    slug: 'langsmith', name: 'LangSmith', category: 'Agents', status: 'live', logo: 'langchain', isNew: true,
+    summary: 'Lists LangSmith tracing projects and their recent runs, read-only, and adds each active project as an agent with the tools it called and the models behind it.',
+    finds: 'Agents (langsmith-agent targets) with project id, tools (tool runs), models (ls_model_name or invocation params) and run counts.',
+    access: 'A LangSmith API key (a read-only service key is enough).',
+    fields: [['api_url', 'Default https://api.smith.langchain.com (EU: https://eu.api.smith.langchain.com).'], ['api_key', 'Secret. Required.'], ['days', 'Look-back window. Default 7.']],
+  },
+  {
+    slug: 'okta', name: 'Okta (agent OAuth apps)', category: 'Identity', status: 'live', logo: 'okta', isNew: true,
+    summary: 'Lists the OIDC and OAuth 2.0 apps in your Okta org, read-only, with their group assignments and granted Okta API scopes. Each becomes an identity with grants, so attack paths show what an agent\'s OAuth client can reach once it is hijacked.',
+    finds: 'OAuth apps (okta-oauth-app targets) with client id, grant types, assigned groups and granted scopes as identity grants.',
+    access: 'An API token of a read-only administrator. Only *.okta.com, *.oktapreview.com, *.okta-emea.com, *.okta-gov.com and *.okta.mil org URLs are accepted.',
+    flags: [['high', 'App holds an Okta management scope that can escalate (okta.users.manage, okta.apps.manage, okta.roles.manage...)']],
+    fields: [['org_url', 'Required. https://acme.okta.com'], ['api_token', 'Secret. Required.']],
   },
 ]
 

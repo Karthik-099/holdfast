@@ -44,6 +44,7 @@ type Server struct {
 	lockout, catch *limiter
 	sighting       *limiter       // canary ingest calls per org
 	exchangeLimit  *limiter       // CI token exchanges per client IP
+	enrollLimit    *limiter       // runner enrolment attempts per client IP
 	ci             ciVerifiers    // CI OIDC issuers' key sets (identity.ci_trust)
 	box            *secretbox.Box // nil when no encryption key is configured: secret fields are then refused
 	rules          atomic.Pointer[integration.Rules]
@@ -103,6 +104,7 @@ func New(d *db.DB, log *slog.Logger, cfg *config.Server) (*Server, error) {
 		catch:         newLimiter(d, "catch-ip", 120, time.Minute),
 		sighting:      newLimiter(d, "canary-ingest", 120, time.Minute),
 		exchangeLimit: newLimiter(d, "token-exchange-ip", 60, time.Minute),
+		enrollLimit:   newLimiter(d, "runner-enroll-ip", 30, time.Minute),
 	}
 	for _, c := range cfg.HTTP.TrustedProxies {
 		pf, err := netip.ParsePrefix(strings.TrimSpace(c))
@@ -273,6 +275,17 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/controls", s.wrap(Viewer, s.listControls))
 
 	m.HandleFunc("GET /api/v1/attack-paths", s.wrap(Viewer, s.listAttackPaths))
+	m.HandleFunc("GET /api/v1/paths", s.wrap(Viewer, s.listPaths))
+	m.HandleFunc("GET /api/v1/paths/{id}", s.wrap(Viewer, s.getPath))
+	m.HandleFunc("POST /api/v1/paths/{id}/check", s.wrap(Operator, s.checkPath))
+	m.HandleFunc("GET /api/v1/paths/checks/{id}", s.wrap(Viewer, s.getPathCheck))
+	m.HandleFunc("POST /api/v1/paths/import", s.wrap(Operator, s.importPaths))
+	m.HandleFunc("DELETE /api/v1/paths/imported/{id}", s.wrap(Operator, s.deleteImportedPath))
+	m.HandleFunc("GET /api/v1/paths/fixes", s.wrap(Viewer, s.listPathFixes))
+	m.HandleFunc("POST /api/v1/paths/fixes/{fix}/mitigation", s.wrap(Approver, s.createPathMitigation))
+	m.HandleFunc("POST /api/v1/paths/whatif", s.wrap(Viewer, s.whatIfPaths))
+	m.HandleFunc("POST /api/v1/paths/{id}/detections", s.wrap(Operator, s.recordDetections))
+	m.HandleFunc("POST /api/v1/sigma/coverage", s.wrap(Viewer, s.sigmaCoverage))
 	m.HandleFunc("GET /api/v1/agent-exposure", s.wrap(Viewer, s.listAgentExposure))
 	m.HandleFunc("GET /api/v1/tripwires", s.wrap(Viewer, s.listTripwires))
 	m.HandleFunc("POST /api/v1/tripwires", s.wrap(Operator, s.createTripwire))
@@ -505,6 +518,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/reports/executive", s.wrap(Viewer, s.executiveReport))
 	m.HandleFunc("GET /badge/{slug}/{file}", s.public(s.publicBadge))
 	m.HandleFunc("GET /.well-known/security.txt", s.securityTxt)
+	// remote MCP server for AI assistants: Streamable HTTP, bearer API tokens (mcp.go)
+	m.HandleFunc("POST /mcp", s.mcpHandler(m)) // GET and DELETE: 405, no server stream and no sessions
+	m.HandleFunc("GET /.well-known/oauth-protected-resource", s.public(s.mcpResourceMetadata))
+	m.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.public(s.mcpResourceMetadata))
 
 	m.HandleFunc("POST /runner/v1/enroll", s.public(s.runnerEnroll))
 	m.HandleFunc("POST /runner/v1/lease", s.public(s.runnerLease))

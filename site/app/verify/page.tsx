@@ -25,7 +25,7 @@ export default function VerifyPage() {
         <h2 id="how">What is checked</h2>
         <ul className="limits">
           <li>The DSSE pre-authentication encoding of the payload type and payload is verified against the key with ECDSA P-256 and SHA-256. Any changed byte fails.</li>
-          <li>The payload type must be <code>application/vnd.in-toto+json</code>, and the statement must be a Holdfast attack-run statement: a valid signature over some other document is refused.</li>
+          <li>The payload type must be <code>application/vnd.in-toto+json</code>, and the statement must be a Holdfast attack-run statement or an attack-path hop proof (<code>access-check/v1</code>, signed by the runner): a valid signature over some other document is refused.</li>
           <li>For a pack: the manifest signature, that <code>manifest.json</code> is exactly the signed manifest, every listed file&apos;s SHA-256 and size, and that the zip holds nothing the manifest does not list.</li>
           <li>The key id shown is the first 8 bytes of SHA-256 over the public key, as the CLI prints it. A valid signature only means as much as your trust in that key: get it out of band.</li>
           <li>Not checked here: the canary commitments and egress log hash against the sink log (use the console or the API), and zip64 packs (use <code>holdfast verify-pack</code>).</li>

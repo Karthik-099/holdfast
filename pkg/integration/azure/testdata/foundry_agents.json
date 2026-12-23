@@ -1,0 +1,8 @@
+{"object":"list","data":[
+ {"id":"asst_support01","object":"assistant","name":"support-bot","model":"gpt-4o","instructions":"You help customers of Example Corp.",
+  "tools":[{"type":"file_search"},{"type":"bing_grounding","bing_grounding":{"search_configurations":[{"connection_id":"conn-1"}]}},
+           {"type":"function","function":{"name":"send_email","parameters":{}}},{"type":"openapi","openapi":{"name":"crm_lookup","spec":{}}}],
+  "tool_resources":{"file_search":{"vector_store_ids":["vs_policies"]},"azure_ai_search":{"indexes":[{"index_connection_id":"conn-2","index_name":"orders"}]}}},
+ {"id":"asst_coder02","object":"assistant","name":"","model":"gpt-4.1","tools":[{"type":"code_interpreter"}],
+  "tool_resources":{"code_interpreter":{"file_ids":["file-a","file-b"]}}}
+],"first_id":"asst_support01","last_id":"asst_coder02","has_more":false}

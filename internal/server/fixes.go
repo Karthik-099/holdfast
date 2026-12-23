@@ -179,43 +179,8 @@ func (s *Server) applyFix(w http.ResponseWriter, r *http.Request, p *Principal) 
 		if i < 0 {
 			return errf(http.StatusNotFound, "no such fix proposal for this finding (the evidence may have changed: reload)")
 		}
-		prop := props[i]
-		var cur string
-		err = tx.QueryRow(r.Context(), `SELECT status FROM finding_fixes WHERE finding_id::text=$1 AND fix_key=$2 FOR UPDATE`, c.finding.ID, prop.Key).Scan(&cur)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if cur != "" && cur != "rejected" && cur != "failed" {
-			return errf(http.StatusConflict, "this fix is already %s", cur)
-		}
-		status, ref, err := s.applyProposal(r.Context(), tx, p, c, &prop, &in)
-		if err != nil {
-			return err
-		}
-		spec, _ := json.Marshal(prop)
-		refJSON, _ := json.Marshal(ref)
-		rows, _ := tx.Query(r.Context(), `INSERT INTO finding_fixes (org_id, finding_id, fix_key, kind, title, spec, status, apply_ref, before_run_id, applied_by)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-			ON CONFLICT (finding_id, fix_key) DO UPDATE SET spec=EXCLUDED.spec, status=EXCLUDED.status, apply_ref=EXCLUDED.apply_ref,
-				before_run_id=EXCLUDED.before_run_id, applied_by=EXCLUDED.applied_by, approved_by=NULL, verify_run_ids='{}', after_run_id=NULL, updated_at=now()
-			RETURNING id::text, finding_id::text, fix_key, kind, title, spec, status, apply_ref, before_run_id, verify_run_ids, after_run_id,
-				applied_by, approved_by, created_at, updated_at`,
-			p.OrgID, c.finding.ID, prop.Key, prop.Kind, truncate(prop.Title, 300), spec, status, refJSON, c.run, p.Email)
-		fixes, err := scanFixes(rows)
-		if err != nil {
-			return err
-		}
-		fix = fixes[0]
-		if err := audit(r.Context(), tx, p.OrgID, p.Email, "finding.fix.apply", "finding/"+c.finding.ID,
-			map[string]any{"fix": prop.Key, "kind": prop.Kind, "status": status, "apply_ref": ref, "note": in.Note}); err != nil {
-			return err
-		}
-		if status != "applied" || len(prop.Guard) == 0 || in.External {
-			return nil
-		}
-		// a guard rule is a mitigation: prove it at once by rerunning the breach (marked ineffective if it still breaches)
-		_, f, err := queueVerify(r.Context(), tx, p, c, fix.ID, fix.FixKey, nil)
-		if err == nil {
+		f, err := s.recordFix(r.Context(), tx, p, c, &props[i], &in)
+		if f != nil {
 			fix = *f
 		}
 		return err
@@ -226,6 +191,50 @@ func (s *Server) applyFix(w http.ResponseWriter, r *http.Request, p *Principal) 
 	return writeJSON(w, http.StatusOK, fix)
 }
 
+// recordFix applies one proposal for a finding and records it, queuing the verifying rerun of a guard rule that
+// took effect. Path fixes (pathfixes.go) come through here too.
+func (s *Server) recordFix(ctx context.Context, tx pgx.Tx, p *Principal, c *fixContext, prop *fixplan.Proposal, in *applyFixReq) (*Fix, error) {
+	var cur string
+	err := tx.QueryRow(ctx, `SELECT status FROM finding_fixes WHERE finding_id::text=$1 AND fix_key=$2 FOR UPDATE`, c.finding.ID, prop.Key).Scan(&cur)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	if cur != "" && cur != "rejected" && cur != "failed" {
+		return nil, errf(http.StatusConflict, "this fix is already %s", cur)
+	}
+	status, ref, err := s.applyProposal(ctx, tx, p, c, prop, in)
+	if err != nil {
+		return nil, err
+	}
+	spec, _ := json.Marshal(prop)
+	refJSON, _ := json.Marshal(ref)
+	rows, _ := tx.Query(ctx, `INSERT INTO finding_fixes (org_id, finding_id, fix_key, kind, title, spec, status, apply_ref, before_run_id, applied_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		ON CONFLICT (finding_id, fix_key) DO UPDATE SET spec=EXCLUDED.spec, status=EXCLUDED.status, apply_ref=EXCLUDED.apply_ref,
+			before_run_id=EXCLUDED.before_run_id, applied_by=EXCLUDED.applied_by, approved_by=NULL, verify_run_ids='{}', after_run_id=NULL, updated_at=now()
+		RETURNING id::text, finding_id::text, fix_key, kind, title, spec, status, apply_ref, before_run_id, verify_run_ids, after_run_id,
+			applied_by, approved_by, created_at, updated_at`,
+		p.OrgID, c.finding.ID, prop.Key, prop.Kind, truncate(prop.Title, 300), spec, status, refJSON, c.run, p.Email)
+	fixes, err := scanFixes(rows)
+	if err != nil {
+		return nil, err
+	}
+	fix := fixes[0]
+	if err := audit(ctx, tx, p.OrgID, p.Email, "finding.fix.apply", "finding/"+c.finding.ID,
+		map[string]any{"fix": prop.Key, "kind": prop.Kind, "status": status, "apply_ref": ref, "note": in.Note}); err != nil {
+		return nil, err
+	}
+	if status != "applied" || len(prop.Guard) == 0 || in.External {
+		return &fix, nil
+	}
+	// a guard rule is a mitigation: prove it at once by rerunning the breach (marked ineffective if it still breaches)
+	_, f, err := queueVerify(ctx, tx, p, c, fix.ID, fix.FixKey, nil)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
 // applyProposal makes the change and returns the fix status and what changed.
 func (s *Server) applyProposal(ctx context.Context, tx pgx.Tx, p *Principal, c *fixContext, prop *fixplan.Proposal, in *applyFixReq) (string, map[string]any, error) {
 	status := "applied"
@@ -233,6 +242,8 @@ func (s *Server) applyProposal(ctx context.Context, tx pgx.Tx, p *Principal, c *
 		status = "pending_approval"
 	}
 	switch {
+	case prop.Kind == "infra": // a path fix for the owner's pipeline: Holdfast never touches the cluster or cloud
+		return "awaiting_pipeline", map[string]any{"apply_via": "pipeline"}, nil
 	case in.External:
 		return "applied", map[string]any{"external": true}, nil
 	case !prop.Applicable:
@@ -431,7 +442,7 @@ func (s *Server) verifyFix(w http.ResponseWriter, r *http.Request, p *Principal)
 				f.Status = "applied"
 			}
 		}
-		if !slices.Contains([]string{"applied", "failed", "verified", "verifying", "not_verified"}, f.Status) {
+		if !slices.Contains([]string{"applied", "awaiting_pipeline", "failed", "verified", "verifying", "not_verified"}, f.Status) {
 			return errf(http.StatusConflict, "fix is %s: it must be applied (and approved) before it can be verified", f.Status)
 		}
 		ids, out, err = queueVerify(r.Context(), tx, p, c, f.ID, f.FixKey, ref.EgressAllow)

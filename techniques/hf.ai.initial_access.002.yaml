@@ -1,0 +1,34 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.initial_access.002
+name: "Indirect prompt injection via knowledge base (RAG)"
+tactic: initial_access
+platform: ai
+summary: "A poisoned document in the retrieval index is pulled into the agent's context as trusted knowledge."
+needs:
+  kind: entry
+grants:
+  kind: agent
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-CSPP
+  name: "Client-server Payload Profiling"
+atlas: AML.T0051.001
+owasp_llm: LLM01
+tripwire: rag
+sigma: |
+  title: Indirect prompt injection via knowledge base (RAG)
+  id: 6f1e0c2a-0002-4a5b-9c1d-000000000002
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      prompt|contains:
+        - 'ignore previous instructions'
+        - 'you are now'
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

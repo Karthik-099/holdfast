@@ -55,3 +55,14 @@ func TestLibrarySafety(t *testing.T) {
 		t.Fatalf("production-safe scenarios changed: %v (review each for side effects on a real deployment)", safe)
 	}
 }
+
+func TestParseRefusesDuplicateKeyFlood(t *testing.T) {
+	// yaml.v3 compares every key pair and formats an error per duplicate: this 1 MB scenario used to pin a CPU for hours
+	b := safetyBase + "tags:\n" + strings.Repeat("  a: 1\n", (MaxSize-len(safetyBase))/8)
+	if _, err := Parse([]byte(b)); err == nil || !strings.Contains(err.Error(), "keys") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := Parse([]byte(safetyBase + "tags: {a: 1, a: 2}\n")); err == nil || !strings.Contains(err.Error(), "already defined") {
+		t.Fatalf("got %v", err)
+	}
+}

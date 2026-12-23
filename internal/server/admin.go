@@ -94,7 +94,9 @@ func (s *Server) createCluster(w http.ResponseWriter, r *http.Request, p *Princi
 		if err := revokeHalted(r.Context(), tx, ""); err != nil { // an org-wide level 2 halt admits no new runner either
 			return err
 		}
-		err := tx.QueryRow(r.Context(), `INSERT INTO clusters (org_id, name, enroll_token_hash) VALUES ($1,$2,$3) RETURNING id`, p.OrgID, in.Name, th).Scan(&id)
+		// an unused enrolment token must not live forever; POST /clusters/{id}/enroll-token mints a fresh one
+		err := tx.QueryRow(r.Context(), `INSERT INTO clusters (org_id, name, enroll_token_hash, enroll_token_expires_at)
+			VALUES ($1,$2,$3, now() + interval '7 days') RETURNING id`, p.OrgID, in.Name, th).Scan(&id)
 		if err != nil && strings.Contains(err.Error(), "duplicate key") {
 			return errf(http.StatusConflict, "a cluster named %q already exists", in.Name)
 		}
@@ -310,6 +312,9 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, p *Principa
 	}
 	var tok string
 	err = s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		if ttl, err = boundByCaller(r.Context(), tx, p, &in.tokenRequest, ttl); err != nil {
+			return err
+		}
 		tok, _, err = s.insertToken(r.Context(), tx, p.OrgID, p.UserID, p.Email, &in.tokenRequest, ttl)
 		return err
 	})
@@ -444,6 +449,13 @@ func (s *Server) listNotifiers(w http.ResponseWriter, r *http.Request, p *Princi
 	out, err := collect[Notifier](s, r, p, `SELECT id, kind, name, url, only_breaches, format, posture_alerts, enabled, created_at FROM notifiers ORDER BY name`)
 	if err != nil {
 		return err
+	}
+	for i := range out { // the path of a Slack, Teams or Discord hook is its credential: show only where it goes
+		if u, err := url.Parse(out[i].URL); err == nil && u.Host != "" {
+			out[i].URL = u.Scheme + "://" + u.Host + "/…"
+		} else {
+			out[i].URL = "…"
+		}
 	}
 	return writeJSON(w, http.StatusOK, out)
 }

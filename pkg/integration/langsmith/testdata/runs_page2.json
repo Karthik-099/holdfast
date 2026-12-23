@@ -1,0 +1,5 @@
+{"runs":[
+ {"name":"query_orders","run_type":"tool"},
+ {"name":"web_search","run_type":"tool"},
+ {"name":"ChatAnthropic","run_type":"llm","extra":{"invocation_params":{"model_name":"claude-haiku-5-5"}}}],
+ "cursors":{"next":null}}

@@ -3692,7 +3692,8 @@ paths:
       operationId: listImports
       tags:
       - Threat intel
-      summary: Scanner report imports (ZAP, Nuclei, Metasploit, Burp, Trivy, Grype, SARIF)
+      summary: Scanner report imports (ZAP, Nuclei, Metasploit, Burp, Trivy, Grype, SARIF, Prowler, Kubescape, Checkov, Security Hub ASFF, Snyk,
+        Wiz)
       x-required-role: Viewer
       security:
       - cookieAuth: []
@@ -3731,6 +3732,20 @@ paths:
               properties:
                 format:
                   type: string
+                  enum:
+                  - zap
+                  - nuclei
+                  - metasploit
+                  - burp
+                  - trivy
+                  - grype
+                  - sarif
+                  - prowler
+                  - kubescape
+                  - checkov
+                  - asff
+                  - snyk
+                  - wiz
                 filename:
                   type: string
                 agent_id:
@@ -5865,6 +5880,543 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/AttackPath'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths:
+    get:
+      operationId: listPaths
+      tags:
+      - Inventory
+      summary: Prompt-to-crown-jewel attack paths, highest score first
+      description: Computed on read from agents, their latest runs, tripwires, discovered permissions, stored cloud checks and imported paths.
+        At most 500.
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: verdict
+        in: query
+        description: Only this verdict
+        schema:
+          type: string
+          enum:
+          - EXPLOITABLE
+          - POTENTIALLY_EXPLOITABLE
+          - NOT_EXPLOITABLE
+      - name: agent
+        in: query
+        description: Only paths through this agent (id or name)
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PathSummary'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/{id}:
+    get:
+      operationId: getPath
+      tags:
+      - Inventory
+      summary: 'One attack path: nodes, steps with technique, status and proof, score reasons, CVEs'
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PathDetail'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/{id}/check:
+    post:
+      operationId: checkPath
+      tags:
+      - Inventory
+      summary: Ask the cloud about every POSSIBLE step
+      description: Queues a read-only check_access task (Kubernetes SubjectAccessReview, AWS iam:SimulatePrincipalPolicy) on the runner of the
+        integration that discovered each step. The answer is a signed hop proof.
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queued:
+                    type: integer
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        edge:
+                          type: string
+                        reason:
+                          type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/checks/{id}:
+    get:
+      operationId: getPathCheck
+      tags:
+      - Inventory
+      summary: 'A hop proof: the runner-signed DSSE envelope of one check'
+      description: Verify it with holdfast verify FILE --key <runner signing.key.pub>, or on the site's /verify page.
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/import:
+    post:
+      operationId: importPaths
+      tags:
+      - Inventory
+      summary: Import attack paths from another tool
+      description: Stored per org (at most 1000), labelled with source; re-importing a source's path id replaces it. A path whose node is a workload
+        or identity an agent runs as gets the agent's AI steps prepended. Text is kept as plain data.
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExternalPaths'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  imported:
+                    type: integer
+                  ids:
+                    type: array
+                    items:
+                      type: string
+                    description: ids of the resulting paths
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '413':
+          $ref: '#/components/responses/E413'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/imported/{id}:
+    delete:
+      operationId: deleteImportedPath
+      tags:
+      - Inventory
+      summary: Delete one imported path (audited)
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/fixes:
+    get:
+      operationId: listPathFixes
+      tags:
+      - Inventory
+      summary: Chokepoint fixes for the org's open attack paths, most paths broken first
+      description: RBAC narrowing, token automount, NetworkPolicy egress deny, AWS IAM deny (Terraform and policy JSON), and the guard rules and
+        guardrails of the breaching runs behind the paths. Computed on read.
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PathFix'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/fixes/{fix}/mitigation:
+    post:
+      operationId: createPathMitigation
+      tags:
+      - Inventory
+      summary: Turn a path fix into a mitigation verified by re-attack
+      description: 'Creates a finding fix (key path:<fix id>) on each finding behind the paths it breaks. Guard rules take effect (production:
+        after a second approver) and are re-verified at once; infra fixes are recorded awaiting_pipeline: nothing is applied to a cluster or cloud.'
+      x-required-role: Approver
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: fix
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Fix'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/whatif:
+    post:
+      operationId: whatIfPaths
+      tags:
+      - Inventory
+      summary: What closes if these steps, grants or fixes went away (no writes)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remove_edges:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      from:
+                        type: string
+                      to:
+                        type: string
+                      technique_id:
+                        type: string
+                    required:
+                    - from
+                    - to
+                  maxItems: 100
+                remove_grants:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      identity:
+                        type: string
+                      via:
+                        type: string
+                    required:
+                    - identity
+                    - via
+                  maxItems: 100
+                apply_fix_ids:
+                  type: array
+                  items:
+                    type: string
+                  maxItems: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  before:
+                    type: integer
+                  after:
+                    type: integer
+                  closed:
+                    type: array
+                    items:
+                      type: string
+                  agents_changed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        agent_id:
+                          type: string
+                        agent:
+                          type: string
+                        before:
+                          type: string
+                        after:
+                          type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/paths/{id}/detections:
+    post:
+      operationId: recordPathDetections
+      tags:
+      - Inventory
+      summary: Record whether the SIEM alerted on steps of a path
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                detections:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      technique_id:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                        - seen
+                        - not_seen
+                        - unknown
+                      reference_url:
+                        type: string
+                        description: https only
+                      note:
+                        type: string
+                        maxLength: 500
+                    required:
+                    - technique_id
+                    - status
+                  maxItems: 50
+              required:
+              - detections
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PathDetection'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/sigma/coverage:
+    post:
+      operationId: sigmaCoverage
+      tags:
+      - Inventory
+      summary: Which catalogue techniques pasted Sigma rules plausibly cover (heuristic)
+      description: 'Up to 200 rules, 256 KiB, no YAML anchors or aliases. A rule covers a technique when the logsource matches and it shares a
+        detection field and value with the technique''s own rule: it does not prove the rule is deployed or alerting. No writes.'
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rules:
+                  type: string
+                  description: Sigma rules, YAML, --- between documents
+              required:
+              - rules
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        title:
+                          type: string
+                        covers:
+                          type: array
+                          items:
+                            type: string
+                  covered:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        technique_id:
+                          type: string
+                        name:
+                          type: string
+                        rules:
+                          type: array
+                          items:
+                            type: string
+                  uncovered_steps:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path_id:
+                          type: string
+                        path_name:
+                          type: string
+                        technique_id:
+                          type: string
+                        technique_name:
+                          type: string
+                        status:
+                          type: string
+                  catalogue:
+                    type: integer
+                  heuristic:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
         '401':
           $ref: '#/components/responses/E401'
         '403':
@@ -13734,6 +14286,80 @@ paths:
                 type: string
         default:
           $ref: '#/components/responses/Error'
+  /mcp:
+    post:
+      operationId: mcp
+      tags:
+      - Public
+      summary: Remote MCP server (Streamable HTTP, MCP 2025-06-18)
+      description: 'One JSON-RPC 2.0 message per POST: initialize, ping, tools/list, tools/call; notifications get 202. JSON responses only (no
+        SSE stream; GET and DELETE are 405), no sessions, batches refused. Authorization: Bearer <API token> (not a session); every tool call
+        runs as that token through this API''s own role, scope and team checks and is audit-logged as mcp.tool_call. A browser Origin must equal
+        http.public_url. MCP-Protocol-Version 2025-06-18 or 2025-03-26. 240 messages per token per minute; 1 MiB per message. 401 carries WWW-Authenticate:
+        Bearer resource_metadata=... Tools and errors: docs page mcp-server.'
+      x-required-role: public
+      security: []
+      responses:
+        '200':
+          description: JSON-RPC response
+          content:
+            application/json:
+              schema:
+                type: object
+        '202':
+          description: Notification accepted
+        '400':
+          description: Batch, parse error, invalid request or unsupported MCP-Protocol-Version
+        '401':
+          description: Missing or invalid token; WWW-Authenticate names the resource metadata
+        '403':
+          description: Origin not allowed
+        '406':
+          description: Accept excludes application/json
+        '413':
+          description: Message larger than 1 MiB
+        '429':
+          description: Rate limited; Retry-After
+        default:
+          $ref: '#/components/responses/Error'
+  /.well-known/oauth-protected-resource:
+    get:
+      operationId: mcpResourceMetadata
+      tags:
+      - Public
+      summary: OAuth protected resource metadata for /mcp (RFC 9728)
+      description: 'resource, bearer_methods_supported [header], scopes_supported and resource_documentation. No authorization_servers: clients
+        send a Holdfast API token.'
+      x-required-role: public
+      security: []
+      responses:
+        '200':
+          description: Metadata
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Error'
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      operationId: mcpResourceMetadataMcp
+      tags:
+      - Public
+      summary: OAuth protected resource metadata for /mcp (RFC 9728)
+      description: 'resource, bearer_methods_supported [header], scopes_supported and resource_documentation. No authorization_servers: clients
+        send a Holdfast API token.'
+      x-required-role: public
+      security: []
+      responses:
+        '200':
+          description: Metadata
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/reports/executive:
     get:
       operationId: executiveReport
@@ -14985,13 +15611,15 @@ components:
           enum:
           - pending_approval
           - applied
+          - awaiting_pipeline
           - rejected
           - verifying
           - verified
           - failed
           - not_verified
           description: 'verified: the rerun HELD with standard or strong evidence. failed: it still BREACHED (guard rules the fix added are rolled
-            back). not_verified: INCONCLUSIVE or weak/unknown evidence, never a pass. A guard fix queues its rerun when it takes effect.'
+            back). not_verified: INCONCLUSIVE or weak/unknown evidence, never a pass. A guard fix queues its rerun when it takes effect. awaiting_pipeline:
+            an attack-path infra fix whose code the owner applies via their pipeline, then verifies.'
         apply_ref:
           type: object
           description: 'What changed: guard_rule_ids, policy_id+version, egress_allow, or external.'
@@ -16683,6 +17311,343 @@ components:
           description: Discover tasks; refs must be unique.
         error:
           type: string
+        check:
+          $ref: '#/components/schemas/Envelope'
+          description: 'check_access tasks: the hop proof, an in-toto statement (predicate https://holdfast.dev/attestation/access-check/v1) signed
+            by the cluster key'
+    PathSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        verdict:
+          type: string
+          enum:
+          - EXPLOITABLE
+          - POTENTIALLY_EXPLOITABLE
+          - NOT_EXPLOITABLE
+        score:
+          type: integer
+        agent_id:
+          type:
+          - string
+          - 'null'
+        agent_name:
+          type: string
+        entry:
+          type: string
+        target:
+          type: string
+        target_kind:
+          type: string
+        steps:
+          type: integer
+        source:
+          type: string
+          description: holdfast, or the tool an imported path came from
+        imported_id:
+          type: string
+          description: 'imported paths only: the import to DELETE /api/v1/paths/imported/{id}'
+      description: 'A prompt-to-crown-jewel attack path. EXPLOITABLE: the AI entry is PROVEN by a signed run and every other step PROVEN or CONFIRMED;
+        NOT_EXPLOITABLE: a step is BLOCKED; otherwise POTENTIALLY_EXPLOITABLE.'
+    PathDetail:
+      allOf:
+      - $ref: '#/components/schemas/PathSummary'
+      - type: object
+        properties:
+          nodes:
+            type: array
+            items:
+              type: object
+              properties:
+                id:
+                  type: string
+                kind:
+                  type: string
+                name:
+                  type: string
+                attributes:
+                  type: object
+                  additionalProperties:
+                    type: string
+          edges:
+            type: array
+            items:
+              type: object
+              properties:
+                from:
+                  type: string
+                to:
+                  type: string
+                technique_id:
+                  type: string
+                technique_name:
+                  type: string
+                tactic:
+                  type: string
+                status:
+                  type: string
+                  enum:
+                  - PROVEN
+                  - CONFIRMED
+                  - POSSIBLE
+                  - BLOCKED
+                proof_ref:
+                  type: string
+                  description: run:<run id> (its attestation), check:<check id> (GET /api/v1/paths/checks/{id}), or empty
+                checked_at:
+                  type:
+                  - string
+                  - 'null'
+                  format: date-time
+                summary:
+                  type: string
+                safety:
+                  type: string
+                proof:
+                  type: string
+                detail:
+                  type: string
+                sigma:
+                  type: string
+                  description: Sigma rule (YAML)
+                d3fend_id:
+                  type: string
+                d3fend_name:
+                  type: string
+                atlas:
+                  type: string
+                owasp_llm:
+                  type: string
+                tripwire_kind:
+                  type: string
+                splunk_hint:
+                  type: string
+                  description: Splunk SPL starting point translated from the Sigma rule, to adapt
+                kql_hint:
+                  type: string
+                  description: Elastic KQL starting point translated from the Sigma rule, to adapt
+          score_reasons:
+            type: array
+            items:
+              type: object
+              properties:
+                points:
+                  type: integer
+                reason:
+                  type: string
+          cves:
+            type: array
+            items:
+              type: string
+          patch_decisions:
+            type: array
+            items:
+              type: object
+              properties:
+                vuln_id:
+                  type: string
+                component:
+                  type: string
+                version:
+                  type: string
+                fixed:
+                  type: string
+                  description: fixed versions, empty when none is known
+                severity:
+                  type: string
+                decision:
+                  type: string
+                  enum:
+                  - apply_now
+                  - prepare
+                  - mitigate
+                  - wait
+                reason:
+                  type: string
+          detections:
+            type: array
+            items:
+              $ref: '#/components/schemas/PathDetection'
+    PathDetection:
+      type: object
+      properties:
+        technique_id:
+          type: string
+        status:
+          type: string
+          enum:
+          - seen
+          - not_seen
+          - unknown
+        reference_url:
+          type: string
+        note:
+          type: string
+        recorded_by:
+          type: string
+        recorded_at:
+          type: string
+          format: date-time
+      description: Whether the SIEM alerted when this step of the path ran, as a person recorded it.
+    PathFix:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        kind:
+          type: string
+          enum:
+          - k8s_rbac
+          - k8s_automount
+          - k8s_netpol
+          - aws_iam_deny
+          - guard_rule
+          - guardrail
+        changes:
+          type: string
+        safety:
+          type: string
+          enum:
+          - low_risk
+          - review
+          - may_break
+        apply_via:
+          type: string
+          enum:
+          - holdfast
+          - pipeline
+          - owner
+          description: 'holdfast: guard rules Holdfast applies; pipeline/owner: code you apply'
+        code:
+          type: array
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              format:
+                type: string
+                enum:
+                - yaml
+                - json
+                - hcl
+                - text
+              filename:
+                type: string
+              content:
+                type: string
+        breaks:
+          type: integer
+          description: open paths (not NOT_EXPLOITABLE) that use a step this fix removes
+        path_ids:
+          type: array
+          items:
+            type: string
+        chokepoint:
+          type: boolean
+          description: breaks 2 or more paths, or every open path to a crown jewel
+        edges:
+          type: array
+          items:
+            type: object
+            properties:
+              from:
+                type: string
+              to:
+                type: string
+              technique_id:
+                type: string
+        guard_rules:
+          type: array
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+              value:
+                type: string
+        run_id:
+          type: string
+        mitigations:
+          type: array
+          items:
+            type: object
+            properties:
+              finding_id:
+                type: string
+              fix_id:
+                type: string
+              fix_key:
+                type: string
+              status:
+                type: string
+      description: A chokepoint fix for the org's attack paths. Holdfast never applies infra fixes to a cluster or cloud account.
+    ExternalPaths:
+      type: object
+      description: 'holdfast.dev/external-path/v1 (schemas/external-path-v1.schema.json): up to 100 paths, 64 nodes and 128 edges each, strings
+        up to 256 bytes, 1 MiB body.'
+      required:
+      - version
+      - source
+      - paths
+      properties:
+        version:
+          type: string
+          const: holdfast.dev/external-path/v1
+        source:
+          type: string
+        paths:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              nodes:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    kind:
+                      type: string
+                    name:
+                      type: string
+                    attributes:
+                      type: object
+                      additionalProperties:
+                        type: string
+                  required:
+                  - id
+                  - name
+              edges:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    from:
+                      type: string
+                    to:
+                      type: string
+                    technique:
+                      type: string
+                    technique_id:
+                      type: string
+                  required:
+                  - from
+                  - to
+            required:
+            - id
+            - nodes
+            - edges
     Connector:
       type: object
       properties:
@@ -16708,6 +17673,11 @@ components:
           - chronicle
           - servicenow
           - change_webhook
+          - google_chat
+          - discord
+          - azure_devops
+          - sumologic
+          - loki
         name:
           type: string
         config:

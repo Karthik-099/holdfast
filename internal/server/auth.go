@@ -76,6 +76,12 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 	if tok == "" {
 		if c, err := r.Cookie(sessionCookie); err == nil {
 			tok = c.Value
+			// SameSite=Strict still sends the cookie from a sibling subdomain (same site), and a body-less POST
+			// passes the JSON Content-Type check: a cookie-authenticated write must come from the console itself
+			if site := r.Header.Get("Sec-Fetch-Site"); r.Method != http.MethodGet && r.Method != http.MethodHead &&
+				site != "" && site != "same-origin" && site != "none" {
+				return nil, errf(http.StatusForbidden, "cross-site request refused")
+			}
 		}
 	}
 	if tok == "" {

@@ -8,6 +8,7 @@
 !internal/
 !pkg/
 !scenarios/
+!techniques/
 !content/
 !web/
 web/node_modules

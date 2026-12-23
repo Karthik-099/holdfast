@@ -18,6 +18,11 @@ import (
 )
 
 func (s *Server) runnerEnroll(w http.ResponseWriter, r *http.Request) error {
+	if ok, err := s.enrollLimit.allow(r.Context(), s.clientIP(r)); err != nil {
+		return err
+	} else if !ok {
+		return errf(http.StatusTooManyRequests, "too many enrolment attempts, try again in a minute")
+	}
 	var in runnerapi.EnrollRequest
 	if err := s.readJSON(r, &in); err != nil {
 		return err

@@ -30,6 +30,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Karthik-099/holdfast/pkg/yamlguard"
 )
 
 const (
@@ -193,6 +195,9 @@ func Parse(src string) (*Policy, []string) {
 	}
 	var doc struct {
 		Rules []rawRule `yaml:"rules"`
+	}
+	if err := yamlguard.Check([]byte(src)); err != nil {
+		return nil, []string{err.Error()}
 	}
 	dec := yaml.NewDecoder(bytes.NewReader([]byte(src)))
 	dec.KnownFields(true)

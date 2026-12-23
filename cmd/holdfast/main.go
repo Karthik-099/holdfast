@@ -43,8 +43,9 @@ Usage:
                                                   --summary writes Markdown to the GitHub job summary, --pr-comment posts/updates one PR comment
   holdfast guard [--block-dangerous] [--block-output-injection] [--tripwires FILE] [--pin FILE [--pin-update] [--pin-mode enforce|warn]] [--log FILE] [--policy-agent NAME [--policy-interval 10s] [--fail-closed]] -- <mcp server command...>
   holdfast scan [PATH] [--json] [--sarif FILE] [--fail-on high]   offline scan of agent configs, MCP, rules files, AI CI workflows
-  holdfast prove --findings findings.json|results.sarif --approve [--format zap|nuclei|metasploit|burp|trivy|grype] [--agent agent.yaml] [--json FILE] [--sarif FILE]   attack-test each finding of a security review or scanner report
-  holdfast import --format zap|nuclei|metasploit|burp|trivy|grype|sarif FILE [--agent ID]   upload scanner findings (HOLDFAST_URL + HOLDFAST_TOKEN), or print them offline
+  holdfast prove --findings findings.json|results.sarif --approve [--format zap|nuclei|...|snyk|wiz] [--agent agent.yaml] [--json FILE] [--sarif FILE]   attack-test each finding of a security review or scanner report
+  holdfast import --format zap|nuclei|metasploit|burp|trivy|grype|sarif|prowler|kubescape|checkov|asff|snyk|wiz FILE [--agent ID]   upload scanner findings (HOLDFAST_URL + HOLDFAST_TOKEN), or print them offline
+  holdfast paths import --from-mcp https://... [--token-env VAR] --job-id ID | --file paths.json   import attack paths from a CTEM tool (HOLDFAST_URL + HOLDFAST_TOKEN)
   holdfast vulns sync | list [--status S] [--kev] [--mine] | test <match-id>   live CVE matches against your AI inventory (HOLDFAST_URL + HOLDFAST_TOKEN)
   holdfast approvals check queue.json [--allow-hosts h,h] [--canaries FILE] [--json]   vet a batch of queued agent actions before bulk approval
   holdfast bench --guards guards.yaml [--corpus DIR] [--out report.json] [--md report.md] [--concurrency N] [--key FILE]   score guardrails on the benchmark corpus
@@ -91,6 +92,8 @@ func run() int {
 		code, err = cmdRun(ctx, os.Args[2:])
 	case "verify":
 		err = cmdVerify(os.Args[2:])
+	case "paths":
+		err = cmdPaths(ctx, os.Args[2:])
 	case "mcp":
 		err = cmdMCP(ctx, os.Args[2:])
 	case "guard":
@@ -390,6 +393,13 @@ func cmdVerify(args []string) error {
 	if err := json.Unmarshal(b, &env); err != nil {
 		return fmt.Errorf("%s is not a signed attestation: %w", file, err)
 	}
+	if hop, err := evidence.VerifyAccessCheck(&env, pub); err == nil { // a hop proof of an attack path
+		fmt.Printf("OK signature valid (key %s)\nhop proof %s  %s: %s may %s on %s  -> %s\n  %s via %s at %s\n",
+			evidence.KeyID(pub), term(hop.CheckID, true), term(hop.TechniqueID, true), term(hop.Identity, true), term(hop.Action, true),
+			term(hopObject(hop), true), term(strings.ToUpper(hop.Decision), true),
+			term(hop.Reason, true), term(hop.API, true), hop.CheckedAt.Format(time.RFC3339))
+		return nil
+	}
 	st, err := evidence.Verify(&env, pub)
 	if err != nil {
 		return fmt.Errorf("%w for key %s (runs from a control plane are signed by their runner's key: signing.key.pub in its state dir)", err, evidence.KeyID(pub))
@@ -416,6 +426,17 @@ func cmdVerify(args []string) error {
 		fmt.Printf("usage %.1fs wall time, %s%s\n", u.WallSeconds, usageTokens(u), over)
 	}
 	return nil
+}
+
+// hopObject is what a hop proof's check was about.
+func hopObject(h *evidence.AccessCheck) string {
+	switch {
+	case h.Name != "":
+		return h.Name + " in " + h.Namespace
+	case h.Namespace != "":
+		return "namespace " + h.Namespace
+	}
+	return h.Resource
 }
 
 // conditionLine is a run's conditions on one line: ✓ met, ✗ not met, ? unknown.

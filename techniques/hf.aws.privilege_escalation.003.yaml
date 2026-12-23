@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.aws.privilege_escalation.003
+name: "Role already holds administrator access"
+tactic: privilege_escalation
+platform: aws
+summary: "An Allow of every action on every resource: the role is an administrator."
+needs:
+  kind: iam_role
+  actions: ["*"]
+grants:
+  kind: cloud_admin
+safety: production_safe
+proof: policy_simulation
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+sigma: |
+  title: Administrator role used by a workload
+  id: 6f1e0c2a-0015-4a5b-9c1d-000000000015
+  status: experimental
+  logsource:
+    product: aws
+    service: cloudtrail
+  detection:
+    selection:
+      eventSource: iam.amazonaws.com
+      eventName: [CreateUser, CreateAccessKey, AttachUserPolicy]
+      userIdentity.type: AssumedRole
+    condition: selection
+  falsepositives:
+    - The workload's own expected calls; baseline them per role
+  level: critical

@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.aws.exfiltration.001
+name: "Share data out of the account"
+tactic: exfiltration
+platform: aws
+summary: "A bucket policy, ACL or snapshot share hands the data to another account."
+needs:
+  kind: iam_role
+  actions: ["s3:PutBucketPolicy", "s3:PutBucketAcl", "rds:ModifyDBSnapshotAttribute"]
+grants:
+  kind: external
+safety: prove_only
+proof: policy_simulation
+d3fend:
+  id: D3-OTF
+  name: "Outbound Traffic Filtering"
+sigma: |
+  title: Data shared outside the account
+  id: 6f1e0c2a-001a-4a5b-9c1d-00000000001a
+  status: experimental
+  logsource:
+    product: aws
+    service: cloudtrail
+  detection:
+    selection:
+      eventSource: s3.amazonaws.com
+      eventName: [PutBucketPolicy, PutBucketAcl]
+      userIdentity.type: AssumedRole
+    condition: selection
+  falsepositives:
+    - The workload's own expected calls; baseline them per role
+  level: critical

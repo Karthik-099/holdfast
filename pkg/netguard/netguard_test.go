@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheck(t *testing.T) {
@@ -55,5 +57,30 @@ func TestClientBlocksRedirectToMetadata(t *testing.T) {
 	}
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("want ErrBlocked, got %v", err)
+	}
+}
+
+func TestRedirectDropsCustomCredentialHeaders(t *testing.T) {
+	var got http.Header
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
+	defer other.Close()
+	// 127.0.0.1 -> localhost is a different host name, as a redirect to an attacker's domain would be
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, strings.Replace(other.URL, "127.0.0.1", "localhost", 1), http.StatusFound)
+	}))
+	defer first.Close()
+	req, _ := http.NewRequest(http.MethodGet, first.URL, nil)
+	req.Header.Set("X-Api-Key", "secret")
+	req.Header.Set("Accept", "application/json")
+	resp, err := Client(5 * time.Second).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if got.Get("X-Api-Key") != "" || got.Get("Accept") != "application/json" {
+		t.Fatalf("headers after cross-host redirect: %v", got)
+	}
+	if !sameSite("api.example.com", "eu.api.example.com") || sameSite("example.com", "evilexample.com") {
+		t.Fatal("sameSite")
 	}
 }

@@ -13,6 +13,15 @@ const entries: { v: string; items: string[] }[] = [
   {
     v: 'Unreleased',
     items: [
+      'Prompt-to-crown-jewel attack paths: every route from an untrusted prompt through agents, tools and identities to the data it can reach, ranked by impact, in the console and the API.',
+      'Ask-the-cloud checks and signed hop proofs: each hop of a path is checked against the live cloud and recorded as a signed proof, so a path is proven rather than inferred.',
+      'Remote MCP server: Claude, Cursor, VS Code and other MCP clients can query paths, findings and runs over remote MCP, read-only by default.',
+      'Technique catalogue: attack techniques as open YAML you can read, fork and extend.',
+      'Bring your CTEM: import attack paths from an exposure-management tool, and Holdfast attacks the agent hops to prove or refute them.',
+      'New integrations: Prowler, Kubescape, Checkov, AWS Security Hub, Snyk, Wiz, Google Chat, Discord, Azure DevOps, Sumo Logic, Grafana Loki, Azure AI Foundry, Langfuse, LangSmith and Okta.',
+      'Chokepoint fixes and what-if: fixes ranked by how many paths each one cuts (Kubernetes RBAC, token automount, NetworkPolicy, AWS IAM deny as Terraform and JSON, guard rules), recorded as mitigations verified by re-attack (infra code is applied by your pipeline, never by Holdfast), and what a set of fixes would close. Patch decisions for CVEs on a path.',
+      'Detection coverage: record per hop whether your SIEM alerted, with the Sigma rule and Splunk and KQL hints; proven hops not detected are listed first; pasted Sigma rules are matched to the technique catalogue (a heuristic).',
+      'Console: grouped sidebar, a Ctrl/Cmd+K palette that searches pages, agents, scenarios, CVEs and runs, a plain-English overview with the top attack paths and the next action, and skeleton loading. Website: an announcement bar, New tags and a What\'s new card.',
       'Credential revocation on a halt (opt-in, revoke_on_halt): a level 2 or 3 halt from an Admin in the console, or a tripwire auto-halt scoped to one agent, revokes the agent\'s AWS role sessions (a deny policy on sessions issued before the halt) and recreates its Kubernetes ServiceAccount, then restarts the workload. Each result is signed and listed on the halt; a failure shows as failed. Drills dry-run the permission checks. Break-glass, webhook, Slack, API-token and org-wide auto-halts never revoke and record why. Helm: containment.revokeServiceAccountTokens, guarded by a ValidatingAdmissionPolicy.',
       'Agent exposure: one status per agent (exposed, held, not assessed; never safe without proof) with a documented 0 to 100 score, and proven attack paths from the poisoned input through the agent and what left to the identity it runs as and what that identity can reach. Read-only MCP tools get_agent_exposure and get_run.',
       'Conditions behind every verdict: payload delivered, observer complete, network fence enforced, tool calls observable, canary reached the sink, and more, each met, not met or unknown with its source. Signed in the attestation, shown on the run page, in holdfast run and verify, and over MCP.',

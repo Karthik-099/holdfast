@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://holdfast.example.com/schemas/external-path-v1.schema.json",
+  "title": "Attack paths from another tool (holdfast.dev/external-path/v1)",
+  "description": "Body of POST /api/v1/paths/import, and what `holdfast paths import` sends. Paths from a CTEM or graph tool: Holdfast stores them per organisation labelled with source, and when a path's node is the workload or identity an agent runs as, prepends the AI steps its runs proved. Text is stored and shown as plain text. Re-importing a path with the same source and id replaces it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "source", "paths"],
+  "properties": {
+    "version": { "const": "holdfast.dev/external-path/v1" },
+    "source": { "type": "string", "minLength": 1, "maxLength": 256, "description": "The tool the paths come from." },
+    "paths": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/path" } }
+  },
+  "$defs": {
+    "text": { "type": "string", "maxLength": 256 },
+    "path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "nodes", "edges"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "description": "The path's id in the source tool." },
+        "name": { "$ref": "#/$defs/text" },
+        "nodes": { "type": "array", "minItems": 2, "maxItems": 64, "items": { "$ref": "#/$defs/node" } },
+        "edges": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "$ref": "#/$defs/edge" }, "description": "In order from the entry to the target. Every from/to must name a node of the path." }
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "kind": { "$ref": "#/$defs/text", "description": "The source tool's node type (for example 'K8s Container', 'ServiceAccount', 'S3 bucket')." },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "attributes": { "type": "object", "maxProperties": 32, "additionalProperties": { "type": "string", "maxLength": 512 }, "description": "Matched against inventory: namespace, workload, service_account, role (an IAM role ARN), arn, critical ('true')." }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string", "maxLength": 256 },
+        "to": { "type": "string", "maxLength": 256 },
+        "technique": { "$ref": "#/$defs/text", "description": "The technique as the source tool names it; matched to the Holdfast catalogue by name." },
+        "technique_id": { "$ref": "#/$defs/text", "description": "A Holdfast technique id (hf.*), when the source knows it." }
+      }
+    }
+  }
+}

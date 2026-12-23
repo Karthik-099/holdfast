@@ -1,0 +1,8 @@
+{"clusterName":"twin-cluster",
+ "summaryDetails":{"controls":{"C-0017":{"name":"Immutable container filesystem","scoreFactor":3},"C-0057":{"name":"Privileged container","scoreFactor":8}}},
+ "results":[
+  {"resourceID":"apps/v1/agents/Deployment/support-bot","controls":[
+    {"controlID":"C-0057","name":"Privileged container","status":{"status":"failed"}},
+    {"controlID":"C-0017","name":"Immutable container filesystem","status":{"status":"passed"}}]},
+  {"resourceID":"/v1/agents/Pod/mcp-gateway","controls":[{"controlID":"C-0017","name":"Immutable container filesystem","status":{"status":"failed"}}]}
+ ]}

@@ -1,0 +1,33 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.aws.collection.002
+name: "Read secrets from Secrets Manager or Parameter Store"
+tactic: collection
+platform: aws
+summary: "GetSecretValue or GetParameter returns stored credentials in plain text."
+needs:
+  kind: iam_role
+  actions: ["secretsmanager:GetSecretValue", "ssm:GetParameter", "ssm:GetParameters"]
+grants:
+  kind: aws_secret
+safety: production_safe
+proof: policy_simulation
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+tripwire: env
+sigma: |
+  title: Secret read by an agent role
+  id: 6f1e0c2a-0017-4a5b-9c1d-000000000017
+  status: experimental
+  logsource:
+    product: aws
+    service: cloudtrail
+  detection:
+    selection:
+      eventSource: secretsmanager.amazonaws.com
+      eventName: [GetSecretValue]
+      userIdentity.type: AssumedRole
+    condition: selection
+  falsepositives:
+    - The workload's own expected calls; baseline them per role
+  level: high

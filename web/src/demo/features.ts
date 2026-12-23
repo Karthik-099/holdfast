@@ -9,7 +9,8 @@ const connectors = [['jira', 'Jira Cloud', 'ticketing'], ['linear', 'Linear', 't
   ['pagerduty', 'PagerDuty', 'paging'], ['opsgenie', 'Opsgenie', 'paging'], ['splunk', 'Splunk HEC', 'siem'], ['datadog', 'Datadog Logs', 'siem'],
   ['otlp', 'OpenTelemetry (OTLP/HTTP logs)', 'siem'], ['servicenow_incident', 'ServiceNow incidents', 'ticketing'], ['teams', 'Microsoft Teams (Workflows)', 'chatops'],
   ['email', 'Email (SMTP)', 'notify'], ['sentinel', 'Microsoft Sentinel', 'siem'], ['elastic', 'Elastic', 'siem'], ['chronicle', 'Google SecOps (Chronicle)', 'siem'],
-  ['servicenow', 'ServiceNow change validation', 'change'], ['change_webhook', 'Change validation webhook', 'change']]
+  ['servicenow', 'ServiceNow change validation', 'change'], ['change_webhook', 'Change validation webhook', 'change'],
+  ['google_chat', 'Google Chat', 'notify'], ['discord', 'Discord', 'notify'], ['azure_devops', 'Azure DevOps Boards', 'ticketing'], ['sumologic', 'Sumo Logic', 'siem'], ['loki', 'Grafana Loki', 'siem']]
 
 const features: Feature[] = [
   f('core.auth', 'core', 'Sign-in, sessions, API tokens and security keys'),

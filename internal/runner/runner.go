@@ -246,6 +246,12 @@ func (r *Runner) executeTask(ctx context.Context, t *runnerapi.Task) {
 		return
 	}
 	defer r.flight.track("task:"+t.ID, cancel)()
+	if t.Kind == "check_access" {
+		res := r.runCheck(ctx, t)
+		log.Info("attack-path access check", "err", res.Error)
+		r.post(context.WithoutCancel(ctx), log, "/tasks/"+t.ID+"/result", res)
+		return
+	}
 	if t.Kind == "canary" && t.Canary != nil {
 		res := runCanaryOp(ctx, t.Canary, r.cfg.TaskTimeout.D())
 		log.Info("canary placement", "op", t.Canary.Op, "store", t.Canary.Store, "err", res.Error)

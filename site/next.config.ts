@@ -10,6 +10,7 @@ const config: NextConfig = {
   images: { unoptimized: true },
   reactStrictMode: true,
   poweredByHeader: false,
+  env: { NEXT_PUBLIC_BUILT_AT: new Date().toISOString() }, // "New" pills expire 30 days after a release, as of the build
 }
 
 export default config

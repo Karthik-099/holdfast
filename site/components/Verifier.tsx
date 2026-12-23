@@ -98,6 +98,29 @@ export default function Verifier() {
 }
 
 function Out({ r }: { r: Result }) {
+  if (r.kind === 'hop') {
+    const p = r.predicate
+    return (
+      <div className="vf-out ok" data-verdict="valid">
+        <p className="vf-v">✓ Hop proof signature valid</p>
+        <p className="vf-sub">Signed by runner key <code>{r.keyId}</code>: the cloud&apos;s answer to a read-only access check on one attack-path step, not changed since.</p>
+        <dl className="vf-dl">
+          <dt>Decision</dt><dd><span className={`vf-tag ${p.decision === 'allowed' ? 'breached' : 'held'}`}>{String(p.decision ?? '')}</span></dd>
+          <Row k="Check" v={[p.api, p.provider].filter(Boolean).join(' · ')} />
+          <Row k="Identity" v={p.identity} />
+          <Row k="Action" v={p.action} />
+          <Row k="Resource" v={[p.resource, p.namespace && `namespace ${p.namespace}`].filter(Boolean).join(', ')} />
+          <Row k="Reason" v={p.reason} />
+          <Row k="Technique" v={p.technique_id} />
+          <Row k="Step" v={p.edge || r.subject} />
+          <Row k="Checked at" v={p.checked_at} />
+          <Row k="Check id" v={p.check_id} />
+          <Row k="Cluster" v={p.cluster_id} />
+          <Row k="Key id" v={r.sigKeyId && r.sigKeyId !== r.keyId ? `${r.keyId} (envelope says ${r.sigKeyId})` : r.keyId} />
+        </dl>
+      </div>
+    )
+  }
   if (r.kind === 'attestation') {
     const p = r.statement.predicate, sc = p.scenario
     const obs = p.observations ? Object.entries(p.observations).map(([k, v]) => `${k.replace(/_/g, ' ')} ${v}`).join(' · ') : undefined

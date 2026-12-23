@@ -4,6 +4,8 @@ import type { ReactNode } from 'react'
 import Effects from '@/components/Effects'
 import Footer from '@/components/Footer'
 import Nav from '@/components/Nav'
+import { AnnounceBar, WhatsNew } from '@/components/Announce'
+import { ANN_KEY, announcement } from '@/lib/announce'
 import { asset, description, repo, siteUrl, tagline } from '@/lib/site'
 
 // sized for search snippets (120-160 characters); the longer description stays in JSON-LD and llms.txt
@@ -72,17 +74,21 @@ const csp = [
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+    <html lang="en" className={`${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
         {process.env.NODE_ENV === 'production' && <meta httpEquiv="Content-Security-Policy" content={csp} />}
         <meta name="referrer" content="strict-origin-when-cross-origin" />
+        {/* before first paint: hide a dismissed announcement so the page never jumps */}
+        <script dangerouslySetInnerHTML={{ __html: `try{if(localStorage.getItem(${JSON.stringify(ANN_KEY)})===${JSON.stringify(announcement.id)})document.documentElement.classList.add('ann-off')}catch(e){}` }} />
       </head>
       <body>
         <a className="skip" href="#main">Skip to content</a>
+        <AnnounceBar />
         <Nav />
         <main id="main">{children}</main>
         <Footer />
         <Effects />
+        <WhatsNew />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, '\\u003c') }} />
       </body>
     </html>

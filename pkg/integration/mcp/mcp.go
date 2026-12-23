@@ -160,22 +160,29 @@ type serverInfo struct {
 
 func (p Provider) connect(ctx context.Context, env integration.Env, endpoint string) (*session, *serverInfo, error) {
 	s := &session{url: endpoint, hdrName: env.Get("auth_header", "Authorization"), hdrValue: env.Get("auth_value", ""), http: netguard.Client(0)}
-	proto := env.Get("protocol_version", "2025-06-18")
+	info, err := s.initialize(ctx, env.Get("protocol_version", "2025-06-18"), "holdfast-discovery")
+	if err != nil {
+		return nil, nil, err
+	}
+	return s, info, nil
+}
+
+func (s *session) initialize(ctx context.Context, proto, client string) (*serverInfo, error) {
 	var info serverInfo
 	_, err := s.call(ctx, "initialize", map[string]any{
 		"protocolVersion": proto,
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]string{"name": "holdfast-discovery", "version": version.Version},
+		"clientInfo":      map[string]string{"name": client, "version": version.Version},
 	}, &info)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	s.proto = info.ProtocolVersion
 	if s.proto == "" {
 		s.proto = proto
 	}
 	_, _ = s.call(ctx, "notifications/initialized", nil, nil) // a notification; servers may answer with nothing at all
-	return s, &info, nil
+	return &info, nil
 }
 
 func (p Provider) Test(ctx context.Context, env integration.Env) (integration.TestResult, error) {

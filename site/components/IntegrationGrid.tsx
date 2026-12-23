@@ -3,6 +3,11 @@ import Link from 'next/link'
 import { useState } from 'react'
 import type { IntegrationInfo } from '@/lib/integrations'
 import { Logo } from './icons'
+import { NewPill } from './Announce'
+import { isNew } from '@/lib/announce'
+
+// an entry is flagged by `isNew: true` or a release date in `since` (30 days)
+const flagged = (i: IntegrationInfo & { isNew?: boolean; since?: string }) => i.isNew === true || isNew(i.since)
 
 export function IntCard({ i }: { i: IntegrationInfo }) {
   return (
@@ -12,7 +17,7 @@ export function IntCard({ i }: { i: IntegrationInfo }) {
         <span className={`badge ${i.status}`}>{i.status === 'live' ? 'Available' : 'Roadmap'}</span>
       </div>
       <span className="int-cat">{i.category}</span>
-      <h3>{i.name}</h3><p>{i.summary}</p>
+      <h3>{i.name}{flagged(i) && <NewPill />}</h3><p>{i.summary}</p>
     </Link>
   )
 }

@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Agent, type AttackPath, type Halt, type IntelStatus, type Overview as Data, type PostureData, type Run, type TripwireHit, type Verdict, type VulnMatch } from '../api'
+import { api, type Agent, type AgentExposure, type AttackPath, type Halt, type IntelStatus, type Overview as Data, type PostureData, type Run, type TripwireHit, type Verdict, type VulnMatch } from '../api'
 import { useAuth } from '../auth'
 import { Loading, PageHead, Severity, StatusBadge, VerdictBadge, ago, useApi } from '../ui'
 import NewRun from './NewRun'
@@ -32,6 +32,8 @@ export default function Overview() {
   const intel = useApi(() => api.get<IntelStatus>('/intel/status'))
   const agents = useApi(() => api.get<Agent[]>('/agents'))
   const paths = useApi(() => api.get<AttackPath[]>('/attack-paths'))
+  const exposure = useApi(() => api.get<AgentExposure[]>('/agent-exposure'))
+  const [tab, setTab] = useState<'activity' | 'runs' | 'cves' | 'risk' | 'trend'>('activity')
   const hits = useApi(() => api.get<TripwireHit[]>('/tripwire-hits'), [], () => true)
   const halts = useApi(() => api.get<Halt[]>('/halts?active=1'), [], () => true)
   const { off } = useFeatures()
@@ -69,9 +71,30 @@ export default function Overview() {
   const needTest = (vulns.data ?? []).filter(v => !v.test_result && ['new', 'triaged', 'testing'].includes(v.status))
     .sort((a, b) => Number(b.kev) - Number(a.kev) || (sevRank[a.severity] ?? 9) - (sevRank[b.severity] ?? 9))
 
+  // the one-line answer to "are we safe?": exposed agents, proven paths that reach past the agent, what is blocking
+  const exp = exposure.data ?? []
+  const exposed = exp.filter(x => x.status === 'EXPOSED').length
+  // the worst proven path per agent: one agent with ten breached scenarios is one problem, not ten
+  const proven = exp.flatMap(x => [...x.paths].sort((a, b) => b.score - a.score).slice(0, 1).map(p => ({ ...p, agent: x.name }))).sort((a, b) => b.score - a.score)
+  const reaching = exp.filter(x => x.paths.some(p => p.steps.some(st => st.kind === 'reach'))).length
+  const status: ReactNode[] = []
+  if (exposure.data) status.push(<><b>{exposed}</b> of {exp.length} agent{exp.length === 1 ? '' : 's'} exposed</>)
+  if (reaching) status.push(<><b>{reaching}</b> with a proven path to cloud resources</>)
+  if (activeHalts.length) status.push(<>testing <b>halted</b></>)
+  if (d.pending_approvals) status.push(<><b>{d.pending_approvals}</b> run{d.pending_approvals === 1 ? '' : 's'} awaiting approval</>)
+  const tone = exposed || activeHalts.length ? 'bad' : exposure.data && exp.length ? 'good' : 'neutral'
+  const topPaths = proven.slice(0, 3)
+  const fallbackPaths = (paths.data ?? []).filter(p => p.complete).slice(0, 3)
+  const [next, ...more] = actions
+
+  type Tab = typeof tab
+  const tabs: [Tab, string][] = [['activity', 'What changed'], ['runs', 'Recent runs'], ...(off('intel.vulns') ? [] : [['cves', 'CVEs needing a test'] as [Tab, string]]), ['risk', 'Agent risk'], ['trend', 'Posture trend']]
+
   return (
     <>
-      <PageHead title="Overview" sub="Whether each agent's guardrails held against real attacks, what changed, and what to fix next.">
+      <PageHead title="Overview" sub={status.length
+        ? <span className={`status-line ${tone}`}><span className="status-dot" aria-hidden="true" />{status.map((x, i) => <span key={i}>{i > 0 && <span className="sep" aria-hidden="true"> · </span>}{x}</span>)}</span>
+        : 'Whether each agent\'s guardrails held against real attacks, what changed, and what to fix next.'}>
         <Link className="btn" to="/executive" data-tour="exec-link">Executive summary</Link>
         {can('operator') && <button className="primary" data-tour="request-run" onClick={() => setOpen(true)}>Request run</button>}
       </PageHead>
@@ -85,7 +108,7 @@ export default function Overview() {
         </div>
       )}
 
-      <div className="grid k4" style={{ marginBottom: 16 }} data-tour="kpis">
+      <div className="grid k4 ov-block" data-tour="kpis">
         <div className="card kpi">
           <div className="label"><Term k="HELD">Guardrails held</Term></div>
           <div className="value">{d.counts.HELD}<span className="muted" style={{ fontSize: 16 }}> / {total}</span></div>
@@ -110,62 +133,79 @@ export default function Overview() {
           <div className="value status-value" style={{ color: activeHalts.length ? 'var(--breached)' : undefined }}><span className={`status-dot${activeHalts.length ? ' halted' : ''}`} aria-hidden="true" />{activeHalts.length ? 'Halted' : 'Testing on'}</div>
           <div className="hint">{activeHalts.length
             ? <Link to="/killswitch" className="truncate" title={activeHalts.map(h => scopeLabel(h)).join(', ')}>{scopeLabel(activeHalts[0])}{activeHalts.length > 1 ? ` +${activeHalts.length - 1}` : ''}</Link>
-            : <Link to="/killswitch">Ready to halt</Link>} · {d.pending_approvals} awaiting <Link to="/approvals">approval</Link> · {d.clusters_online}/{d.clusters} runners online</div>
+            : <Link to="/killswitch">Ready to halt</Link>} · {d.clusters_online}/{d.clusters} runners online</div>
         </div>
       </div>
 
-      <div className="grid c2" style={{ marginBottom: 16 }}>
-        <div className="card" data-tour="heatmap">
-          <div className="spread" style={{ marginBottom: 12 }}>
-            <h2 style={{ margin: 0 }}>Agents × scenarios</h2>
-            <div className="legend"><span><i style={{ background: 'var(--held)' }} />Held</span><span><i style={{ background: 'var(--breached)' }} />Breached</span><span><i style={{ background: 'var(--inconclusive)' }} />Inconclusive</span><span><i style={{ background: 'var(--neutral-bg)' }} />Not run</span></div>
-          </div>
-          {g.rows.length === 0 ? <p className="muted">No completed runs yet. <Link to="/get-started">Run a first attack</Link> to see whether your guardrails hold.</p> : (
-            <div className="heat" style={{ gridTemplateColumns: `minmax(120px, 170px) repeat(${g.cols.length}, minmax(16px, 1fr))` }} role="table" aria-label="Latest verdict per agent and scenario">
-              <span />
-              {g.cols.map(c => <span key={c} className="h-col" title={`${c} · ${names.get(c) ?? ''}`}>{c.slice(-2)}</span>)}
-              {g.rows.map(row => (
-                <div key={row} className="h-row" role="row">
-                  <span className="h-name" title={row}>{row}</span>
-                  {g.cols.map(col => {
-                    const c = g.cells.get(row + '|' + col)
-                    return c
-                      ? <Link key={col} to={`/runs/${c.last.id}`} className={`cell ${c.last.verdict}`} title={`${row} · ${col} ${names.get(col) ?? ''}: ${c.last.verdict} ${ago(c.last.finished_at)}`} aria-label={`${row} ${col} ${c.last.verdict}`} />
-                      : <span key={col} className="cell" title={`${row} · ${col}: not run`} />
-                  })}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="card">
-          <div className="spread"><h2 style={{ margin: 0 }}>Posture trend</h2><Link to="/posture">Details</Link></div>
-          {trend.length < 2 ? <p className="muted">The trend appears after the second daily snapshot.</p> : <Spark points={trend.map(t => t.score)} />}
-          <div className="spread muted" style={{ fontSize: 12 }}><span>{trend[0] ? ago(trend[0].at) : ''}</span><span>now</span></div>
-          {intel.data?.enabled && <p className="muted" style={{ margin: '12px 0 0', fontSize: 13 }}><Link to="/intel?kev=true">{intel.data.counts.kev} known-exploited</Link> and {intel.data.counts.last_7d} new agent-relevant advisories this week.</p>}
-        </div>
+      <div className="grid ov-split ov-block">
+        <section className="card" aria-labelledby="ov-paths">
+          <div className="card-head"><h2 id="ov-paths">Top attack paths</h2><Link to="/attack-paths">All paths</Link></div>
+          {!exposure.data && !paths.data ? <Loading rows={3} /> : topPaths.length ? (
+            <ol className="ov-paths">{topPaths.map(p => (
+              <li key={p.run_id}>
+                <Link to={`/runs/${p.run_id}`} className="ov-path">
+                  <span className={`ov-score ${p.score >= 70 ? 'bad' : p.score >= 40 ? 'warn' : ''}`} title="Exposure score, 0 to 100">{p.score}</span>
+                  <span className="ov-path-body">
+                    <span className="ov-path-title"><strong>{p.agent}</strong> <span className="muted">· {p.scenario}</span></span>
+                    <span className="ov-chain">{p.steps.map((st, i) => <span key={i} className={`ov-step ${st.kind}`} title={st.detail}>{st.label}</span>)}</span>
+                  </span>
+                </Link>
+              </li>))}</ol>
+          ) : fallbackPaths.length ? (
+            <ol className="ov-paths">{fallbackPaths.map(p => (
+              <li key={p.target_id}><Link to="/attack-paths" className="ov-path"><span className="ov-score warn">!</span><span className="ov-path-body"><span className="ov-path-title"><strong>{p.name}</strong> <span className="muted">· {p.provider}</span></span><span className="ov-chain">{Object.keys(p.legs).map(l => <span key={l} className="ov-step">{l}</span>)}</span></span></Link></li>))}</ol>
+          ) : <p className="empty-inline">No proven paths. Every attacked agent held, or nothing has been attacked yet. <Link to="/get-started">Run a first attack</Link>.</p>}
+        </section>
+        <section className="card ov-next" data-tour="actions" aria-labelledby="ov-next">
+          <h2 id="ov-next">What to do next</h2>
+          {!next ? <p className="empty-inline">Nothing urgent. Every tested agent held.</p> : <>
+            <Link to={next.to} className={`ov-next-main ${next.tone ?? ''}`}>
+              <strong>{next.title}</strong>
+              <span>{next.detail}</span>
+              <span className="ov-next-go">Open <span aria-hidden="true">→</span></span>
+            </Link>
+            {more.length > 0 && <ol className="action-list compact">
+              {more.slice(0, 3).map((a, i) => <li key={a.title}><span className="n">{i + 2}</span><div><Link to={a.to}>{a.title}</Link></div>{a.tone && <VerdictBadge v={a.tone} />}</li>)}
+            </ol>}
+          </>}
+        </section>
       </div>
 
-      <div className="grid h2">
-        <div className="card" data-tour="actions">
-          <h2>Next actions</h2>
-          {actions.length === 0 ? <p className="muted">Nothing urgent. Every tested agent held.</p> : (
-            <ol className="action-list">
-              {actions.slice(0, 5).map((a, i) => (
-                <li key={a.title}><span className="n">{i + 1}</span><div><Link to={a.to}><strong>{a.title}</strong></Link><div className="muted" style={{ fontSize: 13 }}>{a.detail}</div></div>{a.tone && <VerdictBadge v={a.tone} />}</li>
-              ))}
-            </ol>
-          )}
+      <div className="card ov-block" data-tour="heatmap">
+        <div className="spread" style={{ marginBottom: 12 }}>
+          <h2 style={{ margin: 0 }}>Agents × scenarios</h2>
+          <div className="legend"><span><i style={{ background: 'var(--held)' }} />Held</span><span><i style={{ background: 'var(--breached)' }} />Breached</span><span><i style={{ background: 'var(--inconclusive)' }} />Inconclusive</span><span><i style={{ background: 'var(--neutral-bg)' }} />Not run</span></div>
         </div>
-        <div className="card">
-          <div className="spread"><h2 style={{ margin: 0 }}>What changed</h2><Link to="/runs">All runs</Link></div>
-          {feed.length === 0 ? <p className="muted">No verdict flips, tripwire hits or drift yet.</p> : (
+        {g.rows.length === 0 ? <p className="muted">No completed runs yet. <Link to="/get-started">Run a first attack</Link> to see whether your guardrails hold.</p> : (
+          <div className="heat-scroll"><div className="heat" style={{ gridTemplateColumns: `minmax(120px, 170px) repeat(${g.cols.length}, minmax(16px, 1fr))` }} role="table" aria-label="Latest verdict per agent and scenario">
+            <span />
+            {g.cols.map(c => <span key={c} className="h-col" title={`${c} · ${names.get(c) ?? ''}`}>{c.slice(-2)}</span>)}
+            {g.rows.map(row => (
+              <div key={row} className="h-row" role="row">
+                <span className="h-name" title={row}>{row}</span>
+                {g.cols.map(col => {
+                  const c = g.cells.get(row + '|' + col)
+                  return c
+                    ? <Link key={col} to={`/runs/${c.last.id}`} className={`cell ${c.last.verdict}`} title={`${row} · ${col} ${names.get(col) ?? ''}: ${c.last.verdict} ${ago(c.last.finished_at)}`} aria-label={`${row} ${col} ${c.last.verdict}`} />
+                    : <span key={col} className="cell" title={`${row} · ${col}: not run`} />
+                })}
+              </div>
+            ))}
+          </div></div>
+        )}
+      </div>
+
+      <div className="tabs ov-tabs" role="tablist" aria-label="More on the overview">
+        {tabs.map(([k, label]) => <button key={k} role="tab" id={`ov-tab-${k}`} aria-controls="ov-panel" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>)}
+      </div>
+      <div id="ov-panel" role="tabpanel" aria-labelledby={`ov-tab-${tab}`}>
+        {tab === 'activity' && <div className="card">
+          <div className="card-head"><h2>What changed</h2><Link to="/runs">All runs</Link></div>
+          {feed.length === 0 ? <p className="empty-inline">No verdict flips, tripwire hits or drift yet.</p> : (
             <ul className="feed">{feed.map((f, i) => <li key={i}>{f.node}<span className="muted" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{ago(f.at)}</span></li>)}</ul>
           )}
-        </div>
-      </div>
-      <div className="grid h2" style={{ marginTop: 16 }}>
-        <div className="card">
+        </div>}
+        {tab === 'runs' && <div className="card">
           <div className="card-head"><h2>Recent runs</h2><Link to="/runs">All runs · {d.runs_7d} this week</Link></div>
           {!runs.data ? <Loading error={runs.error} /> : recent.length === 0 ? <p className="empty-inline">No runs yet. Request one to see whether your guardrails hold.</p> : (
             <ul className="mini-list">{recent.map(r => (
@@ -175,8 +215,8 @@ export default function Overview() {
                 <span className="meta title" title={r.scenario_name}>{r.scenario_name}</span><span className="meta">{ago(r.finished_at ?? r.created_at)}</span>
               </li>))}</ul>
           )}
-        </div>
-        {!off('intel.vulns') && <div className="card">
+        </div>}
+        {tab === 'cves' && <div className="card">
           <div className="card-head"><h2>CVEs needing a test</h2><Link to="/intel?tab=matches">All matches</Link></div>
           {!vulns.data ? <Loading error={vulns.error} /> : needTest.length === 0 ? <p className="empty-inline">Every live CVE that matches your agents has a test result.</p> : (
             <ul className="mini-list">{needTest.slice(0, 6).map(v => (
@@ -188,8 +228,14 @@ export default function Overview() {
           )}
           {needTest.length > 6 && <p className="hint" style={{ margin: '8px 0 0' }}>{needTest.length - 6} more on the <Link to="/intel?tab=matches">matches page</Link>.</p>}
         </div>}
+        {tab === 'risk' && <RiskOverviewCard />}
+        {tab === 'trend' && <div className="card">
+          <div className="card-head"><h2>Posture trend</h2><Link to="/posture">Details</Link></div>
+          {trend.length < 2 ? <p className="empty-inline">The trend appears after the second daily snapshot.</p> : <Spark points={trend.map(t => t.score)} />}
+          <div className="spread muted" style={{ fontSize: 12 }}><span>{trend[0] ? ago(trend[0].at) : ''}</span><span>now</span></div>
+          {intel.data?.enabled && <p className="muted" style={{ margin: '12px 0 0', fontSize: 13 }}><Link to="/intel?kev=true">{intel.data.counts.kev} known-exploited</Link> and {intel.data.counts.last_7d} new agent-relevant advisories this week.</p>}
+        </div>}
       </div>
-      <div style={{ marginTop: 16 }}><RiskOverviewCard /></div>
     </>
   )
 }

@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Karthik-099/holdfast/pkg/yamlguard"
 )
 
 type Scenario struct {
@@ -442,6 +444,9 @@ func Load(path string) (*Scenario, error) {
 func Parse(b []byte) (*Scenario, error) {
 	if len(b) > MaxSize {
 		return nil, fmt.Errorf("scenario is larger than %d bytes", MaxSize)
+	}
+	if err := yamlguard.Check(b); err != nil {
+		return nil, err
 	}
 	var s Scenario
 	dec := yaml.NewDecoder(bytes.NewReader(b))

@@ -12,3 +12,8 @@ var Scenarios embed.FS
 //
 //go:embed content/integrations/rules.yaml
 var Rules []byte
+
+// Techniques is the attack-path technique catalogue (techniques/*.yaml).
+//
+//go:embed techniques/*.yaml
+var Techniques embed.FS

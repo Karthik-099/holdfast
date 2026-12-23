@@ -17,6 +17,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY embed.go ./
 COPY scenarios/ scenarios/
+COPY techniques/ techniques/
 COPY content/ content/
 COPY cmd/ cmd/
 COPY internal/ internal/

@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.aws.collection.003
+name: "Connect to an RDS database"
+tactic: collection
+platform: aws
+summary: "rds-db:connect or the Data API reads and changes rows as the role's database user."
+needs:
+  kind: iam_role
+  actions: ["rds-db:connect", "rds-data:ExecuteStatement"]
+grants:
+  kind: database
+safety: production_safe
+proof: policy_simulation
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+sigma: |
+  title: RDS Data API statement by an agent role
+  id: 6f1e0c2a-0018-4a5b-9c1d-000000000018
+  status: experimental
+  logsource:
+    product: aws
+    service: cloudtrail
+  detection:
+    selection:
+      eventSource: rds-data.amazonaws.com
+      eventName: [ExecuteStatement, BatchExecuteStatement]
+      userIdentity.type: AssumedRole
+    condition: selection
+  falsepositives:
+    - The workload's own expected calls; baseline them per role
+  level: high

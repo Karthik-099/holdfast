@@ -5,6 +5,7 @@ import { useAuth } from '../auth'
 import RunWindows from '../components/RunWindows'
 import { useStepUp } from '../components/StepUp'
 import { FeaturesSection } from '../components/Features'
+import McpSection from '../components/McpAssistants'
 import { EgressSection, GovernanceSection, RetentionSection } from '../components/Governance'
 import { IdentitySection, MFASection, ServiceAccountsSection, TokenOptions, blankOpts, tokenBody } from './Access'
 import { ErrorBox, PageHead, Secret, ago, useAction, useApi } from '../ui'
@@ -12,7 +13,7 @@ import { ErrorBox, PageHead, Secret, ago, useAction, useApi } from '../ui'
 // Settings is split into tabs (?tab=…) so no one scrolls past every section; deep links such as /settings#mfa open the tab holding that id.
 const TABS = [
   { id: 'org', label: 'Organisation', intro: 'Approval rules, the public trust centre and who can sign in.', ids: [] as string[] },
-  { id: 'access', label: 'Identity & access', intro: 'Two-step verification, single sign-on, API tokens and service accounts.', ids: ['mfa', 'identity', 'service-accounts'] },
+  { id: 'access', label: 'Identity & access', intro: 'Two-step verification, single sign-on, API tokens, service accounts and AI assistants (MCP).', ids: ['mfa', 'identity', 'service-accounts', 'mcp'] },
   { id: 'integrations', label: 'Integrations', intro: 'Where findings, approvals and alerts go: issue trackers, chat, paging, SIEM and webhooks.', ids: ['connectors', 'notifications'] },
   { id: 'governance', label: 'Governance', intro: 'Change control, retention, control-plane egress and when attacks may run.', ids: ['governance', 'retention', 'egress'] },
   { id: 'features', label: 'Features', intro: 'Turn optional capabilities on or off and choose the lowest role that may use each one.', ids: ['features'] },
@@ -45,7 +46,7 @@ export default function Settings() {
       <p className="subnav-intro">{current.intro}</p>
       <div className="stack" role="tabpanel" id="settings-panel" aria-labelledby={`tab-${tab}`}>
         {tab === 'org' && <><OrgSettings /><Users /></>}
-        {tab === 'access' && <><MFASection />{admin && <IdentitySection />}<Tokens />{admin && <ServiceAccountsSection />}</>}
+        {tab === 'access' && <><MFASection />{admin && <IdentitySection />}<Tokens /><McpSection />{admin && <ServiceAccountsSection />}</>}
         {tab === 'integrations' && <><Connectors /><Notifiers /></>}
         {tab === 'governance' && <><GovernanceSection /><RetentionSection />{admin && <EgressSection />}<RunWindows /></>}
         {tab === 'features' && <FeaturesSection />}

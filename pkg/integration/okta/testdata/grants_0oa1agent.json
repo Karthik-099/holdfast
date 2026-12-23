@@ -1,0 +1,3 @@
+[{"scopeId":"okta.users.read","status":"ACTIVE","issuer":"https://example.okta.com"},
+ {"scopeId":"okta.groups.manage","status":"ACTIVE","issuer":"https://example.okta.com"},
+ {"scopeId":"okta.apps.manage","status":"REVOKED","issuer":"https://example.okta.com"}]

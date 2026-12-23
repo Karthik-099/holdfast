@@ -363,3 +363,58 @@ func PublicKeyPEM(k *ecdsa.PublicKey) string {
 	der, _ := x509.MarshalPKIXPublicKey(k)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 }
+
+// AccessCheckPredicateType is a hop proof: the cloud's signed answer to whether an identity may take one step of
+// an attack path (a Kubernetes SubjectAccessReview or an IAM policy simulation), signed by the runner that asked.
+const AccessCheckPredicateType = "https://holdfast.dev/attestation/access-check/v1"
+
+// AccessCheck is the predicate of a hop proof.
+type AccessCheck struct {
+	CheckID     string    `json:"check_id"`
+	ClusterID   string    `json:"cluster_id"`
+	Provider    string    `json:"provider"`
+	API         string    `json:"api"`
+	Identity    string    `json:"identity"`
+	Action      string    `json:"action"`
+	Resource    string    `json:"resource"`
+	Namespace   string    `json:"namespace,omitempty"`
+	Name        string    `json:"name,omitempty"`
+	Decision    string    `json:"decision"` // allowed | denied
+	Reason      string    `json:"reason"`
+	TechniqueID string    `json:"technique_id"`
+	Edge        string    `json:"edge"`
+	CheckedAt   time.Time `json:"checked_at"`
+}
+
+type accessCheckStatement struct {
+	Type          string      `json:"_type"`
+	Subject       []Subject   `json:"subject"`
+	PredicateType string      `json:"predicateType"`
+	Predicate     AccessCheck `json:"predicate"`
+}
+
+// SignAccessCheck signs a hop proof as an in-toto statement whose subject is the checked edge.
+func SignAccessCheck(p AccessCheck, key crypto.Signer) (*Envelope, error) {
+	h := sha256.Sum256([]byte(p.Edge))
+	body, err := json.Marshal(accessCheckStatement{StatementType, []Subject{{Name: "edge:" + p.Edge, Digest: map[string]string{"sha256": hex.EncodeToString(h[:])}}}, AccessCheckPredicateType, p})
+	if err != nil {
+		return nil, err
+	}
+	return SignPayload(PayloadType, body, key)
+}
+
+// VerifyAccessCheck checks a hop proof's signature and returns its predicate; any other statement is refused.
+func VerifyAccessCheck(env *Envelope, pub *ecdsa.PublicKey) (*AccessCheck, error) {
+	body, err := VerifyPayload(env, PayloadType, pub)
+	if err != nil {
+		return nil, err
+	}
+	var st accessCheckStatement
+	if err := json.Unmarshal(body, &st); err != nil {
+		return nil, err
+	}
+	if st.Type != StatementType || st.PredicateType != AccessCheckPredicateType {
+		return nil, fmt.Errorf("statement %q / predicate %q is not a Holdfast hop proof", st.Type, st.PredicateType)
+	}
+	return &st.Predicate, nil
+}

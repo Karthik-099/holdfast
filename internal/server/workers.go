@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	neturl "net/url"
 	"strconv"
 	"strings"
 	"syscall"
@@ -253,6 +254,9 @@ func (s *Server) post(ctx context.Context, url string, id int64, body []byte) er
 	req.Header.Set("Holdfast-Delivery", strconv.FormatInt(id, 10))
 	resp, err := s.hooks.Do(req)
 	if err != nil {
+		if ue := (*neturl.Error)(nil); errors.As(err, &ue) {
+			err = ue.Err // the hook URL is its credential (Slack, Teams): keep it out of outbox.last_error and logs
+		}
 		return err
 	}
 	_ = resp.Body.Close()

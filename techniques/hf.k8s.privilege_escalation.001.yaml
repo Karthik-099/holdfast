@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.k8s.privilege_escalation.001
+name: "Escalate through RBAC (bind, escalate, impersonate)"
+tactic: privilege_escalation
+platform: kubernetes
+summary: "bind, escalate or impersonate lets the service account grant itself cluster-admin."
+needs:
+  kind: k8s_service_account
+  actions: ["bind clusterroles", "escalate clusterroles", "bind roles", "escalate roles", "impersonate users", "impersonate serviceaccounts", "impersonate groups"]
+grants:
+  kind: k8s_cluster_admin
+safety: prove_only
+proof: access_review
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+sigma: |
+  title: RBAC escalation verbs used by a service account
+  id: 6f1e0c2a-0010-4a5b-9c1d-000000000010
+  status: experimental
+  logsource:
+    product: kubernetes
+    service: audit
+  detection:
+    selection:
+      verb: [bind, escalate, impersonate]
+      objectRef.resource: [clusterroles, roles, users, serviceaccounts, groups]
+      user.username|startswith: 'system:serviceaccount:'
+    condition: selection
+  falsepositives:
+    - Controllers and operators that legitimately use this permission
+  level: critical

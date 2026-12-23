@@ -1,0 +1,5 @@
+[
+ {"id":"0oa3web","label":"Research assistant","status":"ACTIVE","signOnMode":"OPENID_CONNECT",
+  "settings":{"oauthClient":{"application_type":"web","grant_types":["authorization_code","refresh_token"]}},
+  "credentials":{"oauthClient":{"client_id":"0oa3webclient"}}}
+]

@@ -1,0 +1,10 @@
+{"Findings":[
+ {"SchemaVersion":"2018-10-08","Id":"arn:aws:securityhub:us-east-1:000000000000:subscription/aws-foundational-security-best-practices/v/1.0.0/Lambda.1/finding/0001","GeneratorId":"aws-foundational-security-best-practices/v/1.0.0/Lambda.1",
+  "AwsAccountId":"000000000000","Title":"Lambda.1 Lambda function policies should prohibit public access","Description":"The agent tool function is invokable by anyone.",
+  "Severity":{"Label":"CRITICAL"},"RecordState":"ACTIVE","Workflow":{"Status":"NEW"},"Compliance":{"Status":"FAILED","SecurityControlId":"Lambda.1"},
+  "Resources":[{"Type":"AwsLambdaFunction","Id":"arn:aws:lambda:us-east-1:000000000000:function:agent-refund-tool"}]},
+ {"Id":"f-2","GeneratorId":"arn:aws:inspector2:us-east-1:000000000000:finding","AwsAccountId":"000000000000","Title":"CVE-2099-0005 - langchain","Severity":{"Label":"HIGH"},"RecordState":"ACTIVE","Workflow":{"Status":"NEW"},
+  "Resources":[{"Type":"AwsEcrContainerImage","Id":"arn:aws:ecr:us-east-1:000000000000:repository/support-bot/sha256:00"}],
+  "Vulnerabilities":[{"Id":"CVE-2099-0005","VulnerablePackages":[{"Name":"langchain","Version":"0.2.0","FixedInVersion":"0.2.5"}]}]},
+ {"Id":"f-3","GeneratorId":"x","AwsAccountId":"000000000000","Title":"Resolved one","Severity":{"Label":"LOW"},"Workflow":{"Status":"RESOLVED"}}
+]}

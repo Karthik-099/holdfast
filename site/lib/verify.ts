@@ -5,6 +5,7 @@
 export const StatementType = 'https://in-toto.io/Statement/v1'
 export const PredicateType = 'https://holdfast.dev/attestation/attack-run/v1'
 export const PayloadType = 'application/vnd.in-toto+json'
+export const HopPredicateType = 'https://holdfast.dev/attestation/access-check/v1'
 export const PackPayloadType = 'application/vnd.holdfast.evidence-pack+json'
 export const ManifestType = 'holdfast.dev/evidence-pack/v1'
 
@@ -25,10 +26,16 @@ export type Statement = {
     usage?: { wall_seconds?: number; tokens?: number; tokens_reported?: boolean; exceeded?: string }
   }
 }
+// A hop proof: the runner's signed answer to a read-only access check on one attack-path step.
+export type HopPredicate = {
+  check_id?: string; cluster_id?: string; provider?: string; api?: string; identity?: string; action?: string; resource?: string
+  namespace?: string; decision?: string; reason?: string; technique_id?: string; edge?: string; checked_at?: string
+}
 export type Manifest = { _type: string; org: string; framework: string; from: string; to: string; team?: string; generated: string; files: { path: string; sha256: string; size: number }[] }
 
 export type Result =
   | { kind: 'attestation'; keyId: string; sigKeyId?: string; statement: Statement }
+  | { kind: 'hop'; keyId: string; sigKeyId?: string; predicate: HopPredicate; subject: string }
   | { kind: 'pack'; keyId: string; embeddedKey: boolean; manifest: Manifest }
   | { kind: 'manifest-only'; keyId: string; manifest: Manifest }
 
@@ -118,8 +125,10 @@ export async function verifyAttestation(text: string, pem: string): Promise<Resu
   }
   const { body, sigKeyId } = await verifyEnvelope(env, PayloadType, key)
   const st = parseJSON<Statement>(body, 'The signed statement')
+  if (st._type === StatementType && st.predicateType === HopPredicateType && st.predicate)
+    return { kind: 'hop', keyId, sigKeyId, predicate: st.predicate as HopPredicate, subject: (st.subject ?? []).map(x => x.name).join(', ') }
   // a valid signature over some other statement is refused, as evidence.Verify does
-  if (st._type !== StatementType || st.predicateType !== PredicateType || !st.predicate) fail(`Statement "${st._type}" / predicate "${st.predicateType}" is not a Holdfast attack run.`)
+  if (st._type !== StatementType || st.predicateType !== PredicateType || !st.predicate) fail(`Statement "${st._type}" / predicate "${st.predicateType}" is not a Holdfast attack run or hop proof.`)
   return { kind: 'attestation', keyId, sigKeyId, statement: st }
 }
 

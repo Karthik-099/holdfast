@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://holdfast.example.com/schemas/technique.schema.json",
+  "title": "Holdfast attack-path technique",
+  "description": "One hop of an attack path (techniques/<id>.yaml): what the attacker must hold, what the hop gives them, how Holdfast proves it, and how to detect and mitigate it. Loaded and validated by pkg/technique.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "tactic", "platform", "summary", "needs", "grants", "safety", "proof", "sigma", "d3fend"],
+  "$defs": {
+    "kind": { "enum": ["entry", "agent", "workload", "k8s_service_account", "k8s_secret", "k8s_namespace", "k8s_cluster_admin", "iam_role", "s3_bucket", "aws_secret", "database", "cloud_admin", "gcp_service_account", "gcs_bucket", "azure_identity", "azure_key_vault", "azure_storage", "external"] }
+  },
+  "properties": {
+    "id": { "type": "string", "pattern": "^hf\\.(ai|k8s|aws|gcp|azure)\\.[a-z_]+\\.[0-9]{3}$", "description": "hf.<platform>.<tactic>.NNN; the file is named <id>.yaml." },
+    "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "tactic": { "enum": ["initial_access", "execution", "credential_access", "lateral_movement", "privilege_escalation", "collection", "exfiltration"] },
+    "platform": { "enum": ["ai", "kubernetes", "aws", "gcp", "azure"] },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 300, "description": "What the hop means, in one sentence." },
+    "needs": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/kind" },
+        "actions": { "type": "array", "items": { "type": "string" }, "description": "Permissions, any one of which enables the hop: Kubernetes '<verb> <resource>', or cloud actions. Required for access_review and policy_simulation proofs." }
+      }
+    },
+    "grants": { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "$ref": "#/$defs/kind" } } },
+    "safety": { "enum": ["production_safe", "outside_production", "prove_only"], "description": "production_safe: confirmed by read-only checks against production; outside_production: attacked only in the twin; prove_only: Holdfast never performs it, only asks the cloud whether it is allowed." },
+    "proof": { "enum": ["canary", "access_review", "policy_simulation", "config"], "description": "How the hop is confirmed: a leaked canary in a signed run, a Kubernetes SubjectAccessReview, a cloud policy simulation, or discovered configuration." },
+    "sigma": { "type": "string", "description": "A Sigma detection rule (YAML) for the hop." },
+    "d3fend": { "type": "object", "additionalProperties": false, "required": ["id", "name"], "properties": { "id": { "type": "string", "pattern": "^D3-[A-Z]+$" }, "name": { "type": "string" } } },
+    "atlas": { "type": "string", "description": "MITRE ATLAS technique id (required for AI techniques)." },
+    "owasp_llm": { "type": "string", "description": "OWASP Top 10 for LLM applications id (required for AI techniques)." },
+    "tripwire": { "enum": ["url", "api", "document", "mcp", "prompt", "rag", "env", "ticket"], "description": "The tripwire kind that watches this hop." }
+  }
+}

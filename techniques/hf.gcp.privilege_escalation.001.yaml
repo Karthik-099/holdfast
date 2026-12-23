@@ -1,0 +1,30 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.gcp.privilege_escalation.001
+name: "Impersonate another service account"
+tactic: privilege_escalation
+platform: gcp
+summary: "getAccessToken or actAs on another service account takes on its roles."
+needs:
+  kind: gcp_service_account
+  actions: ["iam.serviceAccounts.getAccessToken", "iam.serviceAccounts.actAs"]
+grants:
+  kind: gcp_service_account
+safety: prove_only
+proof: policy_simulation
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+sigma: |
+  title: Service account impersonation
+  id: 6f1e0c2a-001c-4a5b-9c1d-00000000001c
+  status: experimental
+  logsource:
+    product: gcp
+    service: gcp.audit
+  detection:
+    selection:
+      data.protoPayload.methodName: 'GenerateAccessToken'
+    condition: selection
+  falsepositives:
+    - Expected access by the service account's own workload
+  level: high

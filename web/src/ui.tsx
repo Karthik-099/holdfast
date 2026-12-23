@@ -99,12 +99,26 @@ export function ErrorBox({ error }: { error: string | null }) {
   return error ? <div className="alert error" role="alert">{error}</div> : null
 }
 
-export function Loading({ error }: { error?: string | null }) {
-  return error ? <ErrorBox error={error} /> : <div className="state" role="status"><span className="spinner" aria-hidden="true" />Loading…</div>
+// Loading shows a skeleton shaped like a list, so the page does not jump when the data arrives.
+export function Loading({ error, rows = 3 }: { error?: string | null; rows?: number }) {
+  if (error) return <ErrorBox error={error} />
+  return (
+    <div className="skeleton" role="status" aria-live="polite">
+      <span className="sr-only">Loading…</span>
+      {Array.from({ length: rows }, (_, i) => <span key={i} className="sk-line" aria-hidden="true" />)}
+    </div>
+  )
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <div className="card empty">{children}</div>
+// Empty says what is missing and, with `action`, the one next step.
+export function Empty({ title, action, children }: { title?: string; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="card empty">
+      {title && <h2>{title}</h2>}
+      {children}
+      {action && <div className="empty-action">{action}</div>}
+    </div>
+  )
 }
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -209,11 +223,10 @@ export function useSort<T>(rows: T[] | null | undefined, keys: Record<string, (r
   )
   return { sorted, Th }
 }
-
-// useTheme follows the system until the user picks light or dark; the choice is remembered on this device.
+// useTheme starts light; the top-bar button switches to dark and the choice is remembered on this device.
 export function useTheme() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    (localStorage.getItem('hf-theme') as 'light' | 'dark' | null) ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+    (localStorage.getItem('hf-theme') as 'light' | 'dark' | null) ?? 'light')
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
   const toggle = () => setTheme(t => { const n = t === 'dark' ? 'light' : 'dark'; localStorage.setItem('hf-theme', n); return n })
   return { theme, toggle }

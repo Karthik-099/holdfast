@@ -42,9 +42,13 @@ jobs:
           install-mode: goinstall # built with this repo's Go, so it accepts the go.mod version
 
   test:
-    name: Go test (race, PostgreSQL, coverage)
+    name: Go test ${{ matrix.shard }} (race, PostgreSQL, coverage)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [server, rest] # internal/server is the slow package: run it beside everything else
     services:
       postgres:
         image: postgres:17-alpine
@@ -73,15 +77,22 @@ jobs:
             -c "CREATE ROLE hf_app LOGIN PASSWORD 'hf_app'" -c "CREATE DATABASE holdfast_test OWNER hf_app"
       - run: go vet ./...
       - name: go test
-        run: go test -race -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
-      - name: Coverage summary
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          total=$(go tool cover -func=coverage.out | awk '/^total:/ {print $3}')
-          echo "### Go coverage: ${total}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SHARD" = server ]; then pkgs=./internal/server/...; else pkgs=$(go list ./... | grep -v '/internal/server'); fi
+          # shellcheck disable=SC2086 # word splitting of the package list is intended
+          go test -race -count=1 -covermode=atomic -coverpkg=./... -coverprofile="coverage-$SHARD.out" $pkgs
+      - name: Coverage summary
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          total=$(go tool cover -func="coverage-$SHARD.out" | awk '/^total:/ {print $3}')
+          echo "### Go coverage ($SHARD shard): ${total}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage
-          path: coverage.out
+          name: coverage-${{ matrix.shard }}
+          path: coverage-${{ matrix.shard }}.out
           retention-days: 7
 
   web:
@@ -309,7 +320,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coverage
+          pattern: coverage-*
+          merge-multiple: true
       - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

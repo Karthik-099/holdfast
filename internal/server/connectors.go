@@ -382,6 +382,24 @@ func (s *Server) unsealConnector(id string, plain map[string]string, blob []byte
 // urlKeys are the settings that choose where a connector sends its credentials.
 var urlKeys = []string{"site_url", "api_url", "url", "endpoint"}
 
+// secretsReentered refuses an update that points stored credentials at a new destination (any url, endpoint, host
+// or server setting) without re-entering them, so a hijacked admin session cannot ship them to its own host.
+func secretsReentered(cur, in map[string]string, secretKeys []string) error {
+	for key, v := range in {
+		k := strings.ToLower(key)
+		dest := strings.Contains(k, "url") || strings.Contains(k, "endpoint") || strings.Contains(k, "host") || k == "server"
+		if !dest || v == cur[key] || slices.Contains(secretKeys, key) {
+			continue
+		}
+		for _, sk := range secretKeys {
+			if cur[sk] != "" && in[sk] == "" {
+				return errf(http.StatusBadRequest, "changing %s requires re-entering the secret settings (%s)", key, strings.Join(secretKeys, ", "))
+			}
+		}
+	}
+	return nil
+}
+
 var validSev = []string{"critical", "high", "medium", "low"}
 
 func (s *Server) createConnector(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -718,6 +736,9 @@ func (s *Server) deliverOne(ctx context.Context, tx pgx.Tx, c *loadedConnector, 
 		}
 		return s.deliverSlack(ctx, tx, c, ev)
 	case "notify":
+		if c.Kind == "google_chat" || c.Kind == "discord" {
+			return s.sendChat(ctx, c, ev)
+		}
 		return s.sendEmail(ctx, c, ev)
 	}
 	return nil

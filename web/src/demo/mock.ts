@@ -16,6 +16,7 @@ import { agentExposure } from './exposure'
 import { handleDrift } from './drift'
 import { handleExports } from './exports'
 import { withConditions } from './conditions'
+import { handlePaths } from './paths'
 import { ApiError, type Agent, type BlastRadius, type Grant, type Remediation, type Run, type Schedule, type Tripwire } from '../api'
 
 type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -215,6 +216,8 @@ export async function handle(method: string, full: string, body: Db = {}): Promi
   if (seg[0] === 'connectors') return handleConnectors(method, seg, body)
   if (seg[0] === 'features') return handleFeatures(method, seg, body)
   if (seg[0] === 'canaries') return handleCanaries(method, seg, body, db)
+  const ap = handlePaths(method, seg, q, body, db)
+  if (ap !== undefined) return ap
   const dr = handleDrift(method, seg, q, body, db, name => DEMO_GRANTS[name] ?? [])
   if (dr !== undefined) return dr
   const ks = handleKillSwitch(method, seg, q, body, db)

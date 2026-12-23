@@ -1,0 +1,6 @@
+[
+ {"id":"0oa1agent","label":"Support agent","status":"ACTIVE","signOnMode":"OPENID_CONNECT",
+  "settings":{"oauthClient":{"application_type":"service","grant_types":["client_credentials"]}},
+  "credentials":{"oauthClient":{"client_id":"0oa1agentclient"}}},
+ {"id":"0oa2saml","label":"Payroll (SAML)","status":"ACTIVE","signOnMode":"SAML_2_0"}
+]

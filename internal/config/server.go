@@ -402,6 +402,8 @@ var validSeverity = map[string]bool{"critical": true, "high": true, "medium": tr
 
 var validRoles = map[string]bool{"admin": true, "approver": true, "operator": true, "viewer": true, "auditor": true}
 
+const composeDemoKey = "bG9jYWwtY29tcG9zZS1vbmx5LWRvLW5vdC1yZXVzZSE=" // gitleaks:allow (public local-only demo key)
+
 func (c *Server) Validate() error {
 	var errs []error
 	req := func(cond bool, format string, a ...any) {
@@ -465,6 +467,11 @@ func (c *Server) Validate() error {
 		req(c.Intel.GHSA.MaxPages >= 1 && c.Intel.GHSA.MaxPages <= 100, "intel.ghsa.max_pages must be 1-100")
 	}
 	req(c.Content.ScenarioDir != "", "content.scenario_dir is required")
+	if u, err := url.Parse(c.HTTP.PublicURL); err == nil && u.Hostname() != "" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
+		// deploy/compose ships these for a laptop; anyone who read the repository knows them
+		req(c.Secrets.EncryptionKey != composeDemoKey && c.Bootstrap.AdminPassword != "change-me-please" && c.Bootstrap.EnrollToken != "hfe_compose_local_only",
+			"http.public_url %s is not localhost, but the encryption key, admin password or enroll token is the docker-compose demo default: set real values in deploy/compose/.env", c.HTTP.PublicURL)
+	}
 	if k := c.Secrets.EncryptionKey; k != "" {
 		b, err := base64.StdEncoding.DecodeString(k)
 		req(err == nil && len(b) == 32, "secrets.encryption_key must be 32 bytes, base64 (openssl rand -base64 32)")

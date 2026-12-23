@@ -270,6 +270,12 @@ const TOOLS: { id: ScanTool; label: string; accept: string; hint: string }[] = [
   { id: 'trivy', label: 'Trivy', accept: '.json', hint: 'trivy image --format json IMAGE; packages join your AI inventory' },
   { id: 'grype', label: 'Grype', accept: '.json', hint: 'grype IMAGE -o json; packages join your AI inventory' },
   { id: 'sarif', label: 'SARIF', accept: '.sarif,.json', hint: 'ZAP SARIF, Semgrep, CodeQL or any SARIF 2.1.0 file' },
+  { id: 'prowler', label: 'Prowler', accept: '.json', hint: 'prowler aws --output-formats json-ocsf; only FAIL results are imported' },
+  { id: 'kubescape', label: 'Kubescape', accept: '.json', hint: 'kubescape scan --format json --output results.json' },
+  { id: 'checkov', label: 'Checkov', accept: '.json', hint: 'checkov -d . -o json --repo-id org/repo' },
+  { id: 'asff', label: 'AWS Security Hub (ASFF)', accept: '.json', hint: 'aws securityhub get-findings --output json' },
+  { id: 'snyk', label: 'Snyk', accept: '.json', hint: 'snyk test --json (or --all-projects --json)' },
+  { id: 'wiz', label: 'Wiz', accept: '.json', hint: 'JSON of an issues or vulnerabilityFindings API query: {"data":{"issues":{"nodes":[...]}}}' },
 ]
 
 export default function Imports() {

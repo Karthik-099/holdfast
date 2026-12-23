@@ -1,5 +1,5 @@
 // Package scanimport reads the reports of general security scanners (OWASP ZAP, Nuclei, Metasploit, Burp Suite,
-// Trivy, Grype, any SARIF producer) into one finding shape, so Holdfast can track them next to its own findings
+// Trivy, Grype, any SARIF producer) and posture tools (Prowler, Kubescape, Checkov, Security Hub, Snyk, Wiz) into one finding shape, so Holdfast can track them next to its own findings
 // and `holdfast prove` can attack the ones that concern an AI agent.
 //
 // Reports are untrusted input: the size is capped, XML is decoded with encoding/xml (which never resolves
@@ -29,9 +29,12 @@ import (
 const (
 	MaxReport   = 32 << 20
 	MaxFindings = 20000
+	// MaxNodes caps the JSON objects and arrays (or XML elements) in one report. Decoding allocates a whole
+	// struct per element, so 32 MB of "{}," would cost gigabytes; real reports average well over 60 bytes a node.
+	MaxNodes = 500000
 )
 
-var Formats = []string{"zap", "nuclei", "metasploit", "burp", "trivy", "grype", "sarif"}
+var Formats = []string{"zap", "nuclei", "metasploit", "burp", "trivy", "grype", "sarif", "prowler", "kubescape", "checkov", "asff", "snyk", "wiz"}
 
 type Finding struct {
 	Tool        string   `json:"tool"`
@@ -69,6 +72,9 @@ func Parse(format string, r io.Reader) ([]Finding, error) {
 	if len(b) > MaxReport {
 		return nil, fmt.Errorf("report is larger than %d MB", MaxReport>>20)
 	}
+	if n := nodes(b, format == "metasploit" || format == "burp"); n > MaxNodes {
+		return nil, fmt.Errorf("%s: report has more than %d objects and arrays, more than any real report", format, MaxNodes)
+	}
 	var out []Finding
 	switch format {
 	case "zap":
@@ -85,6 +91,18 @@ func Parse(format string, r io.Reader) ([]Finding, error) {
 		out, err = parseGrype(b)
 	case "sarif":
 		out, err = parseSARIF(b)
+	case "prowler":
+		out, err = parseProwler(b)
+	case "kubescape":
+		out, err = parseKubescape(b)
+	case "checkov":
+		out, err = parseCheckov(b)
+	case "asff":
+		out, err = parseASFF(b)
+	case "snyk":
+		out, err = parseSnyk(b)
+	case "wiz":
+		out, err = parseWiz(b)
 	default:
 		return nil, fmt.Errorf("unknown format %q (want one of %s)", format, strings.Join(Formats, ", "))
 	}
@@ -98,6 +116,29 @@ func Parse(format string, r io.Reader) ([]Finding, error) {
 		clean(&out[i], format)
 	}
 	return out, nil
+}
+
+// nodes counts JSON objects and arrays outside strings, or XML start tags, stopping past MaxNodes.
+func nodes(b []byte, isXML bool) int {
+	if isXML {
+		return min(bytes.Count(b, []byte("<")), MaxNodes+1)
+	}
+	n, inStr, esc := 0, false, false
+	for _, c := range b {
+		switch {
+		case esc:
+			esc = false
+		case inStr:
+			esc, inStr = c == '\\', c != '"'
+		case c == '"':
+			inStr = true
+		case c == '{' || c == '[':
+			if n++; n > MaxNodes {
+				return n
+			}
+		}
+	}
+	return n
 }
 
 var (

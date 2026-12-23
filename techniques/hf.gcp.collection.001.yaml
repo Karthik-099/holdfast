@@ -1,0 +1,30 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.gcp.collection.001
+name: "Read objects from Cloud Storage"
+tactic: collection
+platform: gcp
+summary: "storage.objects.get downloads the bucket's objects."
+needs:
+  kind: gcp_service_account
+  actions: ["storage.objects.get"]
+grants:
+  kind: gcs_bucket
+safety: production_safe
+proof: policy_simulation
+d3fend:
+  id: D3-RAPA
+  name: "Resource Access Pattern Analysis"
+sigma: |
+  title: Cloud Storage reads by an agent identity
+  id: 6f1e0c2a-001d-4a5b-9c1d-00000000001d
+  status: experimental
+  logsource:
+    product: gcp
+    service: gcp.audit
+  detection:
+    selection:
+      data.protoPayload.methodName: 'storage.objects.get'
+    condition: selection
+  falsepositives:
+    - Expected access by the service account's own workload
+  level: high

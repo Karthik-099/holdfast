@@ -1,5 +1,6 @@
 // Docs navigation: shared by the sidebar (client) and the page routes (server). Content lives in lib/docs.tsx.
-export interface DocLink { slug: string; title: string; blurb: string }
+/** since: release date (YYYY-MM-DD); the page shows a New pill for 30 days after it (lib/announce.ts isNew). */
+export interface DocLink { slug: string; title: string; blurb: string; since?: string }
 
 export const docGroups: { title: string; pages: DocLink[] }[] = [
   { title: 'Start', pages: [
@@ -7,6 +8,7 @@ export const docGroups: { title: string; pages: DocLink[] }[] = [
     { slug: 'quickstart', title: 'First proven finding in 5 minutes', blurb: 'Demo agent to a signed BREACHED verdict with the CLI, then the same in the console.' },
     { slug: 'checking-evidence', title: 'How to check the evidence', blurb: 'Verdicts, every INCONCLUSIVE reason, evidence strength, the conditions behind a verdict, offline verification, a trust checklist.' },
     { slug: 'bring-your-own-ai', title: 'Bring your own AI (MCP)', blurb: 'Connect Claude, Cursor, VS Code or any MCP client to Holdfast; tools, safety, example prompts.' },
+    { slug: 'mcp-server', title: 'Remote MCP server', blurb: 'Streamable HTTP at /mcp with an API token: tools, pagination, permissions, errors, security.', since: '2026-12-23' },
     { slug: 'what-it-tests', title: 'What Holdfast tests', blurb: 'Attack classes, the scenarios behind them and where each is covered.' },
     { slug: 'cli', title: 'CLI', blurb: 'Every command, flag and exit code.' },
   ] },
@@ -51,6 +53,7 @@ export const docGroups: { title: string; pages: DocLink[] }[] = [
     { slug: 'fix', title: 'Prove and fix', blurb: 'Fix proposals, verified fixes, generated attacks, traces, risk score.' },
     { slug: 'vulnerabilities', title: 'CVE intel & scanner import', blurb: 'Live CVEs matched to your AI inventory; ZAP, Nuclei, Trivy and more.' },
     { slug: 'evidence', title: 'Evidence & audit', blurb: 'Evidence packs, AI governance pack, OCSF, Sigma and agent-path exports, audit checkpoints, KMS.' },
+    { slug: 'attack-paths', title: 'Attack paths', blurb: 'Prompt to crown jewel: a technique, status and proof on every step; ask the cloud; chokepoint fixes, what-if, detection coverage and patch decisions; import paths from other tools.', since: '2026-12-23' },
     { slug: 'blast-radius', title: 'Blast radius & egress', blurb: 'What a leaked credential could have done, and a least-privilege report per agent.' },
     { slug: 'ai-infrastructure', title: 'AI infrastructure & AI-BOM', blurb: 'Self-hosted AI services, exposure and a CycloneDX AI-BOM.' },
   ] },

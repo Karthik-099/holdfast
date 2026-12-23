@@ -9,6 +9,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/canary"
 	"github.com/Karthik-099/holdfast/pkg/canary/stores"
 	"github.com/Karthik-099/holdfast/pkg/engine"
+	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
@@ -105,13 +106,14 @@ type Lease struct {
 // to the runner that owns the integration, over its authenticated channel.
 type Task struct {
 	ID       string             `json:"id"`
-	Kind     string             `json:"kind"` // test | discover | contain | restore
+	Kind     string             `json:"kind"` // test | discover | contain | restore | canary | check_access
 	Provider string             `json:"provider"`
 	Config   map[string]string  `json:"config"`
 	Rules    *integration.Rules `json:"rules"`
 	Attempt  int                `json:"attempt"`
 	Contain  *Containment       `json:"contain,omitempty"` // kind contain | restore
 	Canary   *CanaryOp          `json:"canary,omitempty"`  // kind canary
+	Check    *AccessCheck       `json:"check,omitempty"`   // kind check_access
 }
 
 type TaskResult struct {
@@ -120,6 +122,20 @@ type TaskResult struct {
 	Error   string                  `json:"error,omitempty"`
 	Contain *ContainResult          `json:"contain,omitempty"`
 	Canary  *stores.Result          `json:"canary,omitempty"`
+	Check   *evidence.Envelope      `json:"check,omitempty"` // kind check_access: the signed hop proof
+}
+
+// AccessCheck is the work of a check_access task: ask the cloud, read-only, whether one hop of an attack path is
+// allowed. The runner answers with a hop proof (evidence.SignAccessCheck) carrying these fields back.
+type AccessCheck struct {
+	ID          string `json:"id"`
+	Identity    string `json:"identity"`
+	Action      string `json:"action"`
+	Resource    string `json:"resource,omitempty"`
+	Namespace   string `json:"namespace,omitempty"`
+	Name        string `json:"name,omitempty"`
+	TechniqueID string `json:"technique_id"`
+	Edge        string `json:"edge"`
 }
 
 type ResultRequest struct {

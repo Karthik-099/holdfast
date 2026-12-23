@@ -288,6 +288,7 @@ func (p Provider) Discover(ctx context.Context, env integration.Env) ([]integrat
 				out[i].Attributes["permissions_error"] = "cannot read RBAC: " + err.Error()
 			}
 		}
+		cloudIdentities(ctx, c, out)
 	}
 	return inv.targets(out, policies), nil
 }

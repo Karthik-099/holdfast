@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { api, downloadText, type AgentExposure, type AttackPath, type Leg } from '../api'
-import { Empty, Loading, PageHead, ProviderLogo, VerdictBadge, ago, useApi } from '../ui'
+import { useMemo, useRef, useState } from 'react'
+import { Link, NavLink } from 'react-router-dom'
+import { api, downloadText, type AgentExposure, type AttackPath, type Leg, type PathSummary, type PathVerdict } from '../api'
+import { useAuth } from '../auth'
+import { Empty, ErrorBox, Loading, PageHead, ProviderLogo, VerdictBadge, ago, useAction, useApi } from '../ui'
 import ProvenPathChain from '../components/ProvenPath'
+import PathFixes from './PathFixes'
 import './feature.css'
 
 const LEGS: { key: Leg; title: string; hint: string }[] = [
@@ -11,8 +13,116 @@ const LEGS: { key: Leg; title: string; hint: string }[] = [
   { key: 'exfiltration', title: 'Exfiltration channel', hint: 'can send data out: HTTP, email, rendered images' },
 ]
 
-// AttackPaths ranks discovered agents by how many legs of the "lethal trifecta" they have; all three means one prompt injection away from a leak.
-export default function AttackPaths() {
+const VERDICT: Record<PathVerdict, { label: string; cls: string; help: string }> = {
+  EXPLOITABLE: { label: 'Exploitable', cls: 'BREACHED', help: 'The AI entry step is proven by a signed run and every other step is proven or confirmed by the cloud.' },
+  POTENTIALLY_EXPLOITABLE: { label: 'Potentially exploitable', cls: 'INCONCLUSIVE', help: 'At least one step is only possible: the permission is in a discovered policy but nothing has checked or proven it yet.' },
+  NOT_EXPLOITABLE: { label: 'Not exploitable', cls: 'HELD', help: 'A step is blocked: a run held, or the cloud said the permission is denied.' },
+}
+
+export function PathVerdictBadge({ v }: { v: PathVerdict }) {
+  const x = VERDICT[v]
+  return <span className={`badge dot ${x.cls}`} title={x.help}>{x.label}</span>
+}
+
+// AttackPaths: prompt-to-crown-jewel paths (default tab) and the inventory-only lethal-trifecta view.
+export default function AttackPaths({ tab = 'paths' }: { tab?: 'paths' | 'fixes' | 'trifecta' }) {
+  return (
+    <>
+      <PageHead title="Attack paths" sub="From where your AI agents are attacked to what an attacker reaches: every step named, checked and, where Holdfast attacked it, proven." />
+      <nav className="tabs fp-xp-tabs" aria-label="Attack path views">
+        <NavLink to="/attack-paths" end>Attack paths</NavLink>
+        <NavLink to="/attack-paths/fixes">Fixes</NavLink>
+        <NavLink to="/attack-paths/trifecta">Agent trifecta</NavLink>
+      </nav>
+      {tab === 'paths' ? <PathList /> : tab === 'fixes' ? <PathFixes /> : <Trifecta />}
+    </>
+  )
+}
+
+function PathList() {
+  const [verdict, setVerdict] = useState('')
+  const [agent, setAgent] = useState('')
+  const all = useApi(() => api.get<PathSummary[]>('/paths'))
+  const shown = useMemo(() => (all.data ?? []).filter(p => (!verdict || p.verdict === verdict) && (!agent || p.agent_name === agent)).sort((a, b) => b.score - a.score), [all.data, verdict, agent])
+  if (!all.data) return <Loading error={all.error} />
+  const agents = [...new Set(all.data.map(p => p.agent_name).filter(Boolean))].sort()
+  const count = (v: PathVerdict) => all.data!.filter(p => p.verdict === v).length
+  return (
+    <>
+      <div className="grid fp-xp-kpis" style={{ marginBottom: 16 }}>
+        {(Object.keys(VERDICT) as PathVerdict[]).map(v => (
+          <button key={v} className={`card fp-xp-kpi ${verdict === v ? 'on' : ''}`} aria-pressed={verdict === v} onClick={() => setVerdict(verdict === v ? '' : v)} title={VERDICT[v].help}>
+            <span className="muted" style={{ fontSize: 12 }}>{VERDICT[v].label}</span>
+            <strong style={{ fontSize: 30, color: `var(--${VERDICT[v].cls.toLowerCase()})` }}>{count(v)}</strong>
+          </button>
+        ))}
+      </div>
+      <div className="filters" style={{ alignItems: 'center' }}>
+        <select value={verdict} onChange={e => setVerdict(e.target.value)} aria-label="Filter by verdict">
+          <option value="">All verdicts</option>
+          {(Object.keys(VERDICT) as PathVerdict[]).map(v => <option key={v} value={v}>{VERDICT[v].label}</option>)}
+        </select>
+        <select value={agent} onChange={e => setAgent(e.target.value)} aria-label="Filter by agent">
+          <option value="">All agents</option>
+          {agents.map(a => <option key={a} value={a}>{a}</option>)}
+        </select>
+        <span className="muted" aria-live="polite">Showing {shown.length} of {all.data.length}</span>
+        <ImportPaths done={all.reload} />
+      </div>
+      {shown.length === 0 ? <Empty title={all.data.length ? 'No paths match these filters' : 'No attack paths yet'}>
+        {all.data.length ? <button className="linkish" onClick={() => { setVerdict(''); setAgent('') }}>Clear filters</button>
+          : <>Paths start where an agent is attacked. <Link to="/agents">Run a scenario against an agent</Link> and <Link to="/integrations">connect Kubernetes or a cloud</Link> so Holdfast can follow its identity to your data.</>}
+      </Empty> : (
+        <ol className="stack fp-xp-list" style={{ gap: 10 }} aria-label="Attack paths ranked by score">
+          {shown.map(p => (
+            <li key={p.id}>
+              <Link to={`/attack-paths/${encodeURIComponent(p.id)}`} className="card fp-xp-row">
+                <span className={`fp-xp-score ${VERDICT[p.verdict].cls}`} aria-label={`score ${p.score} of 100`}>{p.score}</span>
+                <span className="stack" style={{ gap: 4, minWidth: 0 }}>
+                  <span className="row" style={{ gap: 8 }}><PathVerdictBadge v={p.verdict} />{p.source !== 'holdfast' && <span className="badge" title="Imported from another tool and extended with Holdfast's AI steps">from {p.source}</span>}<span className="muted" style={{ fontSize: 12 }}>{p.agent_name}</span></span>
+                  <strong className="fp-xp-route">{p.entry} <span aria-hidden="true">→</span><span className="sr-only">to</span> {p.target}</strong>
+                  <span className="muted" style={{ fontSize: 12 }}>{p.steps} steps · {p.target_kind.replaceAll('_', ' ')} · {p.name}</span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  )
+}
+
+const MAX_IMPORT = 1 << 20
+
+// ImportPaths uploads another tool's paths (schemas/external-path-v1.schema.json) for Holdfast to link and extend.
+function ImportPaths({ done }: { done: () => void }) {
+  const { can } = useAuth()
+  const input = useRef<HTMLInputElement>(null)
+  const act = useAction()
+  const [msg, setMsg] = useState('')
+  if (!can('operator')) return null
+  const pick = (f: File | undefined) => act.run(async () => {
+    setMsg('')
+    if (!f) return
+    if (f.size > MAX_IMPORT) throw new Error('The file is larger than 1 MiB.')
+    let doc: unknown
+    try { doc = JSON.parse(await f.text()) } catch { throw new Error('The file is not valid JSON.') }
+    const r = await api.post<{ imported: number }>('/paths/import', doc)
+    setMsg(`Imported ${r.imported} path${r.imported === 1 ? '' : 's'}.`)
+    done()
+  }).finally(() => { if (input.current) input.current.value = '' })
+  return (
+    <span className="row" style={{ marginLeft: 'auto', gap: 8 }}>
+      <input ref={input} type="file" accept=".json,application/json" hidden onChange={e => pick(e.target.files?.[0])} aria-label="Attack paths file (external-path-v1 JSON)" />
+      <button onClick={() => input.current?.click()} disabled={act.busy} title="Upload attack paths from another tool as external-path-v1 JSON (at most 1 MiB)">{act.busy ? 'Importing…' : 'Import paths'}</button>
+      {msg && <span className="muted" role="status">{msg}</span>}
+      <ErrorBox error={act.error} />
+    </span>
+  )
+}
+
+// Trifecta ranks discovered agents by how many legs of the "lethal trifecta" they have; all three means one prompt injection away from a leak.
+function Trifecta() {
   const { data, error, reload } = useApi(() => api.get<AttackPath[]>('/attack-paths'))
   const exposure = useApi(() => api.get<AgentExposure[]>('/agent-exposure'))
   const proven = (exposure.data ?? []).filter(x => x.paths.length > 0)
@@ -54,12 +164,13 @@ export default function AttackPaths() {
 
   return (
     <>
-      <PageHead title="Attack paths" sub="Built from discovered inventory: every agent that combines untrusted input, private data and a way out. Complete paths are ranked first; prove each one with a live attack.">
+      <p className="sub" style={{ marginTop: 0 }}>Built from discovered inventory: every agent that combines untrusted input, private data and a way out. Complete paths are ranked first; prove each one with a live attack.</p>
+      <div className="row" style={{ marginBottom: 14 }}>
         <button onClick={refresh} disabled={refreshing} aria-label="Refresh attack path inventory">{refreshing ? 'Refreshing…' : 'Refresh'}</button>
         <button onClick={exportShown} disabled={shown.length === 0} title="Export the currently filtered paths">Export CSV ({shown.length})</button>
         <button onClick={() => downloadText('/export/agent-paths', `holdfast-agent-paths-${new Date().toISOString().slice(0, 10)}.json`, 'application/json').catch(() => undefined)}
           disabled={proven.length === 0} title="Proven agent attack paths as holdfast.agent-path/v1 JSON, with run ids and attestation digests, for CTEM and graph tools">Export paths (JSON)</button>
-      </PageHead>
+      </div>
       <div className="card hero-card" style={{ marginBottom: 18 }} data-tour="attack-paths">
         <div className="grid k4 fp-ap-kpis">
           <div style={{ paddingRight: 24 }}>

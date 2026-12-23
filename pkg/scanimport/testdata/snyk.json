@@ -1,0 +1,4 @@
+{"projectName":"support-bot","displayTargetFile":"requirements.txt","packageManager":"pip","vulnerabilities":[
+ {"id":"SNYK-PYTHON-LANGCHAIN-0000001","title":"Arbitrary Code Execution","severity":"critical","packageName":"langchain","version":"0.0.300","fixedIn":["0.0.312"],"description":"Prompt can reach <code>exec</code>.","identifiers":{"CVE":["CVE-2099-0006"],"CWE":["CWE-94"]},"from":["support-bot@1.0.0","langchain@0.0.300"]},
+ {"id":"SNYK-PYTHON-LANGCHAIN-0000001","title":"Arbitrary Code Execution","severity":"critical","packageName":"langchain","version":"0.0.300","fixedIn":["0.0.312"],"identifiers":{"CVE":["CVE-2099-0006"],"CWE":["CWE-94"]},"from":["support-bot@1.0.0","x@1","langchain@0.0.300"]}
+]}

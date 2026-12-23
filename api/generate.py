@@ -158,9 +158,10 @@ schemas = {
     }, desc="One fix for a breached finding, derived from the breaching run's evidence."),
     "Fix": obj({
         "id": S, "finding_id": S, "fix_key": S, "kind": S, "title": S, "spec": R("FixProposal"),
-        "status": {"type": "string", "enum": ["pending_approval", "applied", "rejected", "verifying", "verified", "failed", "not_verified"],
+        "status": {"type": "string", "enum": ["pending_approval", "applied", "awaiting_pipeline", "rejected", "verifying", "verified", "failed", "not_verified"],
                    "description": "verified: the rerun HELD with standard or strong evidence. failed: it still BREACHED (guard rules the fix added are rolled back). "
-                                  "not_verified: INCONCLUSIVE or weak/unknown evidence, never a pass. A guard fix queues its rerun when it takes effect."},
+                                  "not_verified: INCONCLUSIVE or weak/unknown evidence, never a pass. A guard fix queues its rerun when it takes effect. "
+                                  "awaiting_pipeline: an attack-path infra fix whose code the owner applies via their pipeline, then verifies."},
         "apply_ref": {"type": "object", "description": "What changed: guard_rule_ids, policy_id+version, egress_allow, or external."},
         "before_run_id": S, "verify_run_ids": SARR, "after_run_id": NS, "applied_by": S, "approved_by": NS, "created_at": DT, "updated_at": DT,
         "before_attestation": {"type": "string", "description": "Signed attestation of the breach."},
@@ -378,7 +379,8 @@ schemas = {
                              "findings": ARR(R("InventoryFinding"))}, ["kind", "name", "ref"]),
     "TaskResult": obj({"test": obj({"ok": B, "message": S, "details": {"type": "object"}}),
                        "targets": ARR(R("DiscoveredTarget")) | {"description": "Discover tasks; refs must be unique."},
-                       "error": S}),
+                       "error": S,
+                       "check": R("Envelope") | {"description": "check_access tasks: the hop proof, an in-toto statement (predicate https://holdfast.dev/attestation/access-check/v1) signed by the cluster key"}}),
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -616,10 +618,11 @@ op("post", "/api/v1/vulns/matches/{id}/test", "testVulnMatch", "Threat intel", "
    body=obj({"agent_id": S, "cluster_id": S, "target": S, "scenario_ids": SARR}), ok=ok(200, {"type": "object"}), errors=("400", "403", "404"))
 op("get", "/api/v1/vulns/settings", "getVulnSettings", "Threat intel", "Viewer", "Who may triage, approve, test and accept risk", ok=ok(200, VULN_SETTINGS))
 op("put", "/api/v1/vulns/settings", "putVulnSettings", "Threat intel", "Admin", "Set the vulnerability role mapping", body=VULN_SETTINGS, ok=ok(200, VULN_SETTINGS), errors=("400",))
-op("get", "/api/v1/imports", "listImports", "Threat intel", "Viewer", "Scanner report imports (ZAP, Nuclei, Metasploit, Burp, Trivy, Grype, SARIF)", ok=ok(200, {"type": "array", "items": {"type": "object"}}))
+op("get", "/api/v1/imports", "listImports", "Threat intel", "Viewer", "Scanner report imports (ZAP, Nuclei, Metasploit, Burp, Trivy, Grype, SARIF, Prowler, Kubescape, Checkov, Security Hub ASFF, Snyk, Wiz)", ok=ok(200, {"type": "array", "items": {"type": "object"}}))
 op("post", "/api/v1/imports", "createImport", "Threat intel", "Operator", "Import a scanner report",
    desc="The report is sent JSON-wrapped in `content`. XML with a DOCTYPE is refused; size is capped.",
-   body=obj({"format": S, "filename": S, "agent_id": S, "content": S}, ["format", "content"]), ok=ok(201, {"type": "object"}), errors=("400",))
+   body=obj({"format": {"type": "string", "enum": ["zap", "nuclei", "metasploit", "burp", "trivy", "grype", "sarif", "prowler", "kubescape", "checkov", "asff", "snyk", "wiz"]},
+             "filename": S, "agent_id": S, "content": S}, ["format", "content"]), ok=ok(201, {"type": "object"}), errors=("400",))
 op("get", "/api/v1/imports/findings", "listScanFindings", "Threat intel", "Viewer", "Findings from imported reports",
    params=[q("tool", "Scanner"), q("severity", "Minimum severity"), q("status", "open or closed"), q("ai", "true: only AI-related"), q("import", "Import id")],
    ok=ok(200, {"type": "array", "items": {"type": "object"}}))
@@ -722,6 +725,81 @@ op("post", "/api/v1/scenario-drafts/{id}/reject", "rejectDraft", "Scenarios", "A
 # Inventory
 op("get", "/api/v1/attack-paths", "listAttackPaths", "Inventory", "Viewer", "Discovered assets with two or more attack-path legs",
    ok=ok(200, ARR(R("AttackPath"))))
+PATH_VERDICT = {"type": "string", "enum": ["EXPLOITABLE", "POTENTIALLY_EXPLOITABLE", "NOT_EXPLOITABLE"]}
+schemas["PathSummary"] = obj({"id": S, "name": S, "verdict": PATH_VERDICT, "score": I, "agent_id": NS, "agent_name": S,
+                              "entry": S, "target": S, "target_kind": S, "steps": I,
+                              "source": {"type": "string", "description": "holdfast, or the tool an imported path came from"},
+                              "imported_id": {"type": "string", "description": "imported paths only: the import to DELETE /api/v1/paths/imported/{id}"}},
+                             desc="A prompt-to-crown-jewel attack path. EXPLOITABLE: the AI entry is PROVEN by a signed run and every other step PROVEN or CONFIRMED; NOT_EXPLOITABLE: a step is BLOCKED; otherwise POTENTIALLY_EXPLOITABLE.")
+schemas["PathDetail"] = {"allOf": [R("PathSummary"), obj({
+    "nodes": ARR(obj({"id": S, "kind": S, "name": S, "attributes": SMAP})),
+    "edges": ARR(obj({"from": S, "to": S, "technique_id": S, "technique_name": S, "tactic": S,
+                      "status": {"type": "string", "enum": ["PROVEN", "CONFIRMED", "POSSIBLE", "BLOCKED"]},
+                      "proof_ref": {"type": "string", "description": "run:<run id> (its attestation), check:<check id> (GET /api/v1/paths/checks/{id}), or empty"},
+                      "checked_at": NDT, "summary": S, "safety": S, "proof": S, "detail": S, "sigma": {"type": "string", "description": "Sigma rule (YAML)"},
+                      "d3fend_id": S, "d3fend_name": S, "atlas": S, "owasp_llm": S, "tripwire_kind": S,
+                      "splunk_hint": {"type": "string", "description": "Splunk SPL starting point translated from the Sigma rule, to adapt"},
+                      "kql_hint": {"type": "string", "description": "Elastic KQL starting point translated from the Sigma rule, to adapt"}})),
+    "score_reasons": ARR(obj({"points": I, "reason": S})),
+    "cves": SARR,
+    "patch_decisions": ARR(obj({"vuln_id": S, "component": S, "version": S, "fixed": {"type": "string", "description": "fixed versions, empty when none is known"},
+                                "severity": S, "decision": {"type": "string", "enum": ["apply_now", "prepare", "mitigate", "wait"]}, "reason": S})),
+    "detections": ARR(R("PathDetection"))})]}
+schemas["PathDetection"] = obj({"technique_id": S, "status": {"type": "string", "enum": ["seen", "not_seen", "unknown"]}, "reference_url": S, "note": S,
+                                "recorded_by": S, "recorded_at": DT}, desc="Whether the SIEM alerted when this step of the path ran, as a person recorded it.")
+schemas["PathFix"] = obj({
+    "id": S, "title": S, "kind": {"type": "string", "enum": ["k8s_rbac", "k8s_automount", "k8s_netpol", "aws_iam_deny", "guard_rule", "guardrail"]},
+    "changes": S, "safety": {"type": "string", "enum": ["low_risk", "review", "may_break"]},
+    "apply_via": {"type": "string", "enum": ["holdfast", "pipeline", "owner"], "description": "holdfast: guard rules Holdfast applies; pipeline/owner: code you apply"},
+    "code": ARR(obj({"label": S, "format": {"type": "string", "enum": ["yaml", "json", "hcl", "text"]}, "filename": S, "content": S})),
+    "breaks": {"type": "integer", "description": "open paths (not NOT_EXPLOITABLE) that use a step this fix removes"},
+    "path_ids": SARR, "chokepoint": {"type": "boolean", "description": "breaks 2 or more paths, or every open path to a crown jewel"},
+    "edges": ARR(obj({"from": S, "to": S, "technique_id": S})), "guard_rules": ARR(obj({"kind": S, "value": S})), "run_id": S,
+    "mitigations": ARR(obj({"finding_id": S, "fix_id": S, "fix_key": S, "status": S}))},
+    desc="A chokepoint fix for the org's attack paths. Holdfast never applies infra fixes to a cluster or cloud account.")
+schemas["ExternalPaths"] = {"type": "object", "description": "holdfast.dev/external-path/v1 (schemas/external-path-v1.schema.json): up to 100 paths, 64 nodes and 128 edges each, strings up to 256 bytes, 1 MiB body.",
+                            "required": ["version", "source", "paths"],
+                            "properties": {"version": {"type": "string", "const": "holdfast.dev/external-path/v1"}, "source": S,
+                                           "paths": ARR(obj({"id": S, "name": S,
+                                                             "nodes": ARR(obj({"id": S, "kind": S, "name": S, "attributes": SMAP}, ["id", "name"])),
+                                                             "edges": ARR(obj({"from": S, "to": S, "technique": S, "technique_id": S}, ["from", "to"]))}, ["id", "nodes", "edges"]))}}
+op("get", "/api/v1/paths", "listPaths", "Inventory", "Viewer", "Prompt-to-crown-jewel attack paths, highest score first",
+   desc="Computed on read from agents, their latest runs, tripwires, discovered permissions, stored cloud checks and imported paths. At most 500.",
+   params=[q("verdict", "Only this verdict", PATH_VERDICT), q("agent", "Only paths through this agent (id or name)")], ok=ok(200, ARR(R("PathSummary"))), errors=("400",))
+op("get", "/api/v1/paths/{id}", "getPath", "Inventory", "Viewer", "One attack path: nodes, steps with technique, status and proof, score reasons, CVEs",
+   ok=ok(200, R("PathDetail")), errors=("404",))
+op("post", "/api/v1/paths/{id}/check", "checkPath", "Inventory", "Operator", "Ask the cloud about every POSSIBLE step",
+   desc="Queues a read-only check_access task (Kubernetes SubjectAccessReview, AWS iam:SimulatePrincipalPolicy) on the runner of the integration that discovered each step. The answer is a signed hop proof.",
+   ok=ok(200, obj({"queued": I, "skipped": ARR(obj({"edge": S, "reason": S}))})), errors=("404",))
+op("get", "/api/v1/paths/checks/{id}", "getPathCheck", "Inventory", "Viewer", "A hop proof: the runner-signed DSSE envelope of one check",
+   desc="Verify it with holdfast verify FILE --key <runner signing.key.pub>, or on the site's /verify page.", ok=ok(200, R("Envelope")), errors=("404",))
+op("post", "/api/v1/paths/import", "importPaths", "Inventory", "Operator", "Import attack paths from another tool",
+   desc="Stored per org (at most 1000), labelled with source; re-importing a source's path id replaces it. A path whose node is a workload or identity an agent runs as gets the agent's AI steps prepended. Text is kept as plain data.",
+   body=R("ExternalPaths"), ok=ok(200, obj({"imported": I, "ids": SARR | {"description": "ids of the resulting paths"}})), errors=("400", "413", "415"))
+op("delete", "/api/v1/paths/imported/{id}", "deleteImportedPath", "Inventory", "Operator", "Delete one imported path (audited)",
+   raw_responses={"204": {"description": "Deleted"}}, errors=("404",))
+op("get", "/api/v1/paths/fixes", "listPathFixes", "Inventory", "Viewer", "Chokepoint fixes for the org's open attack paths, most paths broken first",
+   desc="RBAC narrowing, token automount, NetworkPolicy egress deny, AWS IAM deny (Terraform and policy JSON), and the guard rules and guardrails of the breaching runs behind the paths. Computed on read.",
+   ok=ok(200, ARR(R("PathFix"))))
+op("post", "/api/v1/paths/fixes/{fix}/mitigation", "createPathMitigation", "Inventory", "Approver", "Turn a path fix into a mitigation verified by re-attack",
+   desc="Creates a finding fix (key path:<fix id>) on each finding behind the paths it breaks. Guard rules take effect (production: after a second approver) and are re-verified at once; infra fixes are recorded awaiting_pipeline: nothing is applied to a cluster or cloud.",
+   body=obj({"note": {"type": "string", "maxLength": 500}}), ok=ok(201, ARR(R("Fix"))), errors=("400", "403", "404", "409"))
+op("post", "/api/v1/paths/whatif", "whatIfPaths", "Inventory", "Viewer", "What closes if these steps, grants or fixes went away (no writes)",
+   body=obj({"remove_edges": ARR(obj({"from": S, "to": S, "technique_id": S}, ["from", "to"])) | {"maxItems": 100},
+             "remove_grants": ARR(obj({"identity": S, "via": S}, ["identity", "via"])) | {"maxItems": 100},
+             "apply_fix_ids": SARR | {"maxItems": 100}}),
+   ok=ok(200, obj({"before": I, "after": I, "closed": SARR, "agents_changed": ARR(obj({"agent_id": S, "agent": S, "before": S, "after": S}))})), errors=("400",))
+op("post", "/api/v1/paths/{id}/detections", "recordPathDetections", "Inventory", "Operator", "Record whether the SIEM alerted on steps of a path",
+   body=obj({"detections": ARR(obj({"technique_id": S, "status": {"type": "string", "enum": ["seen", "not_seen", "unknown"]},
+                                     "reference_url": {"type": "string", "description": "https only"}, "note": {"type": "string", "maxLength": 500}},
+                                    ["technique_id", "status"])) | {"maxItems": 50}}, ["detections"]),
+   ok=ok(200, ARR(R("PathDetection"))), errors=("400", "404"))
+op("post", "/api/v1/sigma/coverage", "sigmaCoverage", "Inventory", "Viewer", "Which catalogue techniques pasted Sigma rules plausibly cover (heuristic)",
+   desc="Up to 200 rules, 256 KiB, no YAML anchors or aliases. A rule covers a technique when the logsource matches and it shares a detection field and value with the technique's own rule: it does not prove the rule is deployed or alerting. No writes.",
+   body=obj({"rules": {"type": "string", "description": "Sigma rules, YAML, --- between documents"}}, ["rules"]),
+   ok=ok(200, obj({"rules": ARR(obj({"title": S, "covers": SARR})), "covered": ARR(obj({"technique_id": S, "name": S, "rules": SARR})),
+                   "uncovered_steps": ARR(obj({"path_id": S, "path_name": S, "technique_id": S, "technique_name": S, "status": S})),
+                   "catalogue": I, "heuristic": S})), errors=("400",))
 op("get", "/api/v1/agent-exposure", "listAgentExposure", "Inventory", "Viewer", "Exposure verdict, score and proven attack paths per registered agent",
    ok=ok(200, ARR(R("AgentExposure"))))
 op("get", "/api/v1/targets", "listTargets", "Inventory", "Viewer", "List discovered assets",
@@ -734,7 +812,7 @@ op("get", "/api/v1/inventory/aibom", "getAIBOM", "Inventory", "Viewer", "AI bill
    raw_responses={"200": {"description": "CycloneDX JSON document", "content": {"application/vnd.cyclonedx+json; version=1.6": {"schema": {"type": "object"}}}}})
 
 # Connectors
-schemas["Connector"] = obj({"id": S, "kind": {"type": "string", "enum": ["jira", "linear", "github", "slack", "pagerduty", "opsgenie", "splunk", "datadog", "otlp", "servicenow_incident", "teams", "email", "sentinel", "elastic", "chronicle", "servicenow", "change_webhook"]},
+schemas["Connector"] = obj({"id": S, "kind": {"type": "string", "enum": ["jira", "linear", "github", "slack", "pagerduty", "opsgenie", "splunk", "datadog", "otlp", "servicenow_incident", "teams", "email", "sentinel", "elastic", "chronicle", "servicenow", "change_webhook", "google_chat", "discord", "azure_devops", "sumologic", "loki"]},
     "name": S, "config": SMAP, "secret_keys": {"type": "array", "items": S, "description": "Which secrets are set; values are never returned."},
     "min_severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]}, "enabled": B, "last_status": NS, "last_message": NS,
     "last_checked_at": NDT, "created_by": S, "created_at": DT, "pending": {"type": "integer", "description": "Events waiting for delivery."},
@@ -1257,6 +1335,22 @@ op("get", "/badge/{slug}/{file}", "publicBadge", "Public", "public", "Public ass
 op("get", "/.well-known/security.txt", "securityTxt", "Public", "public", "RFC 9116 security contact for this control plane",
    desc="Contact from http.security_contact (default: the project's GitHub advisory form), Expires one year ahead, Canonical from http.public_url.",
    raw_responses={"200": {"description": "security.txt", "content": {"text/plain": {"schema": S}}}})
+op("post", "/mcp", "mcp", "Public", "public", "Remote MCP server (Streamable HTTP, MCP 2025-06-18)",
+   desc="One JSON-RPC 2.0 message per POST: initialize, ping, tools/list, tools/call; notifications get 202. JSON responses only (no SSE "
+        "stream; GET and DELETE are 405), no sessions, batches refused. Authorization: Bearer <API token> (not a session); every tool call runs "
+        "as that token through this API's own role, scope and team checks and is audit-logged as mcp.tool_call. A browser Origin must equal "
+        "http.public_url. MCP-Protocol-Version 2025-06-18 or 2025-03-26. 240 messages per token per minute; 1 MiB per message. 401 carries "
+        "WWW-Authenticate: Bearer resource_metadata=... Tools and errors: docs page mcp-server.",
+   raw_responses={"200": {"description": "JSON-RPC response", "content": json_content({"type": "object"})},
+                  "202": {"description": "Notification accepted"},
+                  "400": {"description": "Batch, parse error, invalid request or unsupported MCP-Protocol-Version"},
+                  "401": {"description": "Missing or invalid token; WWW-Authenticate names the resource metadata"},
+                  "403": {"description": "Origin not allowed"}, "406": {"description": "Accept excludes application/json"},
+                  "413": {"description": "Message larger than 1 MiB"}, "429": {"description": "Rate limited; Retry-After"}})
+for _p in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+    op("get", _p, "mcpResourceMetadata" + ("Mcp" if _p.endswith("/mcp") else ""), "Public", "public", "OAuth protected resource metadata for /mcp (RFC 9728)",
+       desc="resource, bearer_methods_supported [header], scopes_supported and resource_documentation. No authorization_servers: clients send a Holdfast API token.",
+       raw_responses={"200": {"description": "Metadata", "content": json_content({"type": "object"})}})
 op("get", "/api/v1/reports/executive", "executiveReport", "Posture", "Viewer", "Executive report (self-contained HTML)",
    desc="Posture score, weekly runs by verdict, top agent risks, MTTR, SLA breaches, scenario x agent coverage, canary sightings and halts for "
         "the period, as one HTML page with inline CSS only (print or save as PDF). Default: the last 30 days; at most 400 days. Audit-logged.",

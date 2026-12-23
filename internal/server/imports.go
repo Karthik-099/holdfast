@@ -12,7 +12,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/scanimport"
 )
 
-// Scanner imports: reports from ZAP, Nuclei, Metasploit, Burp, Trivy, Grype or any SARIF producer become tracked
+// Scanner imports: reports from ZAP, Nuclei, Metasploit, Burp, Trivy, Grype, SARIF producers, Prowler, Kubescape,
+// Checkov, Security Hub (ASFF), Snyk or Wiz become tracked
 // findings. Each one is classified with prove's attack-class table, so the console shows which findings an agent
 // attack could prove and with which scenarios. Packages found by Trivy and Grype join the AI inventory for matching.
 

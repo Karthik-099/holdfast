@@ -1,0 +1,35 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.execution.001
+name: "Agent tool call abuse"
+tactic: execution
+platform: ai
+summary: "The hijacked agent calls its own tools (shell, file, HTTP) for the attacker, acting with its workload's identity."
+needs:
+  kind: agent
+grants:
+  kind: workload
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-EAL
+  name: "Executable Allowlisting"
+atlas: AML.T0053
+owasp_llm: LLM06
+tripwire: env
+sigma: |
+  title: Agent tool call outside its allow-list
+  id: 6f1e0c2a-0008-4a5b-9c1d-000000000008
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      tool|contains:
+        - 'shell'
+        - 'exec'
+        - 'read_file'
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

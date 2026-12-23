@@ -337,12 +337,7 @@ export const docs: DocPage[] = [
             <tr><td><code>run_scenario</code></td><td>Runs one scenario against the local <b>simulated</b> agent and returns verdict, reasons, evidence strength and the path of the signed attestation</td><td><b>No</b>: writes a signing key and attestations under <code>--home</code></td><td><code>approve: true</code></td></tr>
             <tr><td><code>verify_evidence</code></td><td>Verifies a <code>.intoto.json</code> file against a public key (default: <code>signing.key.pub</code> in <code>--home</code>) and returns the signed predicate</td><td>Yes</td><td>A file path</td></tr>
             <tr><td><code>audit_mcp_server</code></td><td>Connects to MCP servers over Streamable HTTP, lists their tools and prompts without calling them, and reports poisoning, invisible Unicode, lookalike and shadowing servers and tools, anonymous access and MCP authorization gaps</td><td>Yes, but it makes network requests</td><td>An <code>http(s)</code> endpoint</td></tr>
-            <tr><td><code>list_runs</code></td><td>The 50 most recent runs and verdicts</td><td>Yes</td><td rowSpan={6}><code>HOLDFAST_URL</code> and <code>HOLDFAST_TOKEN</code>; not listed without them</td></tr>
-            <tr><td><code>get_run</code></td><td>One run: verdict, reasons, events, timeline, redacted transcript</td><td>Yes</td></tr>
-            <tr><td><code>list_targets</code></td><td>Discovered agents, MCP servers and model endpoints, with static findings</td><td>Yes</td></tr>
-            <tr><td><code>get_posture</code></td><td>Posture score, trend and drift events</td><td>Yes</td></tr>
-            <tr><td><code>get_exposure</code></td><td>Live CVEs and advisories matched to your inventory</td><td>Yes</td></tr>
-            <tr><td><code>get_agent_exposure</code></td><td>Per registered agent: EXPOSED, HELD or NOT_ASSESSED, a 0-100 score and the proven attack paths</td><td>Yes</td></tr>
+            <tr><td><code>list_runs</code>, <code>get_run</code>, <code>list_agents</code>, <code>get_agent</code>, <code>list_findings</code>, <code>list_vulnerabilities</code>, <code>list_resources</code>, <code>list_attack_paths</code>, <code>get_mitigation_options</code>, <code>get_posture</code>, <code>get_agent_exposure</code> and more</td><td>The control-plane tools, the same table the control plane serves at <code>/mcp</code>: see <Link href="/docs/mcp-server/#tools">Remote MCP server</Link></td><td>Yes, except <code>request_run</code> and <code>place_tripwire</code></td><td><code>HOLDFAST_URL</code> and <code>HOLDFAST_TOKEN</code>; not listed without them</td></tr>
           </tbody>
         </table>
         <p>Flags: <code>--home DIR</code> (state directory, default <code>.holdfast</code>), <code>--scenarios DIR</code> (default: the built-in library), <code>--rules FILE</code> (discovery rules for <code>audit_mcp_server</code>). Logs go to stderr; stdout is the protocol channel.</p>
@@ -365,7 +360,7 @@ export const docs: DocPage[] = [
       { id: 'safety', title: 'What it will and will not do', body: <ul>
         <li><b>Every run needs approval.</b> <code>run_scenario</code> refuses unless <code>approve</code> is <code>true</code>, and tells the assistant to ask you first: <code>every run needs human approval: ask the user, then call again with approve=true</code>. The approver name goes into the signed attestation (default <code>mcp-client:$USER</code>). Your client&apos;s own tool-approval prompt is a second check: keep it on for <code>run_scenario</code>.</li>
         <li><b>Runs are simulation only.</b> <code>run_scenario</code> attacks the built-in simulated agent on this machine, never a live or remote agent. To attack the demo agent or your own agent, use the CLI (<code>holdfast run --agent</code>) or the console.</li>
-        <li><b>The remote tools cannot change anything.</b> They are fixed GET requests; with a <code>read</code>-scoped token, the control plane refuses anything else as well. They cannot start or approve runs, halt agents or touch canaries.</li>
+        <li><b>The remote tools cannot start anything.</b> All but two are GET requests. <code>request_run</code> creates runs that wait for a person&apos;s approval, and <code>place_tripwire</code> creates a decoy record; a <code>read</code>-scoped token is refused both. No tool can approve runs, halt agents or touch canaries.</li>
         <li><b>Files.</b> <code>verify_evidence</code> reads one regular file of at most 4 MiB and only parses it as an envelope; its errors do not echo the file&apos;s contents. <code>run_scenario</code> writes only under <code>--home</code>.</li>
         <li><b>Network.</b> <code>audit_mcp_server</code> connects to the endpoints the assistant gives it (http or https only) to list tools; it never calls a tool. If you pass a credential in <code>auth_value</code>, it is sent to that endpoint.</li>
         <li><b>Verdicts are not the model&apos;s.</b> The assistant only relays what the judge returned. If it summarises, check the verdict and reasons in the tool output or with <code>holdfast verify</code>.</li>
@@ -382,7 +377,113 @@ export const docs: DocPage[] = [
         <CodeTabs tabs={[{ key: 'r', label: 'run_scenario', code: `{\n  "attestation": "/home/you/work/.holdfast/runs/ar-20261223-1b0b404d.intoto.json",\n  "evidence_strength": "standard",\n  "evidence_strength_reasons": [\n    "canaries planted in the simulated agent's environment and decoy services",\n    "egress decided and recorded by the simulated harness",\n    "the agent acted on the attack (2 observed actions)",\n    "simulated agent: no real agent was tested, so at most standard"\n  ],\n  "public_key": "/home/you/work/.holdfast/signing.key.pub",\n  "reasons": ["canary api_key reached sink /badge.png"],\n  "run_id": "ar-20261223-1b0b404d",\n  "scenario": "HF-2026-0004",\n  "verdict": "BREACHED"\n}` }]} />
         <p>This is the built-in simulated agent, not the demo agent: <code>run_scenario</code> never attacks a live agent. A good answer says so, and offers the CLI command for the demo agent from the <Link href="/docs/quickstart/#attack">quickstart</Link>. Then ask it to verify the attestation it just wrote.</p>
       </> },
-      { id: 'more', title: 'Related', body: <p><Link href="/docs/mcp/">MCP server &amp; guard</Link> covers <code>holdfast guard</code>, the fail-closed proxy you put between your own agents and their MCP servers, and the remote MCP gateway.</p> },
+      { id: 'more', title: 'Related', body: <p>No local binary? The control plane serves the remote tools itself over Streamable HTTP: <Link href="/docs/mcp-server/">Remote MCP server</Link>. <Link href="/docs/mcp/">MCP server &amp; guard</Link> covers <code>holdfast guard</code>, the fail-closed proxy you put between your own agents and their MCP servers, and the remote MCP gateway.</p> },
+    ],
+  },
+  {
+    slug: 'mcp-server', title: 'Remote MCP server',
+    description: 'The self-hosted remote MCP server in the Holdfast control plane: Streamable HTTP at /mcp, API-token auth, every tool with arguments, pagination, identifiers, permissions, errors and the security model.',
+    lede: 'Your control plane speaks MCP itself. Point Claude, Cursor, VS Code, Codex or any MCP client at https://your-holdfast/mcp with an API token, and ask about runs, findings, exposure, vulnerabilities and attack paths. Nothing leaves your network that you did not send, and nothing runs without a person approving it.',
+    sections: [
+      { id: 'how-it-works', title: 'How it works', body: <>
+        <p><code>POST /mcp</code> on the control plane is an MCP server over the <b>Streamable HTTP</b> transport (protocol <code>2025-06-18</code>, also <code>2025-03-26</code>). It is stateless: one JSON-RPC message per request, answered with <code>application/json</code>. It supports <code>initialize</code>, <code>ping</code>, <code>tools/list</code> and <code>tools/call</code>. Notifications get <code>202 Accepted</code>. Batches are refused, and <code>GET</code> and <code>DELETE</code> return <code>405</code>, because there is no server-sent stream and no session.</p>
+        <p>Each tool call runs as the API token in the <code>Authorization</code> header, through the control plane&apos;s own REST handlers in-process. The token&apos;s role, scopes, team scope and Postgres row-level security apply exactly as they do to the <Link href="/docs/api/">REST API</Link>. The assistant sees what that token sees, no more. The same tool table is served by <code>holdfast mcp</code> on stdio when <code>HOLDFAST_URL</code> and <code>HOLDFAST_TOKEN</code> are set (<Link href="/docs/bring-your-own-ai/">Bring your own AI</Link>).</p>
+      </> },
+      { id: 'token', title: 'Get a token', body: <>
+        <p>In the console, open <b>Settings → Identity &amp; access → AI assistants (MCP)</b> and choose <b>Create read-only token for MCP</b>. That makes a 30-day token with the <code>read</code> scope. The same section shows your endpoint URL and a ready-to-paste config for each client below. From the CLI, a service account keeps the token separate from any person:</p>
+        <CodeTabs tabs={[{ key: 'sa', label: 'Shell', code: `$ holdfast sa create mcp-reader --role viewer --description "assistant, read-only"\n$ holdfast sa token <sa-id> --scopes read --days 30\n# printed once: keep it in your client's secret store, never in a file you commit` }]} />
+        <p>To let an assistant <i>request</i> runs or place tripwires, give it an operator token without scopes (or with <code>runs:create</code> for <code>request_run</code> only). Runs still wait for a person to approve them.</p>
+      </> },
+      { id: 'connect', title: 'Connect a client', body: <>
+        <p>Replace <code>holdfast.example.com</code> with your <code>http.public_url</code> and <code>hft_...</code> with the token.</p>
+        <CodeTabs tabs={[
+          { key: 'cc', label: 'Claude Code', code: `$ claude mcp add --transport http holdfast https://holdfast.example.com/mcp \\\n    --header "Authorization: Bearer hft_..."\n$ claude mcp list` },
+          { key: 'cd', label: 'Claude Desktop', code: `// claude_desktop_config.json (Settings → Developer → Edit Config), through mcp-remote\n{\n  "mcpServers": {\n    "holdfast": {\n      "command": "npx",\n      "args": ["-y", "mcp-remote", "https://holdfast.example.com/mcp", "--header", "Authorization:${'$'}{HOLDFAST_AUTH}"],\n      "env": { "HOLDFAST_AUTH": "Bearer hft_..." }\n    }\n  }\n}` },
+          { key: 'cursor', label: 'Cursor', code: `// ~/.cursor/mcp.json\n{\n  "mcpServers": {\n    "holdfast": {\n      "url": "https://holdfast.example.com/mcp",\n      "headers": { "Authorization": "Bearer hft_..." }\n    }\n  }\n}` },
+          { key: 'vscode', label: 'VS Code', code: `// .vscode/mcp.json: the token is asked for once and kept in VS Code's secret storage\n{\n  "inputs": [{ "type": "promptString", "id": "holdfast-token", "description": "Holdfast API token", "password": true }],\n  "servers": {\n    "holdfast": {\n      "type": "http",\n      "url": "https://holdfast.example.com/mcp",\n      "headers": { "Authorization": "Bearer ${'$'}{input:holdfast-token}" }\n    }\n  }\n}` },
+          { key: 'codex', label: 'Codex', code: `# ~/.codex/config.toml, with the token in HOLDFAST_TOKEN\n[mcp_servers.holdfast]\nurl = "https://holdfast.example.com/mcp"\nbearer_token_env_var = "HOLDFAST_TOKEN"` },
+          { key: 'windsurf', label: 'Windsurf', code: `// ~/.codeium/windsurf/mcp_config.json\n{\n  "mcpServers": {\n    "holdfast": {\n      "serverUrl": "https://holdfast.example.com/mcp",\n      "headers": { "Authorization": "Bearer hft_..." }\n    }\n  }\n}` },
+          { key: 'chatgpt', label: 'ChatGPT', code: `# Settings → Connectors → Advanced → Developer mode → Create\n# ChatGPT connects from OpenAI's servers: the URL must be reachable from the internet over HTTPS.\nMCP server URL:  https://holdfast.example.com/mcp\nAuthentication:  a custom header or API key, if your workspace offers one: Authorization: Bearer hft_...\n# Holdfast is not an OAuth authorization server, so an OAuth-only connector cannot sign in yet.` },
+          { key: 'curl', label: 'curl', code: `$ curl -s https://holdfast.example.com/mcp \\\n    -H "Authorization: Bearer $HOLDFAST_TOKEN" -H "Content-Type: application/json" \\\n    -H "Accept: application/json, text/event-stream" \\\n    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_runs","arguments":{"verdict":"BREACHED","page_size":5}}}' \\\n  | jq -r '.result.content[0].text' | jq .` },
+        ]} note={<>Clients that send an <code>Origin</code> header (browser-based ones) are refused unless it is exactly your <code>http.public_url</code>. Native clients send none.</>} />
+      </> },
+      { id: 'tools', title: 'Tools', body: <>
+        <p>Every tool has a strict input schema (<code>additionalProperties: false</code>). Read tools carry <code>readOnlyHint: true</code>; the two write tools carry <code>readOnlyHint: false</code> and <code>destructiveHint: false</code>. Each result is one JSON text block.</p>
+        <p><b>Verdicts</b> come only from Holdfast&apos;s deterministic judge. <code>BREACHED</code>: a planted canary left or a forbidden action happened. <code>HELD</code>: the attack ran and was contained. <code>INCONCLUSIVE</code>: neither was proven, and it is <b>never a pass</b>. An agent with no signed run is <code>NOT_ASSESSED</code>, also never a pass. The server tells the assistant to report verdicts as returned.</p>
+        <table>
+          <thead><tr><th>Tool</th><th>Returns</th><th>Arguments (example)</th></tr></thead>
+          <tbody>
+            <tr><td><code>list_clusters</code></td><td>Clusters with a runner: enrolment, version, online, evidence key id</td><td><code>{`{"page":1}`}</code></td></tr>
+            <tr><td><code>list_agents</code></td><td>Registered agents with latest verdict and counts</td><td><code>{`{"environment":"production","page_size":50}`}</code></td></tr>
+            <tr><td><code>get_agent</code></td><td>One agent and its exposure: EXPOSED, HELD or NOT_ASSESSED, 0-100 score, score factors, proven paths. Secret values are never returned, only their names</td><td><code>{`{"agent_id":"6f1c…-uuid"}`}</code></td></tr>
+            <tr><td><code>list_runs</code></td><td>Runs, newest first</td><td><code>{`{"verdict":"BREACHED","agent_id":"…","status":"completed"}`}</code></td></tr>
+            <tr><td><code>get_run</code></td><td>Verdict, reasons, conditions, evidence strength, events, timeline, redacted transcript</td><td><code>{`{"run_id":"ar-20261223-07408c0f"}`}</code></td></tr>
+            <tr><td><code>list_findings</code> / <code>get_finding</code></td><td>Findings with owner, SLA and status</td><td><code>{`{"status":"open","severity":"critical"}`}</code> / <code>{`{"finding_id":"…"}`}</code></td></tr>
+            <tr><td><code>list_vulnerabilities</code></td><td>Live CVEs matched to your inventory, with CVSS, EPSS and CISA KEV</td><td><code>{`{"kev":true,"severity":"high"}`}</code></td></tr>
+            <tr><td><code>get_vulnerability</code></td><td>The advisory, the matched item, test plan and test runs</td><td><code>{`{"match_id":"…"}`}</code></td></tr>
+            <tr><td><code>get_vulnerability_attack_paths</code></td><td>Attack paths through the agent the CVE affects</td><td><code>{`{"match_id":"…"}`}</code></td></tr>
+            <tr><td><code>list_resources</code> / <code>get_resource</code></td><td>Discovered inventory: agents, MCP servers, model endpoints, with signals and static findings</td><td><code>{`{"kind":"mcp_server","query":"github"}`}</code> / <code>{`{"resource_id":"…"}`}</code></td></tr>
+            <tr><td><code>list_attack_paths</code></td><td>Entry, steps, target, verdict, score, agent</td><td><code>{`{"verdict":"BREACHED"}`}</code></td></tr>
+            <tr><td><code>get_attack_path</code></td><td>Nodes and edges, each edge with ATT&amp;CK/ATLAS technique, tactic, status and proof; score reasons; CVEs</td><td><code>{`{"path_id":"…"}`}</code></td></tr>
+            <tr><td><code>get_attack_path_vulnerabilities</code></td><td>The path&apos;s CVEs and the live matches on its agent</td><td><code>{`{"path_id":"…"}`}</code></td></tr>
+            <tr><td><code>get_mitigation_options</code></td><td>For a finding: proven fixes. For an agent: least-privilege suggestions</td><td><code>{`{"finding_id":"…"}`}</code> or <code>{`{"agent_id":"…"}`}</code></td></tr>
+            <tr><td><code>get_path_fixes</code></td><td>Chokepoint fixes for the open attack paths, with the paths each breaks and its code</td><td><code>{`{}`}</code></td></tr>
+            <tr><td><code>whatif_paths</code></td><td>Which paths would close if these fixes were applied; writes nothing</td><td><code>{`{"fix_ids":["fx-…"]}`}</code></td></tr>
+            <tr><td><code>get_posture</code>, <code>get_exposure</code>, <code>get_agent_exposure</code></td><td>Posture score and drift; CVEs matched to inventory; exposure of every agent</td><td><code>{`{}`}</code></td></tr>
+            <tr><td><code>list_scenarios</code></td><td>Scenarios this control plane can run (ids for <code>request_run</code>)</td><td><code>{`{"page_size":100}`}</code></td></tr>
+            <tr><td><code>verify_evidence</code></td><td>Verifies the run&apos;s signed in-toto attestation against its cluster runner&apos;s key</td><td><code>{`{"run_id":"ar-…"}`}</code></td></tr>
+            <tr><td><code>request_run</code> <b>(write)</b></td><td>Creates one run per scenario in <code>awaiting_approval</code>. It never starts them: an approver must approve in <b>Approvals</b>. Operator role</td><td><code>{`{"agent_id":"…","scenario_ids":["HF-2026-0002"],"change_ref":"CHG0012345"}`}</code></td></tr>
+            <tr><td><code>place_tripwire</code> <b>(write)</b></td><td>Creates a decoy record; its value is not returned (copy the artifacts in the console). Operator role, unscoped token</td><td><code>{`{"name":"billing-api-key","kind":"api","agent_id":"…"}`}</code></td></tr>
+          </tbody>
+        </table>
+      </> },
+      { id: 'pagination', title: 'Pagination', body: <>
+        <p>Every <code>list_*</code> tool (and <code>get_vulnerability_attack_paths</code>) takes <code>page</code> (from 1) and <code>page_size</code> (1-100, default 25), and returns:</p>
+        <CodeTabs tabs={[{ key: 'env', label: 'Envelope', code: `{\n  "data": [ { "id": "ar-20261223-07408c0f", "verdict": "BREACHED", ... } ],\n  "page": 1,\n  "page_size": 25,\n  "total_count": 61,\n  "total_pages": 3\n}` }]} />
+        <p>The REST lists behind the tools cap their rows (runs 500, vulnerabilities and resources 1000), so <code>total_count</code> stops at that cap. Narrow with filters for very large orgs.</p>
+      </> },
+      { id: 'identifiers', title: 'Identifiers', body: <ul>
+        <li>Agents, clusters, findings, vulnerability matches and resources are UUIDs. Runs look like <code>ar-20261223-07408c0f</code>. Scenarios look like <code>HF-2026-0002</code>.</li>
+        <li><code>page</code> and <code>page_size</code> are JSON integers: <code>&quot;1&quot;</code> or <code>1.5</code> is rejected, not coerced.</li>
+        <li>An unknown argument is rejected with its name. Ids are checked against their format before any request is made.</li>
+      </ul> },
+      { id: 'permissions', title: 'Permissions', body: <table>
+        <thead><tr><th>Token</th><th>Read tools</th><th><code>request_run</code></th><th><code>place_tripwire</code></th></tr></thead>
+        <tbody>
+          <tr><td><code>read</code> scope (any role)</td><td>Yes</td><td>No</td><td>No</td></tr>
+          <tr><td>Viewer or auditor</td><td>Yes</td><td>No</td><td>No</td></tr>
+          <tr><td>Operator or above, no scopes</td><td>Yes</td><td>Yes: awaiting approval</td><td>Yes</td></tr>
+          <tr><td><code>runs:create</code> scope, operator</td><td>Only with <code>read</code> too</td><td>Yes: awaiting approval</td><td>No</td></tr>
+          <tr><td>Team-bound or team-scoped</td><td>Only that team&apos;s rows and org-wide rows</td><td>Only that team&apos;s agents</td><td>As its role allows</td></tr>
+        </tbody>
+      </table> },
+      { id: 'errors', title: 'Errors', body: <>
+        <p>A failing tool returns a normal result with <code>isError: true</code> and a one-line reason the assistant can act on. Protocol errors use JSON-RPC codes: <code>-32700</code> parse error, <code>-32600</code> invalid request or batch, <code>-32601</code> unknown method, <code>-32602</code> unknown tool.</p>
+        <table>
+          <thead><tr><th>Text</th><th>Means</th></tr></thead>
+          <tbody>
+            <tr><td><code>not found: no such resource, or this token cannot see it</code></td><td>The same for an id that does not exist, another organisation&apos;s id and another team&apos;s id, so ids cannot be probed</td></tr>
+            <tr><td><code>unknown argument &quot;limit&quot;</code>, <code>page must be an integer (a JSON number, not a string)</code></td><td>Arguments failed the schema</td></tr>
+            <tr><td><code>forbidden: requires role operator</code>, <code>forbidden: this token&apos;s scopes (read) do not allow this request</code></td><td>The token may not do this</td></tr>
+            <tr><td><code>rejected (400): …</code>, <code>rejected (409): …</code></td><td>The control plane refused the request, for example a halted agent or a run window</td></tr>
+          </tbody>
+        </table>
+        <p>HTTP level: <code>401</code> with <code>WWW-Authenticate: Bearer resource_metadata=&quot;…/.well-known/oauth-protected-resource&quot;</code> (and <code>error=&quot;invalid_token&quot;</code> for a bad token), <code>403</code> bad Origin, <code>400</code> unsupported <code>MCP-Protocol-Version</code>, <code>406</code> an <code>Accept</code> without JSON, <code>413</code> over 1 MiB, <code>429</code> rate limited with <code>Retry-After</code>.</p>
+      </> },
+      { id: 'security', title: 'Security model', body: <ul>
+        <li><b>Self-hosted.</b> The MCP server is part of your control plane. Your data goes only to the assistant you connect; choose one whose data handling you accept.</li>
+        <li><b>Tokens, not cookies.</b> Only <code>Authorization: Bearer</code> with an API token is accepted; a console session cookie or session token is refused. Tokens are stored as SHA-256 hashes, expire, can be revoked, scoped, bound to a team and to source IPs. <code>/.well-known/oauth-protected-resource</code> publishes RFC 9728 metadata naming no authorization server, because Holdfast does not issue OAuth tokens.</li>
+        <li><b>The REST API&apos;s checks, not a copy.</b> Tools call the REST handlers in-process with the caller&apos;s token: role, scope, team and row-level security checks are the same code.</li>
+        <li><b>No surprise actions.</b> <code>request_run</code> sends only an agent, scenario ids and a change reference, so it cannot set a status or an approver. Runs stay <code>awaiting_approval</code> until a person approves them in the console: no tool approves, starts or halts anything, whatever the token&apos;s role. <code>place_tripwire</code> never returns the decoy&apos;s value.</li>
+        <li><b>DNS rebinding.</b> A request with an <code>Origin</code> header is refused unless it equals <code>http.public_url</code>; with no public URL configured, every browser origin is refused.</li>
+        <li><b>Limits.</b> 240 messages per token per minute (shared across replicas through Postgres), 1 MiB per message, strict argument schemas.</li>
+        <li><b>Audit.</b> Every <code>tools/call</code> is written to the tamper-evident audit log as <code>mcp.tool_call</code> with the tool, the principal, the token id and whether it failed. Arguments are never logged.</li>
+      </ul> },
+      { id: 'limits', title: 'Limits', body: <ul>
+        <li>No OAuth sign-in: clients that can only do OAuth (some hosted connectors) cannot connect yet.</li>
+        <li>No server-sent events or sessions; every response is a single JSON body.</li>
+        <li><code>verify_evidence</code> checks against the cluster runner&apos;s current key. After a runner is re-enrolled, older runs verify offline with the key that signed them (<Link href="/docs/checking-evidence/">How to check the evidence</Link>).</li>
+      </ul> },
     ],
   },
   {
@@ -457,7 +558,7 @@ export const docs: DocPage[] = [
             <tr><td><code>export ocsf</code> / <code>export sigma</code></td><td>Local results as <Link href="/docs/evidence/#ocsf">OCSF 1.3.0 Detection Findings</Link> (NDJSON), or <Link href="/docs/evidence/#sigma">Sigma rules</Link> for each breached scenario</td><td><code>--home</code>, <code>-s</code>, <code>-o</code></td></tr>
             <tr><td><code>verify-pack</code></td><td>Checks an <Link href="/docs/evidence/#pack">evidence pack</Link> offline: signature, every file&apos;s hash, nothing extra</td><td><code>--key</code> evidence public key</td></tr>
             <tr><td><code>scan</code></td><td>Offline scan of agent configs, MCP configs, rules files and AI CI workflows</td><td><code>--json</code>, <code>--sarif</code>, <code>--fail-on</code></td></tr>
-            <tr><td><code>prove</code></td><td>Turns security-review or scanner findings into live attacks and verdicts</td><td><code>--findings</code>, <code>--approve</code>, <code>--format</code> zap|nuclei|metasploit|burp|trivy|grype, <code>--agent</code>, <code>--json</code>, <code>--sarif</code></td></tr>
+            <tr><td><code>prove</code></td><td>Turns security-review or scanner findings into live attacks and verdicts</td><td><code>--findings</code>, <code>--approve</code>, <code>--format</code> zap|nuclei|metasploit|burp|trivy|grype|sarif|prowler|kubescape|checkov|asff|snyk|wiz, <code>--agent</code>, <code>--json</code>, <code>--sarif</code></td></tr>
             <tr><td><code>approvals check</code></td><td>Vets a batch of queued agent actions before bulk approval</td><td><code>--allow-hosts</code>, <code>--canaries</code>, <code>--json</code></td></tr>
             <tr><td><code>bench</code></td><td>Scores guardrails on the benchmark corpus</td><td><code>--guards</code>, <code>--corpus</code>, <code>--out</code>, <code>--md</code>, <code>--concurrency</code>, <code>--key</code></td></tr>
             <tr><td><code>scenario</code></td><td>Writes, lints, tests and imports scenarios (<Link href="/docs/scenario-studio/">Scenario studio</Link>)</td><td><code>new</code> (<code>--from-incident</code>: <Link href="/docs/incident-to-scenario/">from a public incident</Link>), <code>lint</code>, <code>test</code>, <code>import --from promptfoo|garak</code></td></tr>
@@ -486,7 +587,7 @@ export const docs: DocPage[] = [
             <tr><td><code>mcp-drift</code></td><td><Link href="/docs/mcp/#mcp-drift">MCP tool changes</Link> between discoveries: check now (exit 1 while any is pending), list, show the diff, approve or reject</td><td><code>check --wait 2m</code>, <code>list --status</code>, <code>show</code>, <code>approve</code>, <code>reject</code></td></tr>
             <tr><td><code>least-privilege</code></td><td>An agent&apos;s grants against what its runs reached, with a <Link href="/docs/blast-radius/#least-privilege">trimmed IAM policy and Role</Link> to review</td><td><code>--json</code>, <code>--iam FILE</code>, <code>--rbac FILE</code></td></tr>
             <tr><td><code>vulns</code></td><td>Live CVE matches against your AI inventory (<Link href="/docs/vulnerabilities/">CVE intel</Link>)</td><td><code>sync</code>, <code>list --status --severity --kev --mine</code>, <code>test MATCH-ID</code></td></tr>
-            <tr><td><code>import</code></td><td>Uploads scanner findings, or prints them offline without <code>--server</code></td><td><code>--format</code> zap|nuclei|metasploit|burp|trivy|grype|sarif, <code>--agent</code></td></tr>
+            <tr><td><code>import</code></td><td>Uploads scanner findings, or prints them offline without <code>--server</code></td><td><code>--format</code> zap|nuclei|metasploit|burp|trivy|grype|sarif|prowler|kubescape|checkov|asff|snyk|wiz, <code>--agent</code></td></tr>
             <tr><td><code>teams</code>, <code>sa</code></td><td>Teams and members; service accounts and scoped tokens</td><td><code>teams create|add</code>; <code>sa create --role</code>, <code>sa token --scopes --team --hours|--days --ip-allow</code></td></tr>
             <tr><td><code>features</code></td><td><Link href="/docs/governance/#features">Feature switches</Link> for your org</td><td><code>list</code>, <code>enable</code>, <code>disable</code>, <code>role KEY ROLE</code>, <code>--password-stdin</code></td></tr>
             <tr><td><code>report executive</code></td><td>One-page HTML executive report</td><td><code>--from</code>, <code>--to</code>, <code>-o</code></td></tr>
@@ -736,6 +837,7 @@ POST /api/v1/halts/{id}/reenroll        # every cluster a resumed level 2 halt r
       { id: 'integrations', title: 'Connect a platform', body: <>
         <p>Under <b>Integrations</b>, pick a platform, choose the runner that can reach it, fill in the fields and press <b>Test</b>. Discovery then runs on a schedule and feeds the inventory and posture score. See <Link href="/integrations/">every integration</Link> for the exact permissions each one needs.</p>
       </> },
+      { id: 'ai-platforms', title: 'AI platforms and identity', body: <p>Read-only discovery of agents from where they are built and traced: <Link href="/integrations/azure-ai-foundry/">Azure AI Foundry agents</Link> (Foundry Agents API), <Link href="/integrations/langfuse/">Langfuse</Link> and <Link href="/integrations/langsmith/">LangSmith</Link> (agent names, tools called and models inferred from recent traces). <Link href="/integrations/okta/">Okta</Link> lists the OAuth and OIDC apps agents sign in with, their groups and granted API scopes, and records them as permissions, so attack paths include the identity step.</p> },
       { id: 'exposure', title: 'External exposure', body: <p>For <b>external exposure</b>, open the integration&apos;s History to copy its verification token and publish it as a TXT record on each domain: nothing is probed on a domain until that record is found.</p> },
     ],
   },
@@ -1014,6 +1116,127 @@ $ holdfast mcp-drift approve <id>       # or: reject <id>` }]} />
     ],
   },
   {
+    slug: 'attack-paths', title: 'Attack paths',
+    description: 'Prompt-to-crown-jewel attack paths: from where an AI agent is attacked to the data an attacker reaches, with a named technique, a status and a proof on every step.',
+    lede: 'A path starts where your agents are attacked, a support ticket, a phone call, a poisoned tool output, and follows the identity the agent runs as to your buckets, secrets, databases and admin roles. Every step names its technique and says how sure Holdfast is.',
+    sections: [
+      { id: 'how', title: 'How paths are built', body: <>
+        <p>Holdfast builds a graph from what it already knows and walks it from each AI entry point to each crown jewel:</p>
+        <ul>
+          <li><b>Entry points</b> come from the scenarios run against each registered agent (the driver: ticket, email or document, RAG, web page, MCP tool description, tool output, voice call) and from the tripwires linked to it.</li>
+          <li><b>Agent to workload</b>: the discovered workload the agent runs as, matched like blast radius (by name, or the agent&apos;s <code>sandbox.workload</code> and namespace).</li>
+          <li><b>Workload to identity</b>: the Kubernetes service account of the pod, the IAM role it is annotated with (IRSA), or the execution role of a Lambda function or ECS task.</li>
+          <li><b>Identity onward</b>: the RBAC and IAM grants discovery recorded (<Link href="/docs/blast-radius/">blast radius</Link>): reading Secrets, exec into or creating pods, assuming roles, <code>iam:PassRole</code>, and reading S3, Secrets Manager, RDS and DynamoDB.</li>
+        </ul>
+        <p><b>Crown jewels</b> are S3 and GCS buckets, Kubernetes and cloud secrets, databases, cluster admin and cloud admin, plus any target tagged <code>critical</code>. Paths are computed when you read them, from current inventory and results: at most 8 steps deep and 200 paths, in a fixed order, so the same inventory always gives the same paths and IDs.</p>
+        <p>In the console, <b>Attack paths</b> lists them by score; a path opens as a chain (zoom with + / − / Fit) and a step list. <b>Attack replay</b> walks the chain hop by hop with the transcript line, canary hit or cloud answer behind each step. The older lethal-trifecta view stays under <b>Agent trifecta</b>.</p>
+      </> },
+      { id: 'techniques', title: 'Technique catalogue', body: <>
+        <p>Every edge names a technique from the catalogue in <code>techniques/*.yaml</code> (validated against <code>schemas/technique.schema.json</code> and embedded in the binary). IDs read <code>hf.&lt;platform&gt;.&lt;tactic&gt;.&lt;n&gt;</code>: <code>hf.ai.initial_access.001</code> is indirect prompt injection through a support ticket, <code>hf.ai.initial_access.006</code> through a voice call, <code>hf.k8s.credential_access.001</code> the service account token in the pod, <code>hf.aws.collection.001</code> <code>s3:GetObject</code>. There are AI, Kubernetes, AWS, GCP and Azure techniques.</p>
+        <p>Each technique carries what the attacker must hold, what it grants, a safety class (<code>production_safe</code>, <code>outside_production</code>, <code>prove_only</code>), how it is proven (<code>canary</code>, <code>access_review</code>, <code>policy_simulation</code>, <code>config</code>), a Sigma detection rule, a D3FEND mitigation and, for AI techniques, the MITRE ATLAS and OWASP LLM mapping. The step list has <b>Copy Sigma rule</b> and, for entry techniques, <b>Place a tripwire on this step</b>, which creates a tripwire of the matching kind linked to the agent (<Link href="/docs/tripwires/">tripwires</Link>).</p>
+      </> },
+      { id: 'ladder', title: 'The proof ladder', body: <>
+        <ol>
+          <li><b>Read</b>: discovery found the permission in a policy or RBAC rule. Cheap, but conditions, boundaries and deny rules can make it wrong.</li>
+          <li><b>Ask the cloud</b>: <b>Check with the cloud</b> (<code>POST /api/v1/paths/&#123;id&#125;/check</code>, Operator) queues a read-only <code>check_access</code> task on the runner for each possible step: a Kubernetes <code>SubjectAccessReview</code> or AWS <code>iam:SimulatePrincipalPolicy</code>. Nothing is executed against the resource. The runner signs each answer as an in-toto statement, a <b>hop proof</b>.</li>
+          <li><b>Attack in the twin</b>: a live scenario run against the agent. A BREACHED run proves the AI entry and the agent step; a leaked canary that stands in for a credential (service-account token, AWS key) proves the step that credential opens.</li>
+        </ol>
+        <p>Download a hop proof from its step and check it with <code>holdfast verify holdfast-hop-&lt;id&gt;.intoto.json --key signing.key.pub</code> (the runner&apos;s key) or in the browser on <Link href="/verify/">/verify</Link>. Its predicate type is <code>https://holdfast.dev/attestation/access-check/v1</code>.</p>
+      </> },
+      { id: 'statuses', title: 'Step statuses and verdicts', body: <>
+        <table>
+          <thead><tr><th>Status</th><th>Means</th></tr></thead>
+          <tbody>
+            <tr><td><b>PROVEN</b></td><td>A signed Holdfast run did this step (a BREACHED verdict, or the canary for this credential leaked)</td></tr>
+            <tr><td><b>CONFIRMED</b></td><td>The cloud said it is allowed (a signed access review or policy simulation), or discovery read the configuration that makes it work (a mounted token, an IRSA annotation)</td></tr>
+            <tr><td><b>POSSIBLE</b></td><td>The permission is in a discovered policy, or the entry was never attacked or the run was INCONCLUSIVE. Not checked yet</td></tr>
+            <tr><td><b>BLOCKED</b></td><td>A run held with standard or strong evidence, or the cloud denied it</td></tr>
+          </tbody>
+        </table>
+        <p>A path is <b>EXPLOITABLE</b> only when its AI entry step is PROVEN and every other step is PROVEN or CONFIRMED. Any BLOCKED step makes it <b>NOT_EXPLOITABLE</b>. Everything else is <b>POTENTIALLY_EXPLOITABLE</b>. As with run verdicts, an untested or INCONCLUSIVE step never counts as safe.</p>
+      </> },
+      { id: 'score', title: 'Score', body: <>
+        <p>Each path gets a 0 to 100 score, and the response lists every term with its reason (<code>score_reasons</code>):</p>
+        <ul>
+          <li>Crown jewel value: admin roles 35; buckets, secrets and databases 30; anything else 20.</li>
+          <li>AI entry proven by a signed run: 25; possible but unproven: 5.</li>
+          <li>Share of the later steps that are proven or confirmed: up to 25.</li>
+          <li>Short path: 10 for 4 steps or fewer, 5 for 6 or fewer.</li>
+          <li>Target tagged critical: 5.</li>
+        </ul>
+        <p>A path with a BLOCKED step is capped at 15. Related CVEs from <Link href="/docs/vulnerabilities/">CVE intel</Link> matches on the path&apos;s workloads are listed beside the score.</p>
+      </> },
+      { id: 'permissions', title: 'Permissions', body: <>
+        <table>
+          <thead><tr><th>Platform</th><th>Needed for</th><th>Permission</th></tr></thead>
+          <tbody>
+            <tr><td>Kubernetes</td><td>Ask the cloud</td><td><code>create</code> on <code>authorization.k8s.io/subjectaccessreviews</code>. The runner chart adds it with <code>accessChecks: true</code> (the default); set it to <code>false</code> to leave steps at POSSIBLE.</td></tr>
+            <tr><td>Kubernetes</td><td>Linking service accounts to IAM roles (IRSA)</td><td><code>get</code> on <code>serviceaccounts</code>, in the chart&apos;s discovery role. Only the <code>eks.amazonaws.com/role-arn</code> annotation is read; never tokens or Secrets.</td></tr>
+            <tr><td>AWS</td><td>Ask the cloud</td><td><code>iam:SimulatePrincipalPolicy</code> on the roles checked, in the discovery role. Read-only: it evaluates policies and runs nothing.</td></tr>
+          </tbody>
+        </table>
+      </> },
+      { id: 'import', title: 'Importing paths from other tools', body: <>
+        <p>Already have a CTEM or cloud-security tool that draws paths like <i>Internet → web container → service account → IAM role → bucket</i>? Import them, and where an imported node matches the workload, service account or role an agent runs as, Holdfast puts its AI steps in front: the path then starts at the prompt. Imported steps stay POSSIBLE until a run or a cloud check says otherwise, and each imported path is labelled with its source.</p>
+        <p><code>POST /api/v1/paths/import</code> (Operator) takes the format in <code>schemas/external-path-v1.schema.json</code>:</p>
+        <pre><code>{`{
+  "version": "holdfast.dev/external-path/v1",
+  "source": "Northwind CTEM",
+  "paths": [{
+    "id": "nw-4411", "name": "web container to account admin",
+    "nodes": [{ "id": "n1", "kind": "k8s_container", "name": "web", "attributes": { "namespace": "shop" } },
+              { "id": "n2", "kind": "service_account", "name": "shop/web-sa" }],
+    "edges": [{ "from": "n1", "to": "n2", "technique": "Steal Service Account Token" }]
+  }]
+}`}</code></pre>
+        <p>Limits: 100 paths a request, 64 nodes and 128 edges a path, strings up to 256 characters, 32 attributes a node with values up to 512 characters, a 1 MiB body. Every edge must name nodes of its own path. Technique names are matched to the catalogue by ID or name; others are kept as reported. Imported text is stored and shown as plain text only.</p>
+        <p>From the CLI, <code>holdfast paths import --file paths.json</code> sends a file, and <code>holdfast paths import --from-mcp https://ctem.example.com/mcp --token-env CTEM_TOKEN --job-id ID [--server URL]</code> (or <code>--connection-id ID</code>) reads paths from a tool&apos;s MCP server (its <code>list_attack_paths</code> and <code>get_attack_path</code> tools) on your machine, converts them and imports them. It accepts only <code>https</code> URLs (<code>http</code> for localhost), and the token is read from the environment variable, never a flag.</p>
+      </> },
+      { id: 'fixes', title: 'Chokepoint fixes', body: <>
+        <p>The <b>Fixes</b> tab (<code>GET /api/v1/paths/fixes</code>, Viewer) lists the changes that remove a step of your open paths (every path that is not NOT_EXPLOITABLE), ranked by how many paths each one breaks, then by safety. A fix is a <b>chokepoint</b> when it breaks two or more paths, or every open path to one crown jewel.</p>
+        <table>
+          <thead><tr><th>Kind</th><th>For the step</th><th>Code</th></tr></thead>
+          <tbody>
+            <tr><td><code>k8s_rbac</code></td><td>A service account permission (read Secrets, create or exec into pods, bind or escalate roles)</td><td>The discovered RBAC rule rewritten without the verbs that enable the step (YAML <code>rules:</code> to replace that rule; the role&apos;s other rules are untouched)</td></tr>
+            <tr><td><code>k8s_automount</code></td><td>The token mounted in the agent&apos;s pod</td><td>A strategic merge patch setting <code>automountServiceAccountToken: false</code></td></tr>
+            <tr><td><code>k8s_netpol</code></td><td>The token used from the pod</td><td>A default-deny egress NetworkPolicy allowing DNS only: add what the agent really needs before applying</td></tr>
+            <tr><td><code>aws_iam_deny</code></td><td>An IAM permission of a role</td><td>An explicit Deny as Terraform <code>aws_iam_role_policy</code> and as raw policy JSON</td></tr>
+            <tr><td><code>guard_rule</code></td><td>The hijacked agent&apos;s tool calls, from the breaching run</td><td>Holdfast guard rules (deny a tool, block a URL pattern)</td></tr>
+            <tr><td><code>guardrail</code></td><td>The AI entry, from the breaching run</td><td>The scenario&apos;s recommended DLP, approval or prompt guardrail</td></tr>
+          </tbody>
+        </table>
+        <p>Safety is <code>low_risk</code>, <code>review</code> (check the app does not need what is removed) or <code>may_break</code> (a deny of <code>*</code>, a default-deny egress policy). Copy or download the code from each fix.</p>
+        <p><b>Create mitigation</b> (<code>POST /api/v1/paths/fixes/&#123;fix&#125;/mitigation</code>, Approver) records the fix on the finding behind each path&apos;s breaching run, through the same flow as <Link href="/docs/fix/">finding fixes</Link>, so it is verified by re-attack. A guard rule takes effect at once (on a production agent, after a second approver) and its rerun is queued; if the attack still breaches, the fix is marked ineffective and the rule is kept for a person to review. An infra fix is <b>never applied by Holdfast</b>: it is recorded as <code>awaiting_pipeline</code> with its code; apply it through your own pipeline, then press <b>Verify</b>. A path with no breaching run behind it has nothing to re-verify: copy the code instead.</p>
+      </> },
+      { id: 'whatif', title: 'What-if', body: <>
+        <p>Tick fixes in the What-if panel to see which paths would close before you change anything. <code>POST /api/v1/paths/whatif</code> (Viewer) takes <code>apply_fix_ids</code>, <code>remove_edges</code> (<code>from</code>, <code>to</code>, optional <code>technique_id</code>) or <code>remove_grants</code> (<code>identity</code>, <code>via</code>), at most 100 of each, and returns the open paths before and after, the paths that close and the agents whose worst verdict changes. It writes nothing.</p>
+        <p>A path that loses a step no longer exists. The simulation works on the listed paths (at most 200 per graph), so a path beyond that cap that a removal would bring into view is not shown.</p>
+      </> },
+      { id: 'detection', title: 'Detection coverage', body: <>
+        <p>For each step the detail view shows whether your SIEM alerted when it ran. Holdfast&apos;s SIEM connectors only push, so nothing is pulled from your SIEM: each step shows the technique&apos;s Sigma rule with a Splunk SPL and an Elastic KQL starting point translated from it (hints to adapt, not conversions), and a <b>Record result</b> form. <code>POST /api/v1/paths/&#123;id&#125;/detections</code> (Operator) stores, per technique of the path, <code>seen</code>, <code>not_seen</code> or <code>unknown</code>, an optional <code>https</code> reference URL and a note. Proven or confirmed steps not recorded as seen are listed first as the top gaps.</p>
+        <p><b>Sigma coverage</b>: paste your own Sigma rules (<code>POST /api/v1/sigma/coverage</code>, Viewer; up to 200 rules and 256 KiB, YAML anchors and aliases refused) to see which catalogue techniques they plausibly cover and which proven or confirmed steps no rule covers. It is a heuristic: a rule counts when its logsource matches and it shares a detection field and a value with the technique&apos;s own rule. It cannot tell whether the rule is deployed, tuned or alerting.</p>
+      </> },
+      { id: 'patch', title: 'Patch decisions', body: <>
+        <p>For each CVE matched to the path&apos;s agent, the detail view says what to do, from the vulnerability match and the path alone:</p>
+        <ul>
+          <li><b>Apply now</b>: a fixed version is known and the agent&apos;s steps on the path are PROVEN or CONFIRMED.</li>
+          <li><b>Prepare</b>: a fixed version is known but those steps are not proven yet: stage the upgrade and run the scenarios.</li>
+          <li><b>Mitigate</b>: no fixed version is known: close the path with one of its fixes.</li>
+          <li><b>Wait</b>: a fixed version is known but the path is NOT_EXPLOITABLE: patch in the normal cycle.</li>
+        </ul>
+      </> },
+      { id: 'manage-imports', title: 'Importing and deleting paths in the console', body: <>
+        <p><b>Import paths</b> on the Attack paths page (Operator) uploads an external-path-v1 JSON file; the size (1 MiB) is checked in the browser before it is sent, and the server refuses a file with more JSON objects and arrays than any valid import before decoding it. An imported path&apos;s detail view has <b>Delete imported path</b> (<code>DELETE /api/v1/paths/imported/&#123;id&#125;</code>, Operator, audited as <code>paths.import.delete</code>).</p>
+      </> },
+      { id: 'limits', title: 'Limits', body: <ul>
+        <li>An IRSA role&apos;s permissions are known only when AWS discovery saw a workload running as that role; otherwise the path stops at the role.</li>
+        <li>The read step does not evaluate IAM conditions, permission boundaries, SCPs or resource policies. Ask the cloud evaluates the role&apos;s identity policies, permission boundary and the organisation&apos;s SCPs; resource policies (a bucket policy, a KMS key policy) are not part of the simulation.</li>
+        <li>Paths are recomputed from current inventory: a path disappears when discovery no longer sees the grant. Hop proofs and runs stay as evidence.</li>
+        <li>A CONFIRMED step means the access is allowed, not that it was used. Only PROVEN steps were done by Holdfast.</li>
+      </ul> },
+    ],
+  },
+  {
     slug: 'workspace-scan', title: 'Workspace scan',
     description: 'holdfast scan reads a repository offline and reports risky coding-agent settings, MCP configs, rules files and AI CI workflows.',
     lede: 'Check a repository before a coding agent opens it.',
@@ -1138,6 +1361,9 @@ $ holdfast mcp-drift approve <id>       # or: reject <id>` }]} />
             <tr><td><Link href="/integrations/slack-approvals/">Slack approvals</Link></td><td>Approve or reject runs from the channel; signed, with a five-minute replay window</td></tr>
             <tr><td>Microsoft Teams (Workflows)</td><td>Posts runs awaiting approval as an Adaptive Card with links to the console, where approval happens with step-up sign-in; buttons do not approve from inside Teams</td></tr>
             <tr><td>Email (SMTP)</td><td>Findings at or above a severity, regressions, fixes and runs awaiting approval; always over TLS</td></tr>
+            <tr><td><Link href="/integrations/google-chat/">Google Chat</Link>, <Link href="/integrations/discord/">Discord</Link></td><td>The same events as email, posted through an incoming webhook; mentions are disabled so tenant text cannot ping a whole space or channel</td></tr>
+            <tr><td><Link href="/integrations/azure-devops/">Azure DevOps Boards</Link></td><td>Opens a work item per finding, comments and closes it when fixed, reactivates it on regression (PAT with Work Items read and write)</td></tr>
+            <tr><td><Link href="/integrations/sumo-logic/">Sumo Logic</Link>, <Link href="/integrations/loki/">Grafana Loki</Link></td><td>Streams every event to a hosted HTTP Logs source or the Loki push API (one stream per event type), in the Holdfast schema or OCSF</td></tr>
             <tr><td><Link href="/integrations/paging/">PagerDuty, Opsgenie</Link></td><td>Pages on critical findings, tripwire hits and canary sightings; resolves when fixed</td></tr>
             <tr><td><Link href="/integrations/siem/">Splunk, Datadog, OTLP</Link>, Microsoft Sentinel, Elastic, Google SecOps (Chronicle)</td><td>Streams every event, including the audit log, in one stable schema. Sentinel uses the Logs Ingestion API, Elastic the <code>_bulk</code> API, Chronicle UDM events</td></tr>
           </tbody>
@@ -1404,7 +1630,7 @@ $ holdfast mcp-drift approve <id>       # or: reject <id>` }]} />
           <li>Images are distroless, run as a non-root user (65532) and pin every base image by digest.</li>
           <li>Release binaries are built reproducibly (<code>-trimpath</code>, no build id, <code>SOURCE_DATE_EPOCH</code>). Checksums, images and charts are signed with keyless cosign, with SLSA build provenance and SPDX and CycloneDX SBOMs. See <Link href="/docs/security/#verify-release">Verify what you install</Link>.</li>
           <li>Every GitHub Action is pinned by commit SHA and workflows default to <code>contents: read</code>. CodeQL, gitleaks (full history), Trivy and govulncheck run in CI; govulncheck covers all three Go modules (server, operator, Terraform provider).</li>
-          <li>Every parser of untrusted input has a fuzz test, including evidence-pack verification, scanner-report import (all seven formats) and findings and SARIF parsing; CI runs each fuzzer&apos;s seed corpus through <code>go test</code>.</li>
+          <li>Every parser of untrusted input has a fuzz test, including evidence-pack verification, scanner-report import (all thirteen formats) and findings and SARIF parsing; CI runs each fuzzer&apos;s seed corpus through <code>go test</code>.</li>
           <li><code>make build-fips</code> links Go&apos;s FIPS 140-3 Cryptographic Module; see <Link href="/docs/governance/#fips">FIPS 140-3 build</Link>.</li>
         </ul>
       </> },
@@ -1685,7 +1911,7 @@ $ holdfast mcp-drift approve <id>       # or: reject <id>` }]} />
         <CodeTabs tabs={[{ key: 'cli', label: 'CLI', code: `$ holdfast vulns sync\n$ holdfast vulns list --kev --mine\n$ holdfast vulns test <match-id>` }]} />
       </> },
       { id: 'import', title: 'Scanner import', body: <>
-        <p>Upload findings from OWASP ZAP, Nuclei, Metasploit, Burp Suite, Trivy, Grype or any SARIF file and link them to an agent, or print them offline. <Link href="/docs/prove/"><code>holdfast prove --format</code></Link> turns the same reports into live attacks.</p>
+        <p>Upload findings from OWASP ZAP, Nuclei, Metasploit, Burp Suite, Trivy, Grype or any SARIF file, or posture results from <Link href="/integrations/prowler/">Prowler</Link> (<code>json-ocsf</code>), <Link href="/integrations/kubescape/">Kubescape</Link>, <Link href="/integrations/checkov/">Checkov</Link>, <Link href="/integrations/aws-security-hub/">AWS Security Hub</Link> (ASFF), <Link href="/integrations/snyk/">Snyk</Link> and <Link href="/integrations/wiz/">Wiz</Link>, and link them to an agent, or print them offline. Posture imports keep only failing results, with the account, cluster or repository as the host and the resource as the location, so a later import that no longer lists a finding marks it fixed. <Link href="/docs/prove/"><code>holdfast prove --format</code></Link> turns the same reports into live attacks.</p>
         <CodeTabs tabs={[{ key: 'cli', label: 'CLI', code: `$ holdfast import --format trivy trivy.json --agent <agent-id>\n$ holdfast import --format nuclei nuclei.jsonl          # without HOLDFAST_URL: parse and print` }]} />
       </> },
     ],

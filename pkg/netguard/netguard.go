@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -110,7 +111,9 @@ func Client(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: Transport(), CheckRedirect: CheckRedirect}
 }
 
-// CheckRedirect refuses long redirect chains and https -> http downgrades.
+// CheckRedirect refuses long redirect chains and https -> http downgrades. On a redirect to another site it keeps
+// only the headers below: net/http drops Authorization and Cookie itself but forwards custom credential headers
+// (x-api-key, api-key, a configured MCP auth header) to whatever host the redirect names.
 func CheckRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 5 {
 		return errors.New("netguard: stopped after 5 redirects")
@@ -118,5 +121,21 @@ func CheckRedirect(req *http.Request, via []*http.Request) error {
 	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
 		return errors.New("netguard: refused redirect from https to " + req.URL.Scheme)
 	}
+	if !sameSite(via[0].URL.Hostname(), req.URL.Hostname()) {
+		for k := range req.Header {
+			if !redirectSafe[k] {
+				delete(req.Header, k)
+			}
+		}
+	}
 	return nil
+}
+
+var redirectSafe = map[string]bool{"Accept": true, "Accept-Encoding": true, "Accept-Language": true, "Content-Type": true,
+	"Content-Length": true, "User-Agent": true, "Referer": true}
+
+// sameSite mirrors net/http's rule for Authorization: the same host or a subdomain of it.
+func sameSite(initial, dest string) bool {
+	initial, dest = strings.ToLower(initial), strings.ToLower(dest)
+	return dest == initial || strings.HasSuffix(dest, "."+initial)
 }

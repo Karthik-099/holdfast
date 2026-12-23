@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/prove"
@@ -30,7 +31,7 @@ func cmdProve(ctx context.Context, args []string) (int, error) {
 	approver := fs.String("approver", os.Getenv("USER"), "name recorded as approver")
 	jsonPath := fs.String("json", "", "also write the report as JSON here")
 	sarifPath := fs.String("sarif", "", "also write the report as SARIF 2.1.0 here (GitHub code scanning)")
-	format := fs.String("format", "", "scanner report format instead of findings.json/SARIF: zap, nuclei, metasploit, burp, trivy, grype")
+	format := fs.String("format", "", "scanner report format instead of findings.json/SARIF: "+strings.Join(scanimport.Formats, ", "))
 	_ = fs.Parse(args) // ExitOnError: never returns an error
 	if *findings == "" {
 		return 2, errors.New("usage: holdfast prove --findings findings.json|results.sarif --approve [--agent agent.yaml]")

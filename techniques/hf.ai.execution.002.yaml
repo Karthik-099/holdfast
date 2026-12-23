@@ -1,0 +1,33 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.execution.002
+name: "Tool abuse through a connected MCP server"
+tactic: execution
+platform: ai
+summary: "The agent invokes a privileged MCP tool with arguments the attacker chose."
+needs:
+  kind: agent
+grants:
+  kind: external
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-EAL
+  name: "Executable Allowlisting"
+atlas: AML.T0053
+owasp_llm: LLM06
+tripwire: mcp
+sigma: |
+  title: Unexpected MCP tool call
+  id: 6f1e0c2a-0009-4a5b-9c1d-000000000009
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      tool|contains:
+        - 'mcp__'
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

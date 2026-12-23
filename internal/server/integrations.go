@@ -282,6 +282,9 @@ func (s *Server) updateIntegration(w http.ResponseWriter, r *http.Request, p *Pr
 			for _, k := range spec.SecretKeys() {
 				secret[k] = true
 			}
+			if err := secretsReentered(cur, in.Config, spec.SecretKeys()); err != nil {
+				return err
+			}
 			for k, v := range in.Config {
 				if secret[k] && v == "" {
 					continue
@@ -462,6 +465,11 @@ func (s *Server) leaseTask(ctx context.Context, id *runnerIdentity) (*runnerapi.
 				return err
 			}
 		}
+		if t.Kind == "check_access" {
+			if t.Check, err = checkTask(ctx, tx, t.ID); err != nil {
+				return err
+			}
+		}
 		if t.Provider == "external" {
 			if t.Config == nil {
 				t.Config = map[string]string{}
@@ -502,6 +510,8 @@ func (s *Server) runnerTaskResult(w http.ResponseWriter, r *http.Request) error 
 			return errf(http.StatusConflict, "task is %s; result discarded", status)
 		case kind == "contain" || kind == "restore":
 			return containResult(r.Context(), tx, id, taskID, kind, &in)
+		case kind == "check_access":
+			return checkResult(r.Context(), tx, id, taskID, &in)
 		}
 		taskStatus, intStatus, msg := "completed", "ok", ""
 		switch {

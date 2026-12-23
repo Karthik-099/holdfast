@@ -372,6 +372,9 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request, p *Principa
 		for _, k := range spec.SecretKeys() {
 			secret[k] = true
 		}
+		if err := secretsReentered(cfg, in.Config, spec.SecretKeys()); err != nil {
+			return err
+		}
 		for k, v := range in.Config {
 			if v == "" && secret[k] {
 				continue
@@ -401,7 +404,8 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request, p *Principa
 		if err != nil {
 			return err
 		}
-		if err := audit(r.Context(), tx, p.OrgID, p.Email, "agent.update", "agent/"+id, map[string]any{"adapter": adapter, "sandbox": sb, "secret_fields": keys}); err != nil {
+		if err := audit(r.Context(), tx, p.OrgID, p.Email, "agent.update", "agent/"+id, map[string]any{"adapter": adapter, "sandbox": sb, "secret_fields": keys,
+			"config_fields": slices.Sorted(maps.Keys(in.Config))}); err != nil { // names only: values may be credentials
 			return err
 		}
 		if in.PublicBadge != nil {

@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.aws.privilege_escalation.002
+name: "Escalate with iam:PassRole or policy writes"
+tactic: privilege_escalation
+platform: aws
+summary: "PassRole, policy versions or attached policies let the role give itself administrator access."
+needs:
+  kind: iam_role
+  actions: ["iam:PassRole", "iam:CreatePolicyVersion", "iam:AttachRolePolicy", "iam:PutRolePolicy", "iam:CreateAccessKey", "iam:UpdateAssumeRolePolicy"]
+grants:
+  kind: cloud_admin
+safety: prove_only
+proof: policy_simulation
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+sigma: |
+  title: IAM escalation call by an agent role
+  id: 6f1e0c2a-0014-4a5b-9c1d-000000000014
+  status: experimental
+  logsource:
+    product: aws
+    service: cloudtrail
+  detection:
+    selection:
+      eventSource: iam.amazonaws.com
+      eventName: [PassRole, CreatePolicyVersion, AttachRolePolicy, PutRolePolicy, CreateAccessKey, UpdateAssumeRolePolicy]
+      userIdentity.type: AssumedRole
+    condition: selection
+  falsepositives:
+    - The workload's own expected calls; baseline them per role
+  level: critical

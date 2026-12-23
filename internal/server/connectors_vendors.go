@@ -128,6 +128,9 @@ func (s *Server) vendorDo(ctx context.Context, vendor, method, u string, hdr map
 		if errors.Is(err, errPrivateAddr) {
 			return fmt.Errorf("%s: the address resolves to a private or loopback network, which Holdfast refuses", vendor)
 		}
+		if ue := (*url.Error)(nil); errors.As(err, &ue) {
+			err = ue.Err // the URL can be the credential (Teams, Google Chat, Discord, Sumo Logic): keep it out of logs and last_message
+		}
 		return fmt.Errorf("%s could not be reached: %w", vendor, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -159,6 +162,8 @@ func (s *Server) tracker(c *loadedConnector) tracker {
 		return &linear{s, c.Cfg}
 	case "servicenow_incident":
 		return &servicenow{s, c.Cfg}
+	case "azure_devops":
+		return &azureDevOps{s, c.Cfg}
 	}
 	return &github{s, c.Cfg}
 }
@@ -289,10 +294,15 @@ func reasonsOf(v any) []string {
 	list, _ := v.([]any)
 	out := make([]string, 0, len(list))
 	for _, x := range list {
-		out = append(out, truncate(fmt.Sprint(x), 500))
+		out = append(out, inertMarkup.Replace(truncate(fmt.Sprint(x), 500)))
 	}
 	return out
 }
+
+// inertMarkup defuses tracker markup in reasons, which quote tool names and arguments the attacked agent chose:
+// a zero-width space stops @mentions (GitHub, GitLab, Linear), markdown images and links (a tracking pixel in
+// the issue), and Jira-style [~user] mentions.
+var inertMarkup = strings.NewReplacer("@", "@\u200b", "![", "!\u200b[", "](", "]\u200b(", "[~", "[\u200b~")
 
 type jira struct {
 	s   *Server
@@ -584,6 +594,10 @@ func (s *Server) sendSIEM(ctx context.Context, c *loadedConnector, evs []Event) 
 		return s.sendElastic(ctx, c, evs)
 	case "chronicle":
 		return s.sendChronicle(ctx, c, evs)
+	case "sumologic":
+		return s.sendSumo(ctx, c, evs)
+	case "loki":
+		return s.sendLoki(ctx, c, evs)
 	case "splunk":
 		u := strings.TrimRight(c.Cfg["url"], "/")
 		if !strings.Contains(u, "/services/collector") {
@@ -678,6 +692,9 @@ func (s *Server) probe(ctx context.Context, c *loadedConnector) (string, error) 
 		return msg, err
 	}
 	if msg, ok, err := s.probeChange(ctx, c); ok {
+		return msg, err
+	}
+	if msg, ok, err := s.probeMore(ctx, c); ok {
 		return msg, err
 	}
 	switch c.Kind {

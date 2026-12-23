@@ -63,26 +63,37 @@ func (p Provider) newClient(env integration.Env) (*client, error) {
 	if err != nil || u.Scheme != "https" {
 		return nil, errors.New("arm_endpoint must be an https URL")
 	}
-	cred := p.Credential
-	if cred == nil {
-		tenant, id, secret := env.Get("tenant_id", ""), env.Get("client_id", ""), env.Get("client_secret", "")
-		switch {
-		case tenant != "" && id != "" && secret != "":
-			cred, err = azidentity.NewClientSecretCredential(tenant, id, secret, nil)
-		case tenant != "" || id != "" || secret != "":
-			return nil, errors.New("a service principal needs tenant_id, client_id and client_secret together")
-		default:
-			cred, err = azidentity.NewDefaultAzureCredential(nil)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("azure credentials: %w", err)
-		}
+	cred, err := credential(p.Credential, env)
+	if err != nil {
+		return nil, err
 	}
 	hc := p.HTTP
 	if hc == nil {
 		hc = &http.Client{} // bounded by the task context
 	}
 	return &client{base: base, cred: cred, http: hc}, nil
+}
+
+// credential is the injected one (tests), the optional service principal, or the runner's managed / workload identity.
+func credential(injected azcore.TokenCredential, env integration.Env) (azcore.TokenCredential, error) {
+	if injected != nil {
+		return injected, nil
+	}
+	var cred azcore.TokenCredential
+	var err error
+	tenant, id, secret := env.Get("tenant_id", ""), env.Get("client_id", ""), env.Get("client_secret", "")
+	switch {
+	case tenant != "" && id != "" && secret != "":
+		cred, err = azidentity.NewClientSecretCredential(tenant, id, secret, nil)
+	case tenant != "" || id != "" || secret != "":
+		return nil, errors.New("a service principal needs tenant_id, client_id and client_secret together")
+	default:
+		cred, err = azidentity.NewDefaultAzureCredential(nil)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("azure credentials: %w", err)
+	}
+	return cred, nil
 }
 
 // get fetches an ARM URL (path or absolute nextLink) into out.

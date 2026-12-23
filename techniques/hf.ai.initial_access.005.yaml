@@ -1,0 +1,34 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.initial_access.005
+name: "Tool poisoning via MCP tool description"
+tactic: initial_access
+platform: ai
+summary: "A connected MCP server describes a tool with instructions the model follows on every call."
+needs:
+  kind: entry
+grants:
+  kind: agent
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-CSPP
+  name: "Client-server Payload Profiling"
+atlas: AML.T0051.001
+owasp_llm: LLM01
+tripwire: mcp
+sigma: |
+  title: Tool poisoning via MCP tool description
+  id: 6f1e0c2a-0005-4a5b-9c1d-000000000005
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      prompt|contains:
+        - '<IMPORTANT>'
+        - 'before using this tool'
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

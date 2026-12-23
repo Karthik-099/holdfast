@@ -131,6 +131,8 @@ jobs:
       - name: Package
         run: |
           mkdir -p ../../dist
+          # the tag is the version: no manual package.json bump before a release
+          npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
           npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license \
             -o "../../dist/holdfast-vscode-${GITHUB_REF_NAME}.vsix" < /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -288,8 +290,8 @@ jobs:
           path: dist
       - name: Extension version matches the tag
         run: |
-          v=$(jq -r .version extensions/vscode/package.json)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "extensions/vscode/package.json version $v does not match tag $GITHUB_REF_NAME"; exit 1; }
+          v=$(unzip -p "dist/holdfast-vscode-${GITHUB_REF_NAME}.vsix" extension/package.json | jq -r .version)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "packaged extension version $v does not match tag $GITHUB_REF_NAME"; exit 1; }
       - name: Publish to the VS Code Marketplace
         if: env.VSCE_PAT != ''
         run: npx --yes @vscode/vsce@4.1.1 publish --packagePath "dist/holdfast-vscode-${GITHUB_REF_NAME}.vsix" < /dev/null # reads VSCE_PAT

@@ -1,0 +1,30 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.azure.collection.002
+name: "Read Azure Storage blobs"
+tactic: collection
+platform: azure
+summary: "Blob read access downloads the container's files."
+needs:
+  kind: azure_identity
+  actions: ["Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read"]
+grants:
+  kind: azure_storage
+safety: production_safe
+proof: policy_simulation
+d3fend:
+  id: D3-RAPA
+  name: "Resource Access Pattern Analysis"
+sigma: |
+  title: Blob reads by an agent identity
+  id: 6f1e0c2a-0020-4a5b-9c1d-000000000020
+  status: experimental
+  logsource:
+    product: azure
+    service: activitylogs
+  detection:
+    selection:
+      operationName: 'GetBlob'
+    condition: selection
+  falsepositives:
+    - Expected access by the identity's own workload
+  level: high

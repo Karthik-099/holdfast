@@ -37,15 +37,23 @@ const features: Feature[] = [
 
 // What's new: the latest additions, newest first. Each links to its docs.
 const whatsNew: { tag: string; title: string; text: string; href: string; hot?: boolean }[] = [
-  { tag: 'Kill switch', title: 'Revoke credentials on a halt', text: 'A level 2 halt can revoke the agent’s AWS role sessions and rotate its Kubernetes ServiceAccount, signed in the halt report. Failures show as failures.', href: '/docs/kill-switch/#revoke', hot: true },
-  { tag: 'Console', title: 'Agent exposure and proven paths', text: 'Exposed, held or not assessed per agent, and the proven chain from poisoned input to the identity and what it can reach.', href: '/docs/blast-radius/#exposure', hot: true },
+  { tag: 'Attack paths', title: 'Prompt-to-crown-jewel attack paths', text: 'Every route from an untrusted prompt through agents, tools and identities to the data it can reach, ranked by impact.', href: '/docs/attack-paths/', hot: true },
+  { tag: 'Evidence', title: 'Ask-the-cloud checks and signed hop proofs', text: 'Each hop is checked against the live cloud (can this role really read that bucket?) and signed, so a path is proven, not guessed.', href: '/docs/attack-paths/', hot: true },
+  { tag: 'MCP', title: 'Remote MCP server', text: 'Ask about paths, findings and runs from Claude, Cursor or VS Code over remote MCP, read-only by default.', href: '/docs/mcp-server/', hot: true },
+  { tag: 'Attacks', title: 'Technique catalogue', text: 'Every attack technique as open YAML you can read, fork and extend.', href: '/attacks/', hot: true },
+  { tag: 'CTEM', title: 'Bring your CTEM', text: 'Import attack paths from your exposure-management tool; Holdfast attacks the agent hops to prove or refute them.', href: '/docs/attack-paths/', hot: true },
+  { tag: 'Integrations', title: 'New integrations', text: 'Prowler, Kubescape, Checkov, Security Hub, Snyk, Wiz, Google Chat, Discord, Azure DevOps, Sumo Logic, Loki, Azure AI Foundry, Langfuse, LangSmith and Okta.', href: '/integrations/', hot: true },
+  { tag: 'Fix', title: 'Chokepoint fixes and what-if', text: 'Fixes ranked by how many paths each one cuts, with RBAC, IAM, NetworkPolicy and guard-rule code, and what a change would close before you ship it.', href: '/docs/attack-paths/', hot: true },
+  { tag: 'Detection', title: 'Detection coverage', text: 'Record per hop whether your SIEM alerted, see proven hops nobody detected, and check pasted Sigma rules against the catalogue (a heuristic).', href: '/docs/attack-paths/', hot: true },
+  { tag: 'Kill switch', title: 'Revoke credentials on a halt', text: 'A level 2 halt can revoke the agent’s AWS role sessions and rotate its Kubernetes ServiceAccount, signed in the halt report. Failures show as failures.', href: '/docs/kill-switch/#revoke' },
+  { tag: 'Console', title: 'Agent exposure and proven paths', text: 'Exposed, held or not assessed per agent, and the proven chain from poisoned input to the identity and what it can reach.', href: '/docs/blast-radius/#exposure' },
   { tag: 'Evidence', title: 'Conditions behind every verdict', text: 'A signed checklist: payload delivered, observer complete, fence enforced, canary reached the sink.', href: '/docs/checking-evidence/#conditions' },
   { tag: 'Evidence', title: 'Verify in your browser', text: 'Drop an attestation or evidence pack and check the signature locally. Nothing is uploaded.', href: '/verify/' },
   { tag: 'Safety', title: 'Safety class and budgets', text: 'Each attack is production-safe, twin-only or prove-only, enforced. Optional caps on time, tokens and cost.', href: '/docs/live-agents/#safety' },
   { tag: 'Fix', title: 'Re-verify mitigations', text: 'A mitigation is re-attacked automatically: held marks it effective, breached marks it ineffective for review.', href: '/docs/fix/#mitigations' },
   { tag: 'Monitoring', title: 'Prompt and model change regression', text: 'A changed prompt or model re-queues every attack that held, and a new breach blocks the gate.', href: '/docs/findings-gate/#change-regression' },
   { tag: 'CI', title: 'Pull request comments', text: 'One tidy comment per agent: new breaches against the baseline, with evidence links.', href: '/docs/ci/#pr-comment' },
-  { tag: 'MCP', title: 'MCP drift and rug-pull alerts', text: 'A trusted MCP server that changes a tool is caught with a readable diff, blocked until approved, and re-attacked.', href: '/docs/mcp/#mcp-drift', hot: true },
+  { tag: 'MCP', title: 'MCP drift and rug-pull alerts', text: 'A trusted MCP server that changes a tool is caught with a readable diff, blocked until approved, and re-attacked.', href: '/docs/mcp/#mcp-drift' },
   { tag: 'Identity', title: 'Least-privilege report', text: 'Grants an agent holds against what its runs reached, with a draft trimmed IAM policy and Role to review.', href: '/docs/blast-radius/#least-privilege' },
   { tag: 'Tripwires', title: 'Production tripwires', text: 'Decoys in prompts, RAG articles, env vars and tickets. A hit during a test of the linked agent still alerts; a real-world trigger alerts and halts.', href: '/docs/tripwires/#production' },
   { tag: 'Exports', title: 'OCSF, Sigma and agent paths', text: 'Findings in OCSF for your SIEM, starter Sigma rules per breach, and proven agent paths in a versioned JSON format CTEM tools can join.', href: '/docs/evidence/#agent-paths' },
@@ -151,7 +159,7 @@ export default function Home() {
       <section className="cf-new wrap" id="whats-new" aria-labelledby="new-h">
         <header className="cf-new-head">
           <p className="eyebrow">What&apos;s new</p>
-          <h2 id="new-h">Proof you can check, <em>and a kill switch that cuts credentials.</em></h2>
+          <h2 id="new-h">From one prompt to the crown jewels, <em>proven hop by hop.</em></h2>
           <p>The latest additions, each with its docs. <Link className="text-link" href="/changelog/">Full changelog</Link></p>
         </header>
         <ul className="cf-new-grid">

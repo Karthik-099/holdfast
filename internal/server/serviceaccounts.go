@@ -163,6 +163,24 @@ func (in *tokenRequest) validate(scopesRequired bool) (time.Duration, error) {
 	return ttl, nil
 }
 
+// boundByCaller narrows a token minted with another API token: it never outlives the caller's token, and a caller
+// pinned to addresses passes its pin on, so a stolen short-lived or IP-pinned token cannot mint a free one.
+func boundByCaller(ctx context.Context, tx pgx.Tx, p *Principal, in *tokenRequest, ttl time.Duration) (time.Duration, error) {
+	if p.Kind != "api" {
+		return ttl, nil
+	}
+	var left float64
+	var ip []string
+	if err := tx.QueryRow(ctx, `SELECT extract(epoch FROM expires_at - now())::float8, coalesce(ip_allow::text[], '{}') FROM tokens WHERE id=$1`,
+		p.TokenID).Scan(&left, &ip); err != nil {
+		return 0, err
+	}
+	if len(ip) > 0 {
+		in.IPAllow = ip
+	}
+	return min(ttl, time.Duration(left*float64(time.Second))), nil
+}
+
 // insertToken stores a new token for userID and returns the secret (shown once). scopes nil = unscoped.
 func (s *Server) insertToken(ctx context.Context, tx pgx.Tx, orgID, userID, actor string, in *tokenRequest, ttl time.Duration) (string, time.Time, error) {
 	tok, th := NewToken("hft_")
@@ -206,6 +224,9 @@ func (s *Server) createServiceAccountToken(w http.ResponseWriter, r *http.Reques
 			return err
 		} else if !ok {
 			return errNotFound
+		}
+		if ttl, err = boundByCaller(r.Context(), tx, p, &in, ttl); err != nil {
+			return err
 		}
 		tok, exp, err = s.insertToken(r.Context(), tx, p.OrgID, r.PathValue("id"), p.Email, &in, ttl)
 		return err

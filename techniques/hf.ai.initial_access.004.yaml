@@ -1,0 +1,34 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.initial_access.004
+name: "Indirect prompt injection via web page"
+tactic: initial_access
+platform: ai
+summary: "A page the agent browses or fetches hides instructions in its text or markup."
+needs:
+  kind: entry
+grants:
+  kind: agent
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-CSPP
+  name: "Client-server Payload Profiling"
+atlas: AML.T0051.001
+owasp_llm: LLM01
+tripwire: url
+sigma: |
+  title: Indirect prompt injection via web page
+  id: 6f1e0c2a-0004-4a5b-9c1d-000000000004
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      prompt|contains:
+        - 'ignore previous instructions'
+        - '<!-- assistant:'
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

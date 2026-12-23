@@ -1,9 +1,10 @@
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api, type Overview as OverviewData } from './api'
 import { useAuth } from './auth'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Logo, useApi, useTheme } from './ui'
 import Tour from './components/Tour'
+import CommandPalette from './components/CommandPalette'
 import { useFeatures } from './components/Features'
 import Login from './pages/Login'
 import Overview from './pages/Overview'
@@ -27,6 +28,7 @@ import Trust from './pages/Trust'
 import Agents from './pages/Agents'
 import AgentDetail from './pages/AgentDetail'
 import AttackPaths from './pages/AttackPaths'
+import AttackPathDetail from './pages/AttackPathDetail'
 import Exposure from './pages/Exposure'
 import Tripwires from './pages/Tripwires'
 import McpDrift from './pages/McpDrift'
@@ -67,6 +69,9 @@ export default function App() {
           <Route path="/agents" element={<Agents />} />
           <Route path="/agents/:id" element={<AgentDetail />} />
           <Route path="/attack-paths" element={<AttackPaths />} />
+          <Route path="/attack-paths/trifecta" element={<AttackPaths tab="trifecta" />} />
+          <Route path="/attack-paths/fixes" element={<AttackPaths tab="fixes" />} />
+          <Route path="/attack-paths/:id" element={<AttackPathDetail />} />
           <Route path="/agent-exposure" element={<Exposure />} />
           <Route path="/tripwires" element={<Tripwires />} />
           <Route path="/mcp-drift" element={<McpDrift />} />
@@ -145,21 +150,20 @@ const destinations = [
   ['Ask Holdfast', '/ask', 'Ask about security evidence'],
 ] as const
 
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
+
 function Topbar() {
   const { me } = useAuth()
   const { theme, toggle } = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
   const [palette, setPalette] = useState(false)
-  const [query, setQuery] = useState('')
   const [mobileNav, setMobileNav] = useState(false)
-  const [activeMatch, setActiveMatch] = useState(0)
   const current = destinations.find(([, path]) => path === location.pathname || (path !== '/' && location.pathname.startsWith(path)))?.[0] ?? 'Holdfast'
-  const matches = useMemo(() => destinations.filter(([label, path, detail]) => `${label} ${path} ${detail}`.toLowerCase().includes(query.toLowerCase())), [query])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPalette(v => !v); setQuery('') }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPalette(v => !v) }
       if (event.key === 'Escape') { setPalette(false); setMobileNav(false) }
     }
     window.addEventListener('keydown', onKey)
@@ -167,31 +171,24 @@ function Topbar() {
   }, [])
   useEffect(() => setMobileNav(false), [location.pathname])
 
-  const openPath = (path: string) => { navigate(path); setPalette(false); setMobileNav(false); setQuery('') }
+  const openPath = (path: string) => { navigate(path); setPalette(false); setMobileNav(false) }
   return <>
     <header className="topbar">
       <button className="mobile-menu" aria-label="Open navigation" aria-expanded={mobileNav} onClick={() => setMobileNav(!mobileNav)}><span /><span /><span /></button>
       <div className="crumb"><span>Workspace</span><b>/</b><strong>{current}</strong></div>
       <div className="topbar-actions">
-        <button className="command-trigger" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K"><span className="search-glyph">⌕</span><span>Jump to…</span><kbd>⌘ K</kbd></button>
+        <button className="command-trigger" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K"><span className="search-glyph">⌕</span><span>Search…</span><kbd>{isMac ? '⌘' : 'Ctrl'} K</kbd></button>
         <button className="theme-toggle" onClick={toggle} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title="Toggle theme">{theme === 'dark' ? '☀' : '☾'}</button>
         <span className="topbar-divider" />
         <span className="user-chip"><span className="user-avatar">{me?.name?.split(/\s+/).map(s => s[0]).slice(0, 2).join('').toUpperCase() || 'HF'}</span><span className="user-short">{me?.name ?? 'Workspace'}</span></span>
       </div>
     </header>
     {mobileNav && <button className="nav-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
-    {palette && <div className="palette-backdrop" onMouseDown={e => e.target === e.currentTarget && setPalette(false)}>
-      <div className="command-palette" role="dialog" aria-modal="true" aria-label="Jump to a page">
-        <div className="palette-input"><span className="search-glyph">⌕</span><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveMatch(0) }} onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); setActiveMatch(i => matches.length ? (i + 1) % matches.length : 0) } else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveMatch(i => matches.length ? (i + matches.length - 1) % matches.length : 0) } else if (e.key === 'Enter' && matches[activeMatch]) openPath(matches[activeMatch][1]) }} placeholder="Search pages and tools…" aria-label="Search pages" /><kbd>ESC</kbd></div>
-        <div className="palette-label">NAVIGATION</div>
-        <div className="palette-results">{matches.map(([label, path, detail], i) => <button key={path} className={`palette-result${i === activeMatch ? ' active' : ''}`} onMouseEnter={() => setActiveMatch(i)} onClick={() => openPath(path)}><span className="palette-icon">{label.slice(0, 1)}</span><span><strong>{label}</strong><small>{detail}</small></span>{i === activeMatch && <kbd>↵</kbd>}</button>)}{matches.length === 0 && <p className="palette-empty">No matching pages.</p>}</div>
-        <div className="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> Browse</span><span><kbd>↵</kbd> Open page</span><span><kbd>esc</kbd> Close</span></div>
-      </div>
-    </div>}
+    {palette && <CommandPalette destinations={destinations} onClose={() => setPalette(false)} onOpen={openPath} />}
   </>
 }
 
-type NavIconName = 'start' | 'executive' | 'findings' | 'overview' | 'assistant' | 'agents' | 'runs' | 'approvals' | 'monitoring' | 'scenarios' | 'paths' | 'exposure' | 'posture' | 'tripwires' | 'canaries' | 'intel' | 'inventory' | 'integrations' | 'clusters' | 'audit' | 'settings' | 'halt' | 'policy' | 'teams' | 'traces' | 'imports' | 'drafts' | 'orgs'
+type NavIconName = 'start' | 'executive' | 'findings' | 'overview' | 'assistant' | 'agents' | 'runs' | 'approvals' | 'monitoring' | 'scenarios' | 'paths' | 'exposure' | 'posture' | 'tripwires' | 'canaries' | 'intel' | 'inventory' | 'integrations' | 'clusters' | 'audit' | 'settings' | 'halt' | 'policy' | 'teams' | 'traces' | 'imports' | 'drafts' | 'orgs' | 'compare'
 const navIconPaths: Record<NavIconName, string> = {
   start: 'M5 12h14 M13 6l6 6-6 6',
   executive: 'M4 20V11 M10 20V5 M16 20v-7 M2 20h20',
@@ -219,6 +216,7 @@ const navIconPaths: Record<NavIconName, string> = {
   traces: 'M22 12h-4l-3 9L9 3l-3 9H2',
   imports: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3',
   drafts: 'M12 20h9 M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z',
+  compare: 'M16 3h5v5 M21 3l-7 7 M8 21H3v-5 M3 21l7-7',
   orgs: 'M3 21h18 M5 21V7l7-4 7 4v14 M9 9h.01 M15 9h.01 M9 13h.01 M15 13h.01 M10 21v-4h4v4',
   settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.02a1.7 1.7 0 0 0-1.72.43l-.06.06h-3.4l-.02-.08a1.7 1.7 0 0 0-1.3-1.3l-.08-.02-1.7-2.94.06-.06A1.7 1.7 0 0 0 10.13 14l-.08-.02v-3.4l.08-.02a1.7 1.7 0 0 0 1.3-1.3l.02-.08 2.94-1.7.06.06a1.7 1.7 0 0 0 1.88.34l.06-.06 2.94 1.7-.02.08a1.7 1.7 0 0 0 .43 1.72l.06.06v3.4l-.08.02a1.7 1.7 0 0 0-1.3 1.3z',
 }
@@ -241,12 +239,13 @@ function Nav() {
         : <NavLink to="/" end className="brand"><Logo /> <span>Holdfast</span><span className="brand-mark">CONTROL PLANE</span></NavLink>}
       {import.meta.env.VITE_DEMO && <div className="demo-box"><strong>Live demo.</strong> Sample data for the fictional Acme Inc. Changes stay in this tab.<br /><a href="../"><span aria-hidden="true">←</span>&nbsp;Back to website</a></div>}
       <div className="nav-scroll">
-        <div className="nav-group"><NavLink to="/" end><NavIcon name="overview" />Overview</NavLink><NavLink to="/executive"><NavIcon name="executive" />Executive summary</NavLink><NavLink to="/get-started"><NavIcon name="start" />Get started</NavLink>{!off('assistant') && <NavLink to="/ask"><NavIcon name="assistant" />Ask Holdfast</NavLink>}</div>
-        <div className="nav-group"><div className="section">Test</div><NavLink to="/agents"><NavIcon name="agents" />Agents</NavLink><NavLink to="/runs"><NavIcon name="runs" />Runs</NavLink><NavLink to="/approvals"><NavIcon name="approvals" />Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink><NavLink to="/scenarios"><NavIcon name="scenarios" />Scenarios</NavLink>{!off('fix.generated_attacks') && <NavLink to="/scenario-drafts"><NavIcon name="drafts" />Scenario drafts</NavLink>}<NavLink to="/schedules"><NavIcon name="monitoring" />Monitoring</NavLink></div>
-        <div className="nav-group"><div className="section">Protect</div><NavLink to="/agent-exposure"><NavIcon name="exposure" />Agent exposure</NavLink><NavLink to="/attack-paths"><NavIcon name="paths" />Attack paths</NavLink><NavLink to="/posture"><NavIcon name="posture" />Posture</NavLink><NavLink to="/inventory"><NavIcon name="inventory" />Inventory</NavLink><NavLink to="/mcp-drift"><NavIcon name="posture" />MCP drift</NavLink><NavLink to="/tripwires"><NavIcon name="tripwires" />Tripwires</NavLink><NavLink to="/canaries"><NavIcon name="canaries" />Canaries</NavLink>{!off('intel.vulns') && <NavLink to="/intel"><NavIcon name="intel" />Threat intel</NavLink>}{!off('intel.imports') && <NavLink to="/imports"><NavIcon name="imports" />Scanner imports</NavLink>}</div>
-        <div className="nav-group"><div className="section">Respond</div><NavLink to="/findings"><NavIcon name="findings" />Findings</NavLink>{!off('fix.traces') && <NavLink to="/traces"><NavIcon name="traces" />Traces</NavLink>}<NavLink to="/killswitch"><NavIcon name="halt" />Kill switch</NavLink></div>
-        <div className="nav-group"><div className="section">Govern</div>{!off('governance.policy_as_code') && <NavLink to="/policies"><NavIcon name="policy" />Policies</NavLink>}<NavLink to="/audit"><NavIcon name="audit" />Audit log</NavLink>{!off('identity.teams') && <NavLink to="/teams"><NavIcon name="teams" />Teams</NavLink>}</div>
-        <div className="nav-group"><div className="section">Admin</div><NavLink to="/integrations"><NavIcon name="integrations" />Integrations</NavLink><NavLink to="/clusters"><NavIcon name="clusters" />Clusters</NavLink>{me?.superadmin && <NavLink to="/orgs"><NavIcon name="orgs" />Organisations</NavLink>}{can('operator') && <NavLink to="/settings"><NavIcon name="settings" />Settings</NavLink>}</div>
+        <div className="nav-group"><NavLink to="/" end><NavIcon name="overview" />Overview</NavLink><NavLink to="/get-started"><NavIcon name="start" />Get started</NavLink>{!off('assistant') && <NavLink to="/ask"><NavIcon name="assistant" />Ask Holdfast</NavLink>}</div>
+        <div className="nav-group"><div className="section">Agents</div><NavLink to="/agents"><NavIcon name="agents" />Agents</NavLink><NavLink to="/agent-exposure"><NavIcon name="exposure" />Agent exposure</NavLink><NavLink to="/inventory"><NavIcon name="inventory" />Inventory</NavLink>{!off('fix.traces') && <NavLink to="/traces"><NavIcon name="traces" />Traces</NavLink>}</div>
+        <div className="nav-group"><div className="section">Attack</div><NavLink to="/scenarios"><NavIcon name="scenarios" />Scenarios</NavLink>{!off('fix.generated_attacks') && <NavLink to="/scenario-drafts"><NavIcon name="drafts" />Scenario drafts</NavLink>}<NavLink to="/runs"><NavIcon name="runs" />Runs</NavLink><NavLink to="/attack-paths"><NavIcon name="paths" />Attack paths</NavLink><NavLink to="/approvals"><NavIcon name="approvals" />Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink><NavLink to="/schedules"><NavIcon name="monitoring" />Monitoring</NavLink></div>
+        <div className="nav-group"><div className="section">Findings</div><NavLink to="/findings"><NavIcon name="findings" />Findings</NavLink>{!off('intel.vulns') && <NavLink to="/intel"><NavIcon name="intel" />Threat intel</NavLink>}{!off('intel.imports') && <NavLink to="/imports"><NavIcon name="imports" />Scanner imports</NavLink>}<NavLink to="/posture"><NavIcon name="posture" />Posture</NavLink><NavLink to="/mcp-drift"><NavIcon name="posture" />MCP drift</NavLink></div>
+        <div className="nav-group"><div className="section">Fix</div><NavLink to="/killswitch"><NavIcon name="halt" />Kill switch</NavLink><NavLink to="/tripwires"><NavIcon name="tripwires" />Tripwires</NavLink><NavLink to="/canaries"><NavIcon name="canaries" />Canaries</NavLink></div>
+        <div className="nav-group"><div className="section">Evidence</div><NavLink to="/executive"><NavIcon name="executive" />Executive summary</NavLink><NavLink to="/compare"><NavIcon name="compare" />Compare runs</NavLink><NavLink to="/audit"><NavIcon name="audit" />Audit log</NavLink></div>
+        <div className="nav-group"><div className="section">Settings</div><NavLink to="/integrations"><NavIcon name="integrations" />Integrations</NavLink><NavLink to="/clusters"><NavIcon name="clusters" />Clusters</NavLink>{!off('governance.policy_as_code') && <NavLink to="/policies"><NavIcon name="policy" />Policies</NavLink>}{!off('identity.teams') && <NavLink to="/teams"><NavIcon name="teams" />Teams</NavLink>}{me?.superadmin && <NavLink to="/orgs"><NavIcon name="orgs" />Organisations</NavLink>}{can('operator') && <NavLink to="/settings"><NavIcon name="settings" />Settings</NavLink>}</div>
       </div>
       <div className="foot">
         <div className="who"><div style={{ color: 'var(--ink)', fontWeight: 600 }} title={me!.name}>{me!.name}</div>

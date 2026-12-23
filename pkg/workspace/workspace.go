@@ -19,6 +19,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Karthik-099/holdfast/pkg/yamlguard"
 )
 
 type Finding struct {
@@ -456,6 +458,9 @@ func checkWorkflow(rel string, b []byte) []Finding {
 		Jobs map[string]struct {
 			Steps []step `yaml:"steps"`
 		} `yaml:"jobs"`
+	}
+	if err := yamlguard.Check(b); err != nil {
+		return parseErr(rel, err)
 	}
 	if err := yaml.Unmarshal(b, &wf); err != nil {
 		return parseErr(rel, err)

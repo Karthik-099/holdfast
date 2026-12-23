@@ -4,11 +4,14 @@ import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { asset, repo } from '@/lib/site'
 import { Mark } from './icons'
+import { NewPill } from './Announce'
+import { isNew, release } from '@/lib/announce'
 
 // header links do not prefetch: on every page view that cost ~230 KB of payloads for pages most visitors never open
-const links = [
-  ['/use-cases/', 'Use cases'], ['/compare/', 'Compare'], ['/attacks/', 'Attack library'], ['/threats/', 'Threat model'], ['/docs/', 'Docs'],
-] as const
+// a third element is the release date that earns a New pill (30 days, see lib/announce.ts)
+const links: readonly (readonly [string, string, string?])[] = [
+  ['/use-cases/', 'Use cases'], ['/compare/', 'Compare'], ['/attacks/', 'Attack library'], ['/threats/', 'Threat model'], ['/docs/', 'Docs', release.since],
+]
 
 export default function Nav() {
   const path = usePathname().replace(/\/?$/, '/')
@@ -34,8 +37,8 @@ export default function Nav() {
       <div className="wrap">
         <Link prefetch={false} href="/" className="brand" aria-label="Holdfast home"><Mark /> Holdfast</Link>
         <nav className="nav-links" id="nav-links" aria-label="Main">
-          {links.map(([href, label]) => (
-            <Link key={href} prefetch={false} href={href} aria-current={path.startsWith(href) ? 'page' : undefined}>{label}</Link>
+          {links.map(([href, label, since]) => (
+            <Link key={href} prefetch={false} href={href} aria-current={path.startsWith(href) ? 'page' : undefined}>{label}{isNew(since) && <NewPill />}</Link>
           ))}
           <a className="nav-demo-m" href={asset('/demo/')}>Open live demo</a>
         </nav>

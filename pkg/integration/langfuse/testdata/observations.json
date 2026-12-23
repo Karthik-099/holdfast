@@ -1,0 +1,10 @@
+{"data":[
+ {"id":"o1","traceId":"tr-1","type":"SPAN","name":"support-bot"},
+ {"id":"o2","traceId":"tr-1","type":"TOOL","name":"fetch_url"},
+ {"id":"o3","traceId":"tr-1","type":"GENERATION","name":"chat","model":"gpt-4o-mini"},
+ {"id":"o4","traceId":"tr-2","type":"TOOL","name":"send_email"},
+ {"id":"o5","traceId":"tr-2","type":"TOOL","name":"fetch_url"},
+ {"id":"o6","traceId":"tr-3","type":"SPAN","name":"query_invoices"},
+ {"id":"o7","traceId":"tr-3","type":"GENERATION","model":"claude-sonnet-5-6"},
+ {"id":"o8","traceId":"tr-4","type":"TOOL","name":"orphan"}],
+ "meta":{"page":1,"limit":100,"totalItems":8,"totalPages":1}}

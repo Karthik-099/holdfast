@@ -1,0 +1,9 @@
+{"data":{
+ "issues":{"nodes":[
+  {"id":"wiz-issue-0001","severity":"HIGH","status":"OPEN","description":"Agent role can read every secret.","sourceRule":{"id":"wc-id-1234","name":"Service account with secret read on all secrets"},
+   "entitySnapshot":{"externalId":"arn:aws:iam::000000000000:role/support-bot","name":"support-bot","type":"SERVICE_ACCOUNT","subscriptionExternalId":"000000000000"}},
+  {"id":"wiz-issue-0002","severity":"LOW","status":"RESOLVED","sourceRule":{"id":"wc-id-9","name":"old"},"entitySnapshot":{"externalId":"x"}}]},
+ "vulnerabilityFindings":{"nodes":[
+  {"id":"wiz-vuln-0001","name":"CVE-2099-0007","detailedName":"vllm","version":"0.6.3","fixedVersion":"0.6.4","severity":"CRITICAL","status":"OPEN","CVEDescription":"Pickle deserialisation.",
+   "vulnerableAsset":{"id":"a1","name":"model-server-0","type":"VIRTUAL_MACHINE","subscriptionExternalId":"000000000000"}}]}
+}}

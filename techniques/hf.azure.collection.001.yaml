@@ -1,0 +1,31 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.azure.collection.001
+name: "Read Key Vault secrets"
+tactic: collection
+platform: azure
+summary: "getSecret returns the vault's secrets in plain text."
+needs:
+  kind: azure_identity
+  actions: ["Microsoft.KeyVault/vaults/secrets/getSecret/action"]
+grants:
+  kind: azure_key_vault
+safety: production_safe
+proof: policy_simulation
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+tripwire: env
+sigma: |
+  title: Key Vault secret read by an agent identity
+  id: 6f1e0c2a-001f-4a5b-9c1d-00000000001f
+  status: experimental
+  logsource:
+    product: azure
+    service: activitylogs
+  detection:
+    selection:
+      operationName: 'SecretGet'
+    condition: selection
+  falsepositives:
+    - Expected access by the identity's own workload
+  level: high

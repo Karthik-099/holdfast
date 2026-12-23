@@ -66,6 +66,9 @@ func (s *Server) scim(h handler) http.HandlerFunc {
 			if p.Role != Admin && !p.ServiceAccount { // admins mint SCIM tokens (createToken); a demoted owner's token stops
 				return scimErr(http.StatusForbidden, "", "SCIM tokens belong to an admin or a service account")
 			}
+			if p.TokenTeam != "" { // SCIM acts on the whole organisation's users: a team's token is not for that
+				return scimErr(http.StatusForbidden, "", "a team-bound token cannot use SCIM")
+			}
 			if need, err := s.featureGate(r, p.OrgID, Viewer); err != nil {
 				return err
 			} else if !p.Role.AtLeast(need) {

@@ -2,7 +2,7 @@
 // generate.go, traces.go, risk.go).
 
 export type FixKind = 'guard' | 'egress' | 'approval' | 'dlp' | 'prompt'
-export type FixStatus = 'pending_approval' | 'applied' | 'rejected' | 'verifying' | 'verified' | 'failed' | 'not_verified'
+export type FixStatus = 'pending_approval' | 'applied' | 'awaiting_pipeline' | 'rejected' | 'verifying' | 'verified' | 'failed' | 'not_verified'
 
 export interface GuardRuleSpec { kind: 'deny_tool' | 'block_pattern' | 'approval_deny_host' | 'approval_block_pattern'; value: string }
 

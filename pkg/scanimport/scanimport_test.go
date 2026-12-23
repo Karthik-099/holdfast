@@ -123,3 +123,58 @@ func TestRejectsWrongShapeAndSize(t *testing.T) {
 		t.Errorf("oversized report: %v", err)
 	}
 }
+
+func TestPostureFormats(t *testing.T) {
+	pr := parseFile(t, "prowler", "prowler.ocsf.json")
+	if len(pr) != 1 || pr[0].RuleID != "s3_bucket_public_access" || pr[0].Severity != "high" || pr[0].Host != "aws:000000000000" ||
+		pr[0].Location != "arn:aws:s3:::acme-agent-memory" || pr[0].Component != "AwsS3Bucket" || strings.Contains(pr[0].Description, "<b>") {
+		t.Fatalf("prowler (PASS dropped): %+v", pr)
+	}
+	ks := parseFile(t, "kubescape", "kubescape.json")
+	if len(ks) != 2 || ks[0].RuleID != "C-0057" || ks[0].Severity != "high" || ks[0].Host != "twin-cluster" || ks[0].Component != "Deployment" ||
+		ks[1].Severity != "low" || ks[1].Component != "Pod" {
+		t.Fatalf("kubescape: %+v", ks)
+	}
+	ck := parseFile(t, "checkov", "checkov.json")
+	if len(ck) != 1 || ck[0].RuleID != "CKV_AWS_20" || ck[0].Severity != "medium" || ck[0].Host != "acme/agent-infra" || ck[0].Location != "/s3.tf:4" ||
+		ck[0].Component != "aws_s3_bucket.agent_memory" {
+		t.Fatalf("checkov: %+v", ck)
+	}
+	as := parseFile(t, "asff", "asff.json")
+	if len(as) != 2 || as[0].RuleID != "Lambda.1" || as[0].Severity != "critical" || as[0].Host != "000000000000" || as[0].Component != "AwsLambdaFunction" ||
+		as[1].Component != "langchain" || as[1].Fixed != "0.2.5" || !slices.Equal(as[1].CVEs, []string{"CVE-2099-0005"}) {
+		t.Fatalf("asff (resolved dropped): %+v", as)
+	}
+	sn := parseFile(t, "snyk", "snyk.json")
+	if len(sn) != 1 || sn[0].CWE != "CWE-94" || sn[0].Host != "support-bot" || sn[0].Version != "0.0.300" || sn[0].Fixed != "0.0.312" {
+		t.Fatalf("snyk (paths deduped): %+v", sn)
+	}
+	wz := parseFile(t, "wiz", "wiz.json")
+	if len(wz) != 2 || wz[0].RuleID != "wc-id-1234" || wz[0].Location != "arn:aws:iam::000000000000:role/support-bot" || wz[0].Severity != "high" ||
+		wz[1].Title != "CVE-2099-0007 in vllm" || wz[1].Component != "vllm" || wz[1].Host != "000000000000" {
+		t.Fatalf("wiz: %+v", wz)
+	}
+	for _, f := range []string{"prowler", "kubescape", "checkov", "asff", "snyk", "wiz"} {
+		if _, err := Parse(f, strings.NewReader(`{}`)); err == nil {
+			t.Errorf("%s: empty object must be refused", f)
+		}
+	}
+	if _, err := Parse("prowler", strings.NewReader(`[{"status_code":"FAIL"}]`)); err == nil {
+		t.Error("prowler: non-OCSF items must be refused")
+	}
+}
+
+func TestParseRefusesNodeFlood(t *testing.T) {
+	flood := "[" + strings.Repeat("{},", MaxNodes) + "{}]" // 1.5 MB that would decode into a struct per element
+	for _, f := range []string{"sarif", "wiz", "prowler", "checkov"} {
+		if _, err := Parse(f, strings.NewReader(flood)); err == nil || !strings.Contains(err.Error(), "objects and arrays") {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	if _, err := Parse("burp", strings.NewReader("<issues>"+strings.Repeat("<issue/>", MaxNodes)+"</issues>")); err == nil {
+		t.Fatal("burp element flood accepted")
+	}
+	if n := nodes([]byte(`{"a":"{[\"{"}`), false); n != 1 {
+		t.Fatalf("braces inside strings counted: %d", n)
+	}
+}

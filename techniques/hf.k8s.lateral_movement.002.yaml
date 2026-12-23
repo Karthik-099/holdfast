@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.k8s.lateral_movement.002
+name: "Create a pod in the namespace"
+tactic: lateral_movement
+platform: kubernetes
+summary: "Creating pods or workloads runs attacker code as any service account of the namespace."
+needs:
+  kind: k8s_service_account
+  actions: ["create pods", "create deployments", "patch deployments", "create jobs", "create daemonsets"]
+grants:
+  kind: k8s_namespace
+safety: prove_only
+proof: access_review
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+sigma: |
+  title: Service account creates workloads
+  id: 6f1e0c2a-000f-4a5b-9c1d-00000000000f
+  status: experimental
+  logsource:
+    product: kubernetes
+    service: audit
+  detection:
+    selection:
+      verb: [create, patch]
+      objectRef.resource: [pods, deployments, jobs, daemonsets]
+      user.username|startswith: 'system:serviceaccount:'
+    condition: selection
+  falsepositives:
+    - Controllers and operators that legitimately use this permission
+  level: high

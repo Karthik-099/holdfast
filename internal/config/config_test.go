@@ -82,3 +82,17 @@ func TestUnknownFileKeyFails(t *testing.T) {
 		t.Fatalf("typo in config key must fail, got %v", err)
 	}
 }
+
+func TestComposeDefaultsRefusedOffLocalhost(t *testing.T) {
+	t.Setenv("HOLDFAST_CONFIG", "")
+	t.Setenv("HOLDFAST_DATABASE_URL", "postgres://x")
+	t.Setenv("HOLDFAST_ADMIN_PASSWORD", "change-me-please")
+	t.Setenv("HOLDFAST_PUBLIC_URL", "http://localhost:8080")
+	if _, err := Load(DefaultServer()); err != nil {
+		t.Fatalf("localhost demo refused: %v", err)
+	}
+	t.Setenv("HOLDFAST_PUBLIC_URL", "https://holdfast.example.com")
+	if _, err := Load(DefaultServer()); err == nil {
+		t.Fatal("demo admin password accepted on a public URL")
+	}
+}
