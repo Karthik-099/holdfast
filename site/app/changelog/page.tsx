@@ -11,6 +11,12 @@ export const metadata: Metadata = pageMeta({
 
 const entries: { v: string; items: string[] }[] = [
   {
+    v: 'v0.4.2 · 27 December 2026',
+    items: [
+      'Fixes a runner that crash-looped on a fresh Helm install: the chart\'s optional re-enrolment secret path was read as the enrollment token file. The kind end-to-end test passes enrolment again.',
+    ],
+  },
+  {
     v: 'v0.4.1 · 27 December 2026',
     items: [
       'Fixes the v0.4.0 container image, which was never published because the build left out the Evaluate personas and suites; the Helm charts are published again. A test now fails if a source folder is missing from the image.',

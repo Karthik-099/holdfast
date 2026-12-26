@@ -47,7 +47,8 @@ func Load[T interface{ Validate() error }](cfg T) (T, error) {
 			return cfg, fmt.Errorf("config file %s: %w", path, err)
 		}
 	}
-	if err := applyEnv(reflect.ValueOf(cfg).Elem()); err != nil {
+	v := reflect.ValueOf(cfg).Elem()
+	if err := applyEnv(v, envNames(v.Type(), map[string]bool{})); err != nil {
 		return cfg, err
 	}
 	if err := cfg.Validate(); err != nil {
@@ -56,12 +57,27 @@ func Load[T interface{ Validate() error }](cfg T) (T, error) {
 	return cfg, nil
 }
 
-func applyEnv(v reflect.Value) error {
+// envNames lists every env key a config struct declares.
+func envNames(t reflect.Type, out map[string]bool) map[string]bool {
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeOf(Duration(0)) {
+			envNames(f.Type, out)
+		} else if k := f.Tag.Get("env"); k != "" {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// applyEnv sets fields from their env keys; KEY_FILE reads KEY from a file, unless KEY_FILE is a setting of its own
+// (HOLDFAST_ENROLL_TOKEN_FILE names an optional re-enrolment secret, not the file form of HOLDFAST_ENROLL_TOKEN).
+func applyEnv(v reflect.Value, declared map[string]bool) error {
 	t := v.Type()
 	for i := 0; i < t.NumField(); i++ {
 		f, fv := t.Field(i), v.Field(i)
 		if f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeOf(Duration(0)) {
-			if err := applyEnv(fv); err != nil {
+			if err := applyEnv(fv, declared); err != nil {
 				return err
 			}
 			continue
@@ -71,7 +87,7 @@ func applyEnv(v reflect.Value) error {
 			continue
 		}
 		raw, ok := os.LookupEnv(key)
-		if file, fok := os.LookupEnv(key + "_FILE"); fok {
+		if file, fok := os.LookupEnv(key + "_FILE"); fok && !declared[key+"_FILE"] {
 			b, err := os.ReadFile(file)
 			if err != nil {
 				return fmt.Errorf("%s_FILE: %w", key, err)
