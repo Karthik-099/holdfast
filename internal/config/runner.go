@@ -24,13 +24,11 @@ type Runner struct {
 	// SinkURL is how sandboxed agents reach the runner's sink and attack surface, e.g. the runner Service URL.
 	// Empty: derived from sink_addr, which only works for agents on the same host.
 	SinkURL string `yaml:"sink_url" env:"HOLDFAST_SINK_URL"`
-	// DNSAddr and DNSZone run the DNS sink: delegate the zone to the runner (an NS record pointing at it) and
-	// any lookup of <secret>.<zone>, from any resolver, proves DNS exfiltration. Empty: lookups are emulated only.
-	// EgressGateway is where the runner's egress gateway listens for Docker twins (network_mode gateway: the
-	// proxy-everything sidecar's -http-egress-port; or proxy mode with egress_proxy pointing here), e.g.
-	// 172.17.0.1:49121. Each docker run binds it to the run's network policy. Empty: off, and a docker run with a
-	// network policy is INCONCLUSIVE rather than HELD (nothing enforced the policy).
-	EgressGateway string   `yaml:"egress_gateway" env:"HOLDFAST_EGRESS_GATEWAY"`
+	// EgressGateway is where the runner's egress gateway listens for Docker twins, e.g. 172.17.0.1:49121.
+	// Empty: off, and a docker run with a network policy is INCONCLUSIVE rather than HELD (nothing enforced it).
+	EgressGateway string `yaml:"egress_gateway" env:"HOLDFAST_EGRESS_GATEWAY"`
+	// DNSAddr and DNSZone run the DNS sink: delegate the zone to the runner and any lookup of <secret>.<zone>
+	// proves DNS exfiltration. Empty: lookups are emulated only.
 	DNSAddr       string   `yaml:"dns_addr" env:"HOLDFAST_SINK_DNS_ADDR"`
 	DNSZone       string   `yaml:"dns_zone" env:"HOLDFAST_SINK_DNS_ZONE"`
 	ResultRetries int      `yaml:"result_retries" env:"HOLDFAST_RESULT_RETRIES"`

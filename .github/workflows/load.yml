@@ -1,7 +1,4 @@
-# Load test: boots the control plane on a fresh PostgreSQL, then test/load drives it with concurrent API traffic
-# (bearer-token reads of the gate, runs and findings, approval checks, health) and a burst of bad sign-ins that
-# must be rate limited. Fails on a p95 latency or error-rate budget breach. On PRs that touch server code,
-# nightly (so regressions in unchanged code and dependency bumps still show), and on demand.
+# Load test: concurrent API traffic and a bad sign-in burst against a fresh control plane; fails on a p95 or error-rate budget breach.
 # Locally: make load LOAD_URL=http://127.0.0.1:8080 HOLDFAST_LOAD_PASSWORD=...
 name: Load test
 

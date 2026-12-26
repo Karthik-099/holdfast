@@ -16,11 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// SCIM 2.0 (RFC 7643/7644) provisioning for Okta, Entra ID and other IdPs: /scim/v2/Users and /scim/v2/Groups.
-// Authenticated only by a bearer token carrying the "scim" scope (a service-account token); cookies never work.
-// Users are the org's people (never service accounts); userName is the email. active=false (or DELETE) cuts
-// the person off at once: their sessions and tokens are deleted. Groups are stored as-is and drive org roles
-// and team memberships through identity.role_map and identity.team_map, exactly like OIDC group claims.
+// SCIM 2.0 (RFC 7643/7644) provisioning at /scim/v2/Users and /scim/v2/Groups, bearer token with the "scim" scope only.
+// active=false (or DELETE) deletes the person's sessions and tokens at once; groups drive roles like OIDC group claims.
 
 const (
 	scimUserSchema  = "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -112,8 +109,6 @@ func (s *Server) scimRead(r *http.Request, v any) error {
 
 func (s *Server) scimBase() string { return strings.TrimRight(s.Cfg.HTTP.PublicURL, "/") + "/scim/v2" }
 
-// --- filters and paging ---
-
 var scimFilterRE = regexp.MustCompile(`(?i)^\s*(userName|externalId|displayName|emails\.value|emails\[type eq "work"\]\.value|id)\s+eq\s+"((?:[^"\\]|\\.)*)"\s*$`)
 
 // scimFilter supports the "attr eq value" filters Okta and Entra send. Anything else is refused (400).
@@ -151,8 +146,6 @@ func scimList(w http.ResponseWriter, all []map[string]any, start, count int) err
 	return scimJSON(w, http.StatusOK, map[string]any{"schemas": []string{scimListSchema}, "totalResults": total,
 		"startIndex": start, "itemsPerPage": to - from, "Resources": all[from:to]})
 }
-
-// --- users ---
 
 type scimUserRow struct {
 	ID         string    `db:"id"`
@@ -557,8 +550,6 @@ func (s *Server) scimDeleteUser(w http.ResponseWriter, r *http.Request, p *Princ
 	return nil
 }
 
-// --- groups ---
-
 type scimGroupRow struct {
 	ID          string    `db:"id"`
 	DisplayName string    `db:"display_name"`
@@ -931,8 +922,6 @@ func (s *Server) scimDeleteGroup(w http.ResponseWriter, r *http.Request, p *Prin
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
-
-// --- discovery ---
 
 func (s *Server) scimServiceProviderConfig(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	return scimJSON(w, http.StatusOK, map[string]any{

@@ -10,14 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Prompt and model change regression. When an agent's tested configuration changes (system prompt, model name,
-// adapter, sandbox, egress: the config fingerprint) or its model server reports new weights (the signed model
-// digest), Holdfast queues a rerun of every scenario that was HELD for it, through the normal approval flow. Until
-// those hold again on the new configuration the agent shows as changed since last test (Agent.Retest, the same list
-// the deployment gate demands with gate.require_retest_on_change), and a BREACHED among them is a regression that
-// opens a finding and fails the gate for that agent whatever its severity.
+// Change regression: a config or model-digest change queues reruns of the scenarios that HELD; a BREACHED rerun fails the gate whatever its severity.
 
-// changeRetestBy is who the automatic change reruns are requested by.
 const changeRetestBy = "holdfast:change-regression"
 
 // queueChangeRetests requests reruns of the scenarios whose latest completed run before since was HELD, skipping

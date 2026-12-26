@@ -34,8 +34,7 @@ export async function securityKeyAssertion(begin: () => Promise<unknown> = () =>
 
 const isStepUp = (e: unknown) => e instanceof ApiError && e.status === 403 && e.message.startsWith('step-up required')
 
-// useStepUp: withStepUp(fn) calls fn(); when the server answers "step-up required" it asks the user to prove it is them
-// (password, security key or SSO) and calls fn(step_up) again. Render `stepUpModal` in the page.
+// useStepUp: when the server asks for step-up, withStepUp(fn) has the user prove it is them and calls fn(step_up) again; render `stepUpModal` in the page.
 export function useStepUp() {
   const [ask, setAsk] = useState<{ why: string; resolve: (s: StepUp) => void; reject: (e: Error) => void } | null>(null)
   const withStepUp = useCallback(async <T,>(fn: (step_up?: StepUp) => Promise<T>): Promise<T> => {

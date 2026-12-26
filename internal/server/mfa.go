@@ -354,8 +354,6 @@ func (s *Server) mfaLoginWebAuthn(w http.ResponseWriter, r *http.Request) error 
 	return s.webauthnAssertBegin(w, r, &Principal{OrgID: orgID, UserID: userID})
 }
 
-// --- signed-in management ---
-
 func (s *Server) getMFA(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var m *mfaState
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {

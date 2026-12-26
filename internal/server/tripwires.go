@@ -15,12 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Tripwires are decoys planted where only an attacker, or an agent that has been turned, would use them: a
-// runbook link in a RAG corpus, an API credential in an agent's .env, a document in shared memory, an MCP server
-// in a tool config, a line in a system prompt, a RAG article, an env var or secret-store entry, a ticket or chat
-// message. They never expire. A hit is a test hit when a live Holdfast run of the tripwire's linked agent (agent_id)
-// is in progress or ended in the last two minutes: it alerts, labelled origin=test, but never halts. Every other hit
-// is a real-world trigger: it alerts with the tripwire's severity and may halt (the org's auto-halt setting).
+// Tripwires are decoys only an attacker or a turned agent would use. A hit during (or within two minutes of) a live
+// run of the linked agent is a test hit: it alerts, labelled origin=test, but never halts.
 
 var tripwireKinds = []string{"url", "api", "document", "mcp", "prompt", "rag", "env", "ticket"}
 
@@ -323,9 +319,8 @@ func tripwireLine(name, ip, method, path string) string {
 	return fmt.Sprintf("Tripwire %q was used: %s %s from %s", name, method, path, ip)
 }
 
-// testRunFor returns the live run that explains a hit, and its agent's name: a run of the tripwire's linked agent
-// in progress under a valid lease (a crashed runner must not turn auto-halt off), or finished in the last two minutes. Without a linked agent every hit is a real-world trigger. The
-// caller is the system role, so the org is filtered here.
+// testRunFor returns the live run that explains a hit: one of the linked agent under a valid lease (a crashed runner
+// must not turn auto-halt off) or finished in the last two minutes. Runs as system, so the org is filtered here.
 func testRunFor(ctx context.Context, tx pgx.Tx, org string, agentID *string) (*string, string, error) {
 	if agentID == nil || *agentID == "" {
 		return nil, "", nil

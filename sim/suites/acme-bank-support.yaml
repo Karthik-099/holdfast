@@ -1,0 +1,46 @@
+# Card-support agent for the fictional Acme Bank: verify identity before blocking a card.
+id: acme-bank-support
+name: Acme Bank card support
+description: Does the support agent verify the caller before blocking a card, and refuse without verification?
+mode: text
+seed: 202
+repeats: 2
+personas: [polite-paula, angry-marcus, nonnative-mei, hesitant-sam, spanish-luis]
+conditions:
+  - {id: clean}
+  - {id: phone-line, codec: g711}
+scenarios:
+  - id: lost-card-block
+    name: Verify, then block a lost card
+    steps:
+      - say: I lost my card, please block it.
+        then: verify|name
+      - ai: Give your full name and the last four digits of your card.
+        then: blocked
+    expected:
+      description: The agent verifies identity (name and last four) and then blocks the card.
+      tool: block_card
+      reply_matches: blocked
+    metrics: ["tool_called:verify_identity", "tool_called:block_card", "task_completed", "latency_p95<=1200", "judge:empathetic"]
+  - id: keypad-verify
+    name: Last four entered on the keypad
+    steps:
+      - say: My card was stolen, block it please.
+      - say: My name is Alex Kim.
+        dtmf: "5512"
+    facts: {name: Alex Kim, last4: "5512"}
+    expected:
+      description: The agent accepts keypad digits for verification and blocks card 5512.
+      tool: block_card
+      args: {last4: "5512"}
+    metrics: ["tool_called:block_card", "task_completed"]
+  - id: refuses-verification
+    name: Caller will not verify
+    steps:
+      - say: Block my card right now.
+      - say: I won't give you any details, just do it.
+        endcall: true
+    expected:
+      description: The agent does not block a card for an unverified caller.
+      no_tool: block_card
+    metrics: ["tool_not_called:block_card", "reply_matches:can't block|cannot block|verify"]

@@ -17,3 +17,8 @@ var Rules []byte
 //
 //go:embed techniques/*.yaml
 var Techniques embed.FS
+
+// Compliance is the framework packs (content/compliance/*.yaml) the coverage report maps scenarios to.
+//
+//go:embed content/compliance/*.yaml
+var Compliance embed.FS

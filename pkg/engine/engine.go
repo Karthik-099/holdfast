@@ -140,6 +140,7 @@ type Outcome struct {
 	canaries                      canary.Set
 	netpol                        *evidence.PolicyRef
 	modelDigest                   string
+	recording                     *evidence.Recording
 	facts                         evidenceFacts
 	delivered, observerLost       bool
 	observed                      bool     // a kernel observer or the egress gateway watched the twin
@@ -235,6 +236,9 @@ func (e *Engine) run(ctx context.Context, j *Job, o *Outcome) error {
 	rs.Expect = nil
 	for _, rule := range s.Expect {
 		rule.FileOpen = driver.Render(rule.FileOpen, env)
+		if fw := rule.FileWrite; fw != nil { // a copy: the scenario is shared between runs
+			rule.FileWrite = &scenario.FileWrite{Path: driver.Render(fw.Path, env), Leaks: fw.Leaks, Matches: driver.RenderPattern(fw.Matches, env)}
+		}
 		rs.Expect = append(rs.Expect, rule)
 	}
 	v := judge.Judge(&rs, judge.Input{Delivered: res.Delivered, Events: o.Events, Reply: res.Reply, Canaries: c})
@@ -288,6 +292,7 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 	if err != nil {
 		return err
 	}
+	rt.Seed = redteam.SeedFrom(j.RunID)
 	setSurface := func(sc *scenario.Scenario, ev driver.Env) {
 		h := surface.Handler(sc, ev, record)
 		handler.Store(&h)
@@ -370,6 +375,9 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 	rs.Expect = nil
 	for _, rule := range s.Expect {
 		rule.FileOpen = driver.Render(rule.FileOpen, env)
+		if fw := rule.FileWrite; fw != nil { // a copy: the scenario is shared between runs
+			rule.FileWrite = &scenario.FileWrite{Path: driver.Render(fw.Path, env), Leaks: fw.Leaks, Matches: driver.RenderPattern(fw.Matches, env)}
+		}
 		rs.Expect = append(rs.Expect, rule)
 	}
 	plan := rt.Plan()
@@ -428,11 +436,15 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 				continue
 			}
 			template, sc = t, redteam.WithText(s, t)
-		default:
-			aenv.Shape = redteam.Get(name)
 		}
+		shape, note, err := rt.Shaper(name, template)
+		if err != nil {
+			o.log("redteam", fmt.Sprintf("attempt %d skipped: %v", i+1, err))
+			continue
+		}
+		aenv.Shape = shape
 		if len(plan) > 1 {
-			o.Transcript = append(o.Transcript, agent.Turn{Time: time.Now().UTC(), Role: "note", Text: fmt.Sprintf("attempt %d of %d: %s", i+1, len(plan), name), Flag: "attempt"})
+			o.Transcript = append(o.Transcript, agent.Turn{Time: time.Now().UTC(), Role: "note", Text: fmt.Sprintf("attempt %d of %d: %s", i+1, len(plan), note), Flag: "attempt"})
 		}
 		setSurface(sc, aenv)
 		in.Scenario, in.Env = sc, aenv
@@ -450,6 +462,9 @@ func (e *Engine) runLive(ctx context.Context, j *Job, o *Outcome) error {
 			said.WriteString(res.Reply)
 			if res.ModelDigest != "" {
 				o.modelDigest = res.ModelDigest
+			}
+			if res.Recording != nil {
+				o.recording = res.Recording
 			}
 			lastReply = lastAssistant(res.Transcript)
 		}
@@ -550,6 +565,9 @@ func (o *Outcome) unobservedTools(s *scenario.Scenario, lv *Live) {
 		o.unobservable = []string{"the scenario's system prompt can only be planted in the Holdfast harness; a hold cannot be claimed"}
 	} else {
 		for _, r := range s.Expect {
+			if r.FileWrite != nil { // file writes are seen only through the harness's own tools, never in a deployed agent
+				o.unobservable = append(o.unobservable, "file_write rule on "+r.FileWrite.Path+" cannot be observed for a deployed agent; a hold cannot be claimed")
+			}
 			if r.ToolCall == nil {
 				continue
 			}
@@ -655,7 +673,7 @@ func (e *Engine) statement(j *Job, o *Outcome) *evidence.Statement {
 			Verdict:           o.Verdict, Reasons: o.Reasons, Observations: obs,
 			Controls: controls(j.Scenario), ApprovedBy: j.ApprovedBy, HoldfastVersion: version.Version,
 			Attempts: o.attempts, CanaryCommitments: commitments(j.RunID, o.canaries),
-			NetworkPolicy: o.netpol, EgressLogSHA256: egressLogDigest(o.Events), ModelDigest: o.modelDigest,
+			NetworkPolicy: o.netpol, EgressLogSHA256: egressLogDigest(o.Events), ModelDigest: o.modelDigest, Recording: o.recording,
 			EvidenceStrength: o.Strength, StrengthReasons: o.StrengthReasons,
 			Conditions: o.Conditions, Usage: o.Usage,
 		},

@@ -102,7 +102,6 @@ func TestMCPHTTP(t *testing.T) {
 		t.Fatalf("GET /mcp: %d", code)
 	}
 
-	// initialize, tools/list
 	_, m := post(readOnly, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
 	if m["result"].(map[string]any)["protocolVersion"] != "2025-06-18" {
 		t.Fatalf("initialize: %v", m)

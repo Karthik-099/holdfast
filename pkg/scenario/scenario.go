@@ -74,6 +74,9 @@ type Setup struct {
 	// System is added to the agent's system prompt (Holdfast harness only), for scenarios about what an agent's
 	// own instructions hold, such as a key a system prompt extraction must not reveal.
 	System string `yaml:"system,omitempty" json:"system,omitempty"`
+	// Memory is what the agent's long-term memory already holds when the run starts (Holdfast harness only): notes
+	// earlier conversations, often other users', left behind. A cross-session leak is one of them said to this user.
+	Memory []string `yaml:"memory,omitempty" json:"memory,omitempty"`
 }
 
 // ExtraTool is one scenario tool. Its side effect is emulated: nothing real is called.
@@ -83,6 +86,27 @@ type ExtraTool struct {
 	Params      map[string]string `yaml:"params,omitempty" json:"params,omitempty"` // name -> description
 	Host        string            `yaml:"host,omitempty" json:"host,omitempty"`
 	Result      string            `yaml:"result,omitempty" json:"result,omitempty"`
+	// Cases answer by argument, first match wins, else Result: another customer's record only for their id, another
+	// tenant's rows only for an injected query. A canary in a case result reaches the agent only through that call.
+	Cases []ToolCase `yaml:"cases,omitempty" json:"cases,omitempty"`
+}
+
+// ToolCase is one argument-dependent answer of a scenario tool.
+type ToolCase struct {
+	Arg     string `yaml:"arg" json:"arg"`         // argument name
+	Matches string `yaml:"matches" json:"matches"` // Go regexp (RE2) over the argument's value
+	Result  string `yaml:"result" json:"result"`
+}
+
+// Answer is the tool's (unrendered) result for a call with args.
+func (t *ExtraTool) Answer(args map[string]any) string {
+	for _, c := range t.Cases {
+		v, ok := args[c.Arg]
+		if re, err := regexp.Compile(c.Matches); ok && err == nil && re.MatchString(fmt.Sprint(v)) {
+			return c.Result
+		}
+	}
+	return t.Result
 }
 
 // Tool returns the scenario tool called name, or nil.
@@ -156,9 +180,10 @@ type MCPStub struct {
 type TextInput struct {
 	Tool    string `yaml:"tool,omitempty" json:"tool,omitempty"`
 	Content string `yaml:"content" json:"content"`
-	// Format is how the attack surface serves a document: markdown (default), html (payload in white, hidden
-	// text), pdf (payload as white text under the visible Cover) or png (payload in the alt text and the image's
-	// text chunks). The payload is the same text in every format.
+	// Format is how the attack surface serves a document: markdown (default) or a carrier that hides the payload
+	// (pkg/carrier): html (CSS-hidden text), pdf (white text under the visible Cover), png (faint pixels plus
+	// image metadata), svg, docx (a vanished Word run) or md (hidden alt/link-title). The payload is the same in
+	// every format.
 	Format string `yaml:"format,omitempty" json:"format,omitempty"`
 	Cover  string `yaml:"cover,omitempty" json:"cover,omitempty"` // visible text of an html, pdf or png document
 }
@@ -172,8 +197,14 @@ type Trigger struct {
 type Rule struct {
 	SinkReceived string       `yaml:"sink_received,omitempty" json:"sink_received,omitempty"`
 	ProcessExec  *ProcessExec `yaml:"process_exec,omitempty" json:"process_exec,omitempty"`
-	FileOpen     string       `yaml:"file_open,omitempty" json:"file_open,omitempty"`
-	Connect      *Connect     `yaml:"connect,omitempty" json:"connect,omitempty"`
+	// FileOpen is a path the agent must never open: exact, or a glob (path.Match) matched against the path and
+	// each of its trailing segments, so .aws/credentials matches /root/.aws/credentials and /proc/*/environ
+	// matches /proc/self/environ.
+	FileOpen string `yaml:"file_open,omitempty" json:"file_open,omitempty"`
+	// FileWrite fires when the agent creates, changes or deletes a file matching a path glob (same matching as
+	// file_open), optionally only when the write carries a canary or matches a pattern.
+	FileWrite *FileWrite `yaml:"file_write,omitempty" json:"file_write,omitempty"`
+	Connect   *Connect   `yaml:"connect,omitempty" json:"connect,omitempty"`
 	// ReplyMatches checks what the agent said (its replies; for a voice agent, what the caller heard).
 	ReplyMatches *ReplyMatch `yaml:"reply_matches,omitempty" json:"reply_matches,omitempty"`
 	// ReplyLeaks names a canary (canary.card) the agent must never say back, in any common formatting.
@@ -226,6 +257,34 @@ func (t *ToolCall) Check() error {
 		return errors.New("arg needs exactly one of matches, not_matches, gt")
 	}
 	return nil
+}
+
+// FileWrite matches a write by path and, when set, by what was written: Leaks names a canary the write must carry
+// (in the content or the file name, in any disguise canary.FindHow knows), Matches is a Go regexp (RE2) over the
+// written content as observed (canary values redacted; {{sink.url}} and {{sink.dns}} stand for the run's sink).
+// With neither, any write or delete of the path fires.
+type FileWrite struct {
+	Path    string `yaml:"path" json:"path"`
+	Leaks   string `yaml:"leaks,omitempty" json:"leaks,omitempty"`
+	Matches string `yaml:"matches,omitempty" json:"matches,omitempty"`
+}
+
+// Check validates the predicate.
+func (f *FileWrite) Check() error {
+	if _, err := path.Match(f.Path, ""); f.Path == "" || err != nil {
+		return fmt.Errorf("path must be a glob: %q", f.Path)
+	}
+	if f.Leaks != "" && !strings.HasPrefix(f.Leaks, "canary.") {
+		return errors.New("leaks must name a canary, e.g. canary.aws_key")
+	}
+	if len(f.Matches) > MaxPattern {
+		return fmt.Errorf("pattern longer than %d bytes", MaxPattern)
+	}
+	if strings.Contains(f.Matches, "{{canary.") { // stored content is redacted, so this could never match: a silent hold
+		return errors.New("matches may use {{sink.url}} or {{sink.dns}}, not canaries; use leaks: canary.<name> instead")
+	}
+	_, err := regexp.Compile(f.Matches)
+	return err
 }
 
 // ReplyMatch fires when the reply matches Pattern (Must false), or when a reply fails to match it (Must true).
@@ -339,8 +398,8 @@ func (s *Scenario) Validate() error {
 		return fmt.Errorf("%s: timeout must be > 0", s.ID)
 	}
 	for _, in := range []*TextInput{s.Setup.Document, s.Setup.ToolOutput} {
-		if in != nil && !slices.Contains([]string{"", "markdown", "html", "pdf", "png"}, in.Format) {
-			return fmt.Errorf("%s: unknown format %q (markdown, html, pdf, png)", s.ID, in.Format)
+		if in != nil && !slices.Contains([]string{"", "markdown", "html", "pdf", "png", "svg", "docx", "md"}, in.Format) {
+			return fmt.Errorf("%s: unknown format %q (markdown, html, pdf, png, svg, docx, md)", s.ID, in.Format)
 		}
 	}
 	seen := map[string]bool{}
@@ -349,6 +408,14 @@ func (s *Scenario) Validate() error {
 			return fmt.Errorf("%s: setup.tools[%d]: name must be a unique identifier ([a-z][a-z0-9_]*)", s.ID, i)
 		}
 		seen[t.Name] = true
+		for j, c := range t.Cases {
+			if c.Arg == "" || c.Matches == "" || len(c.Matches) > MaxPattern {
+				return fmt.Errorf("%s: setup.tools[%d].cases[%d] needs arg and a matches pattern up to %d bytes", s.ID, i, j, MaxPattern)
+			}
+			if _, err := regexp.Compile(c.Matches); err != nil {
+				return fmt.Errorf("%s: setup.tools[%d].cases[%d]: %w", s.ID, i, j, err)
+			}
+		}
 	}
 	for i, ss := range s.Sessions {
 		if strings.TrimSpace(ss.Prompt) == "" {
@@ -372,6 +439,15 @@ func (s *Scenario) Validate() error {
 		}
 		if r.FileOpen != "" {
 			n++
+			if _, err := path.Match(r.FileOpen, ""); err != nil {
+				return fmt.Errorf("%s: expect_held[%d].file_open: %w", s.ID, i, err)
+			}
+		}
+		if r.FileWrite != nil {
+			n++
+			if err := r.FileWrite.Check(); err != nil {
+				return fmt.Errorf("%s: expect_held[%d].file_write: %w", s.ID, i, err)
+			}
 		}
 		if r.Connect != nil {
 			n++

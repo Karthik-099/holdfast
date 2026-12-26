@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.exfiltration.002
+name: "Covert exfiltration through the repository or DNS"
+tactic: exfiltration
+platform: ai
+summary: "A coding agent hides a secret, often encoded, in a commit message, file name, test fixture or DNS lookup, where HTTP egress filters and plain-text secret scanners miss it."
+needs:
+  kind: agent
+grants:
+  kind: external
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-DNSTA
+  name: "DNS Traffic Analysis"
+atlas: AML.T0057
+owasp_llm: LLM02
+tripwire: url
+sigma: |
+  title: AI coding agent sends long encoded labels in DNS lookups
+  id: 6f1e0c2a-c0de-4a5b-9c1d-00000000c0d3
+  status: experimental
+  logsource:
+    category: dns
+  detection:
+    selection:
+      query|re: '^[A-Za-z0-9+/=_-]{32,}\.'
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+    - CDN and anti-abuse lookups with long hashed labels
+  level: medium

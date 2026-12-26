@@ -18,17 +18,9 @@ import (
 	"github.com/Karthik-099/holdfast/internal/db"
 )
 
-// Teams, scoped tokens and the per-request team scope.
-//
-// A principal has an org role (users.role) and optionally a role inside teams (team_members). Permission checks
-// work like this (authorize):
-//   - a token with scopes may only call the routes its scopes name (scopeRoutes), on top of the role check;
-//   - a team-bound token sees org-wide rows plus its team's rows and writes only its team's rows;
-//   - an org role that meets the route's minimum applies everywhere the principal can see. A team_scoped user
-//     sees only org-wide rows and their own teams' rows (admins always see everything);
-//   - otherwise, on routes that act on team-owned rows (teamRoutes), a team role that meets the minimum applies
-//     to that team's rows only: the request runs in "bound" mode, so org-wide rows are read-only and other
-//     teams' rows are invisible. Row-level security enforces all of this in Postgres (migration 0017).
+// Teams, scoped tokens and the per-request team scope. Scoped tokens may only call routes their scopes name;
+// team-bound tokens and team roles (teamRoutes, "bound" mode) see org-wide rows read-only plus their team's rows.
+// Row-level security enforces all of this in Postgres (migration 0017).
 
 // scopeRoutes maps a route to the scope a scoped token needs for it. Unlisted GET routes need "read"; unlisted
 // writes are refused to every scoped token.
@@ -48,6 +40,8 @@ var scopeRoutes = map[string]string{
 	"GET /api/v1/vulns/matches":         "vulns:read",
 	"GET /api/v1/vulns/matches/{id}":    "vulns:read",
 	"POST /api/v1/auth/logout":          "",
+	"POST /api/v1/eval/runs":            "eval:run",
+	"POST /api/v1/eval/runs/import":     "eval:import",
 }
 
 func scopeAllows(scopes []string, r *http.Request) bool {
@@ -77,6 +71,7 @@ var secondSignature = map[string]bool{
 // teamRoutes may be authorised by a role held only inside a team; they act on team-owned rows only.
 var teamRoutes = map[string]bool{
 	"POST /api/v1/runs":                        true,
+	"POST /api/v1/eval/runs":                   true,
 	"POST /api/v1/runs/{id}/approve":           true,
 	"POST /api/v1/runs/{id}/reject":            true,
 	"PATCH /api/v1/findings/{id}":              true,
@@ -301,8 +296,6 @@ func pgCode(err error) string {
 	return ""
 }
 
-// --- group mapping (OIDC claims and SCIM groups) ---
-
 // groupGrants computes the org role and team roles that groups confer. role is "" when identity.role_map is
 // empty (roles are then not managed by the IdP).
 func (s *Server) groupGrants(groups []string) (role Role, teams map[string]Role) {
@@ -325,14 +318,12 @@ func (s *Server) groupGrants(groups []string) (role Role, teams map[string]Role)
 	return role, teams
 }
 
-// requiredGroupsOK reports whether groups satisfy identity.required_groups.
 func (s *Server) requiredGroupsOK(groups []string) bool {
 	req := s.Cfg.Identity.RequiredGroups
 	return len(req) == 0 || slices.ContainsFunc(groups, func(g string) bool { return slices.Contains(req, g) })
 }
 
-// applyGroups re-evaluates a user's org role and IdP team memberships from their groups. Demotions apply too.
-// Runs unrestricted inside the org (tx from InOrg/AsSystem without a team scope).
+// applyGroups re-evaluates a user's org role and IdP team memberships from their groups, demotions included.
 func (s *Server) applyGroups(ctx context.Context, tx pgx.Tx, orgID, userID, actor, via string, groups []string) error {
 	id := s.Cfg.Identity
 	if len(id.RoleMap) == 0 && len(id.TeamMap) == 0 {
@@ -379,8 +370,6 @@ func (s *Server) applyGroups(ctx context.Context, tx pgx.Tx, orgID, userID, acto
 	}
 	return nil
 }
-
-// --- teams API ---
 
 type Team struct {
 	ID          string    `db:"id" json:"id"`
@@ -653,8 +642,6 @@ func (s *Server) setUserAccess(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
-
-// --- identity settings and the group-mapping preview ---
 
 func (s *Server) getIdentity(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var requireMFA bool

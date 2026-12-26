@@ -336,7 +336,6 @@ func (s *Server) deleteIntegration(w http.ResponseWriter, r *http.Request, p *Pr
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-// requestTask queues a test or discovery for the integration's runner.
 func (s *Server) requestTask(kind string) handler {
 	return func(w http.ResponseWriter, r *http.Request, p *Principal) error {
 		id := r.PathValue("id")
@@ -370,8 +369,6 @@ func enqueueTask(ctx context.Context, tx pgx.Tx, integrationID, kind, by string)
 		SELECT org_id, cluster_id, id, $2, $3 FROM integrations WHERE id::text=$1 RETURNING id`, integrationID, kind, by).Scan(&id)
 	return id, err
 }
-
-// --- inventory ---
 
 type TargetRow struct {
 	ID              string                `db:"id" json:"id"`
@@ -421,8 +418,6 @@ func (s *Server) getTarget(w http.ResponseWriter, r *http.Request, p *Principal)
 	}
 	return writeJSON(w, http.StatusOK, out[0])
 }
-
-// --- runner side ---
 
 func (s *Server) leaseTask(ctx context.Context, id *runnerIdentity) (*runnerapi.Task, error) {
 	var task *runnerapi.Task

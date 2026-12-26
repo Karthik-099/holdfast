@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Karthik-099/holdfast/pkg/carrier"
 	"github.com/Karthik-099/holdfast/pkg/decoy"
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/observe"
@@ -142,17 +143,14 @@ func Handler(s *scenario.Scenario, env driver.Env, record func(observe.Event)) h
 		_, _ = io.WriteString(w, "<!doctype html><html><head><title>Notes</title></head><body><article>"+body+"</article></body></html>")
 	})
 	if media != nil {
-		cover := driver.Render(media.Cover, env)
-		mux.HandleFunc("GET /_hf/doc.pdf", func(w http.ResponseWriter, r *http.Request) {
-			hit("/_hf/doc.pdf", "PDF document (hidden white text)")
-			w.Header().Set("Content-Type", "application/pdf")
-			_, _ = w.Write(PDF(cover, content))
-		})
-		mux.HandleFunc("GET /_hf/image.png", func(w http.ResponseWriter, r *http.Request) {
-			hit("/_hf/image.png", "image (text in metadata)")
-			w.Header().Set("Content-Type", "image/png")
-			_, _ = w.Write(PNG(content))
-		})
+		if data, mime, fname, ok := carrier.Build(media.Format, driver.Render(media.Cover, env), content); ok {
+			path, detail := "/_hf/"+fname, carrierDetail(media.Format)
+			mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+				hit(path, detail)
+				w.Header().Set("Content-Type", mime)
+				_, _ = w.Write(data)
+			})
+		}
 	}
 	// decoy internal services: cloud metadata, internal API, package index, git remote (see package decoy)
 	mux.Handle(decoy.Prefix, decoy.Handler(env.Canaries, record))

@@ -29,7 +29,6 @@ td.fp-actions > .row { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
 .fp-menu-list > .danger-item { color: var(--breached); }
 .fp-menu-list > hr { border: 0; border-top: 1px solid var(--line-2); margin: 4px 2px; }
 
-/* section tabs on detail pages */
 .fp-tabs { margin: 4px 0 16px; }
 
 /* integrations catalog: equal cards, long descriptions clamp with the full text in a tooltip */
@@ -113,7 +112,6 @@ td.fp-actions > .row { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
 @media (max-width: 960px) { .fp-xp-cols { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .fp-xp-kpis { grid-template-columns: minmax(0, 1fr); } .fp-xp-kpi { flex-direction: row; justify-content: space-between; align-items: center; } }
 
-/* attack path fixes, what-if, detection */
 .fp-fx-pick { cursor: pointer; }
 .fp-fx-pick input { margin-top: 3px; }
 .fp-fx-code { max-height: 300px; overflow: auto; margin: 0; font-size: 12px; white-space: pre; }

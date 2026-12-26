@@ -1,6 +1,4 @@
-// Package metrics is a minimal Prometheus text-format (0.0.4) registry: counters, gauges and histograms with
-// labels, served on a separate listener with an optional bearer token. It exists so the control plane and runner
-// can be scraped without pulling client_golang into the module graph.
+// Package metrics is a minimal Prometheus text-format (0.0.4) registry, so nothing pulls in client_golang.
 package metrics
 
 import (

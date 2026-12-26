@@ -9,8 +9,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 )
 
-// runBudget is a leased live run's budget: the agent's limits and the run request's budget, the stricter of each
-// cap. nil when neither sets one (no budget: the run is bounded by its scenario timeouts only).
+// runBudget is the stricter of the agent's limits and the run request's budget; nil means no budget.
 func runBudget(ctx context.Context, tx pgx.Tx, agentID, runID string) (*evidence.Budget, error) {
 	var a evidence.Budget
 	var raw []byte

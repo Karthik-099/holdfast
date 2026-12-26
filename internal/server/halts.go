@@ -15,11 +15,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/engine"
 )
 
-// The kill switch. A halt covers an org, a cluster, an agent or a scenario. While one is active nothing it covers
-// is created, approved, scheduled or leased (hf_halted, checked in the same statements), and covered work in
-// flight is aborted; runners learn within a poll interval through the /runner/v1/halt long-poll and cancel.
-// Level 2 also revokes the runner tokens in scope; level 3 also tells guards to deny every tool call.
-// Resuming is a separate, four-eyes action.
+// The kill switch: an active halt blocks covered work in the same statements (hf_halted) and aborts work in flight.
+// Level 2 also revokes runner tokens in scope; level 3 makes guards deny every tool call. Resume is four-eyes.
 
 type Halt struct {
 	ID                string          `db:"id" json:"id"`
@@ -42,11 +39,9 @@ type Halt struct {
 	Active            bool            `db:"active" json:"active"`
 	Acks              json.RawMessage `db:"acks" json:"acks"`
 	Report            json.RawMessage `db:"report" json:"report"`
-	// RevokedClusters are the clusters whose runner credentials this (level 2+) halt revoked, with whether each
-	// still needs re-enrolment: {cluster_id, cluster_name, needs_reenroll, enrolled}.
+	// RevokedClusters are the clusters whose runner credentials this level 2+ halt revoked.
 	RevokedClusters json.RawMessage `db:"revoked_clusters" json:"revoked_clusters"`
-	// Revocations are the credential revocations this halt queued (revoke_on_halt; revoke.go): {containment_id,
-	// target_name, target_kind, action, dry_run, status queued|done|would_revoke|failed, error, signature, detail}.
+	// Revocations are the credential revocations this halt queued (revoke_on_halt; revoke.go).
 	Revocations json.RawMessage `db:"revocations" json:"revocations"`
 	// RevocationSkipped: why this level 2+ halt revoked no credentials although revoke_on_halt is on
 	RevocationSkipped *string `db:"revocation_skipped" json:"revocation_skipped"`
@@ -464,9 +459,7 @@ func mintEnrollToken(ctx context.Context, tx pgx.Tx, org, clusterID, by string, 
 	return out, audit(ctx, tx, org, by, "cluster.reenroll_token", "cluster/"+clusterID, detail)
 }
 
-// reenrollCluster issues a fresh one-time enrollment token for a cluster whose runner token was revoked (level 2
-// halt or cluster revoke), or to rotate its runner identity. A runner with enroll_token_file (the Helm chart's
-// enrollTokenSecret) picks it up by itself and re-enrols with a new signing key.
+// reenrollCluster issues a fresh one-time enrollment token after a revoke, or to rotate the runner identity.
 func (s *Server) reenrollCluster(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var in struct {
 		StepUp *StepUp `json:"step_up,omitempty"`
@@ -551,8 +544,6 @@ func (s *Server) reenrollHalt(w http.ResponseWriter, r *http.Request, p *Princip
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
-
-// --- settings and auto-halt ---
 
 type killswitchSettings struct {
 	AutoHaltOn    []string `json:"auto_halt_on"`
@@ -642,8 +633,6 @@ func (s *Server) autoHalt(ctx context.Context, tx pgx.Tx, org, source, decoyID, 
 	_, err = s.createHalt(ctx, tx, org, &in, source+":"+name, source)
 	return err
 }
-
-// --- break-glass ---
 
 type BreakglassToken struct {
 	ID        string     `db:"id" json:"id"`
@@ -746,8 +735,6 @@ func (s *Server) breakglassHalt(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusCreated, h)
 }
 
-// --- guard policy ---
-
 // guardPolicy tells `holdfast guard --control-plane` whether to deny every tool call: an active level 3 halt
 // covering the agent (org, its cluster, or the agent), or an active containment of a target of that name.
 func (s *Server) guardPolicy(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -792,8 +779,6 @@ func (s *Server) guardPolicy(w http.ResponseWriter, r *http.Request, p *Principa
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
-
-// --- drills ---
 
 // startDrill halts a cluster as a drill: the runner receives it and acknowledges with a signed statement, but
 // nothing is blocked. The report records time from halt to acknowledgement; the drill then resumes itself.

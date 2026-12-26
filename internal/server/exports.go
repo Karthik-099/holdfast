@@ -20,8 +20,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
 
-// Exports for other security tools: OCSF findings for a SIEM or data lake, Sigma rules for detection engineering,
-// and proven agent attack paths for exposure-management (CTEM) and graph tools.
+// Exports for other security tools: OCSF findings, Sigma rules and proven agent attack paths (CTEM).
 
 // exportRun is one completed run with what the exports need of its scenario.
 type exportRun struct {

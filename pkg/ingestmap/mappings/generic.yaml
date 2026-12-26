@@ -1,0 +1,23 @@
+# Holdfast's own shape: what a custom stack posts when it has no vendor format (conv.Conversation fields).
+vendor: generic
+id: id
+agent_id: agent_id
+started_at: started_at
+ended_at: ended_at
+end_reason: end_reason
+turns:
+  path: turns
+  speaker: speaker
+  text: text
+  start: start_ms
+  end: end_ms
+  time_unit: ms
+tools:
+  path: tools
+  name: name
+  args: args
+  result: result
+  status: status
+  turn_idx: turn_idx
+metadata:
+  agent_version: metadata.agent_version

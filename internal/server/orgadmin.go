@@ -8,10 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Multi-org administration for super-admins (identity.superadmins): list, create and suspend orgs and add an
-// org's first admin. Nothing else changes for them: inside an org they hold only their own role, and row-level
-// security still scopes every org-level request. Each action is audited in the target org and in the
-// super-admin's own org.
+// Multi-org administration for super-admins (identity.superadmins). Inside an org they hold only their own role and
+// row-level security still scopes every request; each action is audited in both orgs.
 
 type OrgSummary struct {
 	ID        string    `db:"id" json:"id"`

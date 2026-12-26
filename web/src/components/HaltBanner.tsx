@@ -19,8 +19,8 @@ export default function HaltBanner() {
   if (!halts.length) return null
   const h = halts[0]
   return (
-    <Link to="/killswitch" role="status" className="alert error no-print"
-      style={{ display: 'block', margin: '0 0 0', borderRadius: 0, borderWidth: '0 0 1px', fontWeight: 600, background: 'var(--breached)', color: '#fff' }}>
+    <Link to="/killswitch" role="status" className="alert error halt-banner no-print"
+      style={{ display: 'block', margin: '0 0 0', borderRadius: 0, borderWidth: '0 0 1px', fontWeight: 600, background: 'var(--danger-solid)', color: 'var(--on-solid)', textDecoration: 'none' }}>
       <span aria-hidden="true">■ </span>Testing halted: {scopeLabel(h)} L{h.level} — {h.reason} · by {h.halted_by}
       {halts.length > 1 && <span style={{ fontWeight: 400 }}> · +{halts.length - 1} more</span>}
     </Link>

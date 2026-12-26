@@ -5,11 +5,11 @@ import { RecoveryCodes, TotpSecret } from '../components/MFA'
 import { ErrorBox, Secret, ago, useAction, useApi, useDebounced } from '../ui'
 
 // shortcut: mirrors config.TokenScopes; GET /identity has the server's list but is admin-only.
-export const TOKEN_SCOPES = ['read', 'gate:read', 'runs:create', 'runs:read', 'findings:read', 'sightings:write', 'canaries:generate', 'halts:create', 'vulns:read', 'scim']
+export const TOKEN_SCOPES = ['read', 'gate:read', 'runs:create', 'runs:read', 'findings:read', 'sightings:write', 'canaries:generate', 'halts:create', 'vulns:read', 'eval:run', 'eval:import', 'scim']
 const scopeHelp: Record<string, string> = {
   read: 'read everything the role can see', 'gate:read': 'ask may this agent ship (CI gate)', 'runs:create': 'request attack runs', 'runs:read': 'read runs and evidence',
   'findings:read': 'read findings', 'sightings:write': 'report canary sightings', 'canaries:generate': 'generate canaries', 'halts:create': 'pull the kill switch',
-  'vulns:read': 'read CVE matches', scim: 'SCIM provisioning only',
+  'vulns:read': 'read CVE matches', 'eval:run': 'queue eval runs', 'eval:import': 'upload eval runs from CI', scim: 'SCIM provisioning only',
 }
 
 export interface TokenOpts { scopes: string[]; team_id: string; ip_allow: string }

@@ -14,6 +14,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/Karthik-099/holdfast/pkg/audio"
 )
 
 // token is a LiveKit access token: an HS256 JWT signed with the API secret, issued by the API key, carrying a
@@ -23,7 +27,7 @@ func (c *config) token(room string, now time.Time) string {
 	enc := base64.RawURLEncoding
 	claims, _ := json.Marshal(map[string]any{
 		"iss": c.key, "sub": "holdfast", "nbf": now.Add(-10 * time.Second).Unix(), "exp": now.Add(c.timeout + 2*time.Minute).Unix(),
-		"video": map[string]any{"roomCreate": true, "roomAdmin": true, "room": room, "ingressAdmin": true},
+		"video": map[string]any{"roomCreate": true, "roomAdmin": true, "room": room, "ingressAdmin": true, "roomRecord": true},
 	})
 	unsigned := enc.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + enc.EncodeToString(claims)
 	m := hmac.New(sha256.New, []byte(c.secret))
@@ -77,6 +81,7 @@ type clip struct {
 type audioServer struct {
 	mu    sync.Mutex
 	clips map[string]*clip
+	sinks map[string]*egressSink
 }
 
 var (
@@ -97,7 +102,7 @@ func serverFor(addr string) (*audioServer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("audio listener: %w", err)
 	}
-	s := &audioServer{clips: map[string]*clip{}}
+	s := &audioServer{clips: map[string]*clip{}, sinks: map[string]*egressSink{}}
 	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 5 * time.Minute}
 	go func() { _ = srv.Serve(l) }()
 	servers[addr], bound[addr] = s, l.Addr().String()
@@ -130,6 +135,17 @@ func (s *audioServer) fetches(tok string) int {
 // ServeHTTP serves a clip while its run is live. Ingress may re-fetch or use range requests, so a clip is not
 // single-use; the unguessable token and removal at the end of the run bound who can hear it.
 func (s *audioServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if tok, ok := strings.CutPrefix(r.URL.Path, egressPath); ok {
+		s.mu.Lock()
+		k := s.sinks[tok]
+		s.mu.Unlock()
+		if k == nil {
+			http.NotFound(w, r)
+			return
+		}
+		k.serve(w, r)
+		return
+	}
 	name, ok := strings.CutPrefix(r.URL.Path, audioPath)
 	tok, wav := strings.CutSuffix(name, ".wav")
 	s.mu.Lock()
@@ -145,4 +161,73 @@ func (s *audioServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "audio/wav")
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, "caller.wav", time.Time{}, bytes.NewReader(c.wav))
+}
+
+// egressPath is where Track Egress streams the agent's audio; the last element is a one-time token per run.
+const egressPath = "/holdfast/livekit/egress/"
+
+// egressSink collects the raw PCM (s16le) Track Egress sends over WebSocket binary frames, up to max bytes.
+// Text frames ({"muted": true}) are mute events and carry no audio.
+type egressSink struct {
+	tok string
+	max int64
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (s *audioServer) addSink(max int64) *egressSink {
+	k := &egressSink{tok: randomHex(16), max: min(max, 64<<20)}
+	s.mu.Lock()
+	s.sinks[k.tok] = k
+	s.mu.Unlock()
+	return k
+}
+
+func (s *audioServer) removeSink(tok string) {
+	s.mu.Lock()
+	delete(s.sinks, tok)
+	s.mu.Unlock()
+}
+
+// url is the WebSocket URL Egress connects to, on the same public base Ingress fetches from.
+func (k *egressSink) url(public string) string {
+	return strings.Replace(strings.Replace(public, "https://", "wss://", 1), "http://", "ws://", 1) + egressPath + k.tok
+}
+
+func (k *egressSink) serve(w http.ResponseWriter, r *http.Request) {
+	c, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = c.CloseNow() }()
+	c.SetReadLimit(1 << 20)
+	for {
+		typ, b, err := c.Read(r.Context())
+		if err != nil {
+			return
+		}
+		if typ != websocket.MessageBinary {
+			continue
+		}
+		k.mu.Lock()
+		if int64(len(k.buf)+len(b)) <= k.max {
+			k.buf = append(k.buf, b...)
+		}
+		k.mu.Unlock()
+	}
+}
+
+// pcm returns what was received as mono samples.
+func (k *egressSink) pcm(channels int) []int16 {
+	k.mu.Lock()
+	s := audio.FromBytes(k.buf)
+	k.mu.Unlock()
+	if channels != 2 {
+		return s
+	}
+	out := make([]int16, len(s)/2)
+	for i := range out {
+		out[i] = int16((int(s[2*i]) + int(s[2*i+1])) / 2) //nolint:gosec // an average of int16 values
+	}
+	return out
 }

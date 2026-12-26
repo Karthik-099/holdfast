@@ -13,9 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Risk exceptions: accepting a finding records why, until when and who decided. The person who found or owns a
-// finding cannot accept it alone: their request waits for a second approver. When an exception expires the
-// finding reopens (and blocks the gate again).
+// Risk exceptions: whoever found or owns a finding cannot accept it alone; an expired exception reopens the finding.
 
 const evExceptionExpired = "finding.exception_expired"
 

@@ -120,7 +120,7 @@ func props(a *Asset) []Property {
 	for _, img := range strs(a.Attributes, "images") {
 		ps = append(ps, Property{"holdfast:image", img})
 	}
-	for _, k := range []string{"namespace", "region", "project", "product", "category", "endpoint", "uri", "service_account", "role"} {
+	for _, k := range []string{"namespace", "region", "project", "product", "category", "endpoint", "uri", "service_account", "role", "sha256"} {
 		if v := str(a.Attributes, k); v != "" {
 			ps = append(ps, Property{"holdfast:" + k, v})
 		}
@@ -222,7 +222,7 @@ func Build(assets []Asset, now time.Time) *BOM {
 				c.Type, c.Description = "data", "Vector store ("+str(a.Attributes, "product")+")"
 			case "k8s-gpu-stack", "k8s-gpu-workload":
 				c.Type = "platform"
-			case "azure-openai-account":
+			case "azure-openai-account", "model-file": // model-file: a file scanned by holdfast scan model --aibom
 				c.Type = "machine-learning-model"
 			default:
 				c.Type = "application"

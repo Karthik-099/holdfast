@@ -10,8 +10,7 @@ const steps = [
   { t: 'Sign', d: 'the verdict so an auditor can check it.', icon: 'seal' },
 ]
 
-// Plant → Attack → Observe → Sign. An arrow rides a track under the four steps as the strip scrolls through the
-// screen (and back when scrolling up); the step it has reached is lit and its icon blinks a few times.
+// Plant → Attack → Observe → Sign: an arrow follows the scroll under the steps and lights the one it reaches.
 export default function MethodStrip() {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {

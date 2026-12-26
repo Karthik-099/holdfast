@@ -18,9 +18,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/technique"
 )
 
-// Chokepoint fixes, what-if, detection coverage and imported-path management for attack paths (pkg/paths
-// fixes.go). Fixes and what-if are computed on read; nothing here touches a cluster or a cloud account. A fix
-// becomes a mitigation through the finding-fix flow (fixes.go recordFix), so it is verified by re-attack.
+// Chokepoint fixes, what-if, detection coverage and imported paths. Nothing here touches a cluster or cloud account;
+// a fix becomes a mitigation through the finding-fix flow, so it is verified by re-attack.
 
 const (
 	maxGuardRuns     = 20 // breaching runs whose fix proposals are turned into guard options, per request
@@ -217,10 +216,8 @@ func (s *Server) whatIfPaths(w http.ResponseWriter, r *http.Request, p *Principa
 	return writeJSON(w, http.StatusOK, out)
 }
 
-// createPathMitigation turns a path fix into a mitigation of each finding behind the paths it breaks (the guard
-// fix's own finding for a guard rule). Guard rules take effect (or wait for a second person on production) and
-// are verified at once by re-attack; infra fixes are recorded awaiting_pipeline with their code: Holdfast never
-// applies them.
+// createPathMitigation turns a path fix into a mitigation of each finding behind the paths it breaks. Infra fixes
+// are recorded awaiting_pipeline: Holdfast never applies them.
 func (s *Server) createPathMitigation(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var in struct {
 		Note string `json:"note"`
@@ -468,7 +465,6 @@ func (s *Server) sigmaCoverage(w http.ResponseWriter, r *http.Request, p *Princi
 	return writeJSON(w, http.StatusOK, out)
 }
 
-// deleteImportedPath removes one imported path (an imported_paths row) of the org.
 func (s *Server) deleteImportedPath(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
 		var source, ext string

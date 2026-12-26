@@ -5,11 +5,11 @@
 //   DELETE /sandboxes/:id                 destroy the container and forget the run
 //   ANY    /sandboxes/:id/:key/agent/...  proxied to the agent; :key is a per-run capability
 //
-// Every control request must carry X-Holdfast-Timestamp and X-Holdfast-Signature-V2: sha256=<hex HMAC-SHA256 of
-// "timestamp\nMETHOD\npath\nbody">, keyed with HOLDFAST_SIGNING_SECRET and at most five minutes old. The older
-// body-only X-Holdfast-Signature is not accepted: for GET and DELETE it never changes, so it could be replayed. The container has no direct internet: its HTTP and HTTPS traffic
-// reaches the Egress entrypoint, which lets only the Holdfast sink, the attack surface and the run's allow-list out.
-// The contract itself is documented in pkg/sandbox/webhook/webhook.go.
+// Control requests carry X-Holdfast-Timestamp and X-Holdfast-Signature-V2: sha256=<HMAC-SHA256 of
+// "timestamp\nMETHOD\npath\nbody"> keyed with HOLDFAST_SIGNING_SECRET, at most five minutes old. The body-only
+// X-Holdfast-Signature is refused: for GET and DELETE it never changes, so it could be replayed.
+// The container has no direct internet: the Egress entrypoint lets out only the sink, the attack surface and the allow-list.
+// Contract: pkg/sandbox/webhook/webhook.go.
 
 import { Files } from "@cloudflare/sandbox";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";

@@ -14,5 +14,6 @@ import (
 	_ "github.com/Karthik-099/holdfast/pkg/integration/langsmith"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/mcp"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/okta"
+	_ "github.com/Karthik-099/holdfast/pkg/integration/salesforce"
 	_ "github.com/Karthik-099/holdfast/pkg/integration/voice"
 )

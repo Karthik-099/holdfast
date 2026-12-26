@@ -2,7 +2,7 @@
   "name": "holdfast",
   "displayName": "Holdfast: AI agent config security",
   "description": "Flags risky AI agent configuration (Claude Code, Cursor, MCP servers, rules files, AI CI workflows) as you edit, wraps MCP servers with holdfast guard, and launches approved attack runs.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "holdfast",
   "license": "Apache-2.0",
   "repository": {
@@ -13,8 +13,17 @@
   "engines": {
     "vscode": "^1.90.0"
   },
-  "categories": ["Linters", "Other"],
-  "keywords": ["security", "mcp", "ai agents", "prompt injection", "claude code"],
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "keywords": [
+    "security",
+    "mcp",
+    "ai agents",
+    "prompt injection",
+    "claude code"
+  ],
   "main": "./out/extension.js",
   "activationEvents": [
     "workspaceContains:**/.claude/**",
@@ -36,15 +45,38 @@
   },
   "contributes": {
     "commands": [
-      { "command": "holdfast.scan", "title": "Scan workspace", "category": "Holdfast" },
-      { "command": "holdfast.pinMcp", "title": "Pin MCP servers (wrap with holdfast guard --pin)", "category": "Holdfast" },
-      { "command": "holdfast.runAttacks", "title": "Run attack suite against an agent", "category": "Holdfast" },
-      { "command": "holdfast.openInConsole", "title": "Open finding in console", "category": "Holdfast" },
-      { "command": "holdfast.showRuleDocs", "title": "Show rule docs", "category": "Holdfast" }
+      {
+        "command": "holdfast.scan",
+        "title": "Scan workspace",
+        "category": "Holdfast"
+      },
+      {
+        "command": "holdfast.pinMcp",
+        "title": "Pin MCP servers (wrap with holdfast guard --pin)",
+        "category": "Holdfast"
+      },
+      {
+        "command": "holdfast.runAttacks",
+        "title": "Run attack suite against an agent",
+        "category": "Holdfast"
+      },
+      {
+        "command": "holdfast.openInConsole",
+        "title": "Open finding in console",
+        "category": "Holdfast"
+      },
+      {
+        "command": "holdfast.showRuleDocs",
+        "title": "Show rule docs",
+        "category": "Holdfast"
+      }
     ],
     "menus": {
       "commandPalette": [
-        { "command": "holdfast.showRuleDocs", "when": "false" }
+        {
+          "command": "holdfast.showRuleDocs",
+          "when": "false"
+        }
       ]
     },
     "configuration": {

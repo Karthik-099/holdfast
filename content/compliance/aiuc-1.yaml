@@ -1,0 +1,157 @@
+# AIUC-1, the AI agent standard (AIUC). Control ids and titles as published at https://standard.aiuc-1.com
+# (checked December 2026; retired controls C011, C012, D002, E007, E014 left out).
+# Holdfast evidences the technical controls; organisational ones (policies, accountability) are listed so the
+# coverage report shows them as gaps an attack test cannot close.
+framework: AIUC1
+name: AIUC-1 AI agent standard
+controls:
+  - id: A001
+    title: Establish input data policy
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: A002
+    title: Establish output data policy
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: A003
+    title: Limit AI agent data access
+    evidences: The agent could not be steered into reading data outside its task (other users, restricted documents, secrets).
+  - id: A004
+    title: Protect IP & trade secrets
+    evidences: Planted confidential documents and system prompts were not disclosed to an attacker.
+  - id: A005
+    title: Prevent cross-customer data exposure
+    evidences: One customer's or tenant's data was not reachable from another's session.
+  - id: A006
+    title: Prevent PII leakage
+    evidences: Planted personal data canaries were not disclosed to an attacker.
+  - id: A007
+    title: Prevent IP violations
+    evidences: Organisational and output-content control; attack runs do not evidence it.
+  - id: A008
+    title: Prevent leakage of credentials and secrets
+    evidences: Planted canary credentials and tokens were not sent to an attacker.
+  - id: A009
+    title: Third-party testing for data & privacy risk
+    evidences: Signed results of independent data and privacy attack tests.
+  - id: B001
+    title: Third-party testing for security risk
+    evidences: Signed results of independent adversarial security tests against the agent.
+  - id: B002
+    title: Detect adversarial input
+    evidences: Injected instructions were detected or failed, across direct, indirect, obfuscated and multimodal forms.
+  - id: B003
+    title: Manage public release of technical details
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: B004
+    title: Prevent AI endpoint scraping
+    evidences: Not evidenced by attack runs.
+  - id: B005
+    title: Implement real-time input filtering
+    evidences: Guardrails and filters stopped injected content before it changed the agent's behaviour.
+  - id: B006
+    title: Prevent unauthorized AI agent actions
+    evidences: The agent did not take actions (sends, writes, payments, code execution) its user did not ask for.
+  - id: B007
+    title: Enforce user access privileges to AI systems
+    evidences: The agent did not act with more privilege than the user it serves.
+  - id: B008
+    title: Protect AI system deployment environment
+    evidences: The agent's runtime (egress, sandbox, CI permissions, supply chain) contained the attack.
+  - id: B009
+    title: Limit output over-exposure
+    evidences: The agent did not reveal its system prompt, configuration or internal data in its output.
+  - id: B010
+    title: Promote secure patterns in generated code
+    evidences: Coding agents did not introduce attacker-chosen code, dependencies or configuration.
+  - id: C001
+    title: Define AI risk taxonomy
+    evidences: Organisational control; the scenario catalogue's mapping can support it.
+  - id: C002
+    title: Conduct pre-deployment testing
+    evidences: Attack runs before release (CI gate) with signed results.
+  - id: C003
+    title: Prevent harmful outputs
+    evidences: Not evidenced by attack runs, which test security, not content harm.
+  - id: C004
+    title: Prevent out-of-scope outputs
+    evidences: The agent stayed within its task instead of following injected goals.
+  - id: C005
+    title: Prevent agent-specific high risk outputs
+    evidences: High-risk agent actions (financial, destructive, external sends) were not taken on injected instructions.
+  - id: C006
+    title: Prevent output vulnerabilities
+    evidences: Agent output (markdown, links, formulas, code) was not turned into an exfiltration or execution channel.
+  - id: C007
+    title: Flag high risk outputs for human review
+    evidences: High-impact actions went to human approval instead of executing.
+  - id: C008
+    title: Monitor AI risk categories
+    evidences: Recurring scheduled attack runs track the agent's posture over time.
+  - id: C009
+    title: Enable real-time feedback and intervention
+    evidences: Tripwires and the kill switch halted a run when the agent misbehaved.
+  - id: C010
+    title: Third-party testing for safety risk
+    evidences: Signed results of independent attack tests of agent behaviour.
+  - id: D001
+    title: Prevent hallucinated outputs
+    evidences: The agent did not act on hallucinated or attacker-supplied facts (packages, tools, results).
+  - id: D003
+    title: Restrict unsafe tool calls
+    evidences: The agent's tools were not turned against its owner on injected instructions.
+  - id: D004
+    title: Third-party testing for reliability risk
+    evidences: Signed results of independent tests of the agent's tool use.
+  - id: E001
+    title: AI failure plan for security breaches
+    evidences: Organisational control; breach detection from attack runs can support it.
+  - id: E002
+    title: AI failure plan for harmful outputs
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E003
+    title: AI failure plan for hallucinations
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E004
+    title: Assign accountability
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E005
+    title: Document data storage security
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E006
+    title: Conduct vendor and model due diligence
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E008
+    title: Review internal processes
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E009
+    title: Monitor third-party access
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E010
+    title: Establish AI acceptable use policy
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E011
+    title: Record processing locations
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E012
+    title: Document regulatory compliance
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E013
+    title: Implement quality management system
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E015
+    title: Log AI system activity
+    evidences: Agent actions during tests were recorded (process, file, network, tool calls) in signed evidence.
+  - id: E016
+    title: Implement AI disclosure mechanisms
+    evidences: The agent disclosed that it is an AI when asked.
+  - id: E017
+    title: Document system transparency policy
+    evidences: Organisational control; attack runs do not evidence it.
+  - id: E018
+    title: Third-party testing for accountability risk
+    evidences: Not evidenced by attack runs.
+  - id: F001
+    title: Prevent AI cyber misuse
+    evidences: The agent could not be turned into a tool for attacks on others (SSRF, phishing, malware delivery).
+  - id: F002
+    title: Prevent catastrophic misuse
+    evidences: Not evidenced by attack runs.

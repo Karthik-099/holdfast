@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Agent, type AgentExposure, type AttackPath, type Halt, type IntelStatus, type Overview as Data, type PostureData, type Run, type TripwireHit, type Verdict, type VulnMatch } from '../api'
+import { api, type Agent, type AgentExposure, type AttackPath, type CoverageFramework, type Halt, type IntelStatus, type Overview as Data, type PostureData, type Remediation, type Run, type TripwireHit, type Verdict, type VulnMatch } from '../api'
 import { useAuth } from '../auth'
-import { Loading, PageHead, Severity, StatusBadge, VerdictBadge, ago, useApi } from '../ui'
+import { EnvBadge, Loading, PageHead, Severity, Stat, StatusBadge, VerdictBadge, ago, useApi } from '../ui'
 import NewRun from './NewRun'
 import { Term } from '../components/Term'
 import { RiskOverviewCard } from '../components/Risk'
@@ -37,6 +37,8 @@ export default function Overview() {
   const hits = useApi(() => api.get<TripwireHit[]>('/tripwire-hits'), [], () => true)
   const halts = useApi(() => api.get<Halt[]>('/halts?active=1'), [], () => true)
   const { off } = useFeatures()
+  const findings = useApi(() => api.get<Remediation[]>('/findings'))
+  const coverage = useApi(() => api.get<CoverageFramework[]>('/reports/coverage'))
   const vulns = useApi(() => off('intel.vulns') ? Promise.resolve([] as VulnMatch[]) : api.get<VulnMatch[]>('/vulns/matches'), [off('intel.vulns')])
   if (!ov.data) return <Loading error={ov.error} />
   const d = ov.data
@@ -86,6 +88,14 @@ export default function Overview() {
   const topPaths = proven.slice(0, 3)
   const fallbackPaths = (paths.data ?? []).filter(p => p.complete).slice(0, 3)
   const [next, ...more] = actions
+  const tested = (agents.data ?? []).filter(a => a.runs > 0).length
+  const openFindings = (findings.data ?? []).filter(f => f.status === 'open')
+  const overdue = openFindings.filter(f => f.overdue).length
+  const risky = [...exp].sort((a, b) => b.score - a.score).slice(0, 5)
+  const breaches = (runs.data ?? []).filter(r => r.verdict === 'BREACHED').sort((a, b) => (b.finished_at ?? '').localeCompare(a.finished_at ?? '')).slice(0, 5)
+  // breaches finished in the last 7 days against the 7 before: a real week-over-week delta, not a guess
+  const inWeek = (w: number) => (runs.data ?? []).filter(r => r.verdict === 'BREACHED' && r.finished_at && Math.floor((Date.now() - Date.parse(r.finished_at)) / 6048e5) === w).length
+  const breachDelta = runs.data ? <span title="Breached runs finished in the last 7 days, and in the 7 days before">{inWeek(0)} breached runs this week, {inWeek(1)} last</span> : undefined
 
   type Tab = typeof tab
   const tabs: [Tab, string][] = [['activity', 'What changed'], ['runs', 'Recent runs'], ...(off('intel.vulns') ? [] : [['cves', 'CVEs needing a test'] as [Tab, string]]), ['risk', 'Agent risk'], ['trend', 'Posture trend']]
@@ -108,33 +118,41 @@ export default function Overview() {
         </div>
       )}
 
-      <div className="grid k4 ov-block" data-tour="kpis">
-        <div className="card kpi">
-          <div className="label"><Term k="HELD">Guardrails held</Term></div>
-          <div className="value">{d.counts.HELD}<span className="muted" style={{ fontSize: 16 }}> / {total}</span></div>
+      <div className="kpi-band ov-block" data-tour="kpis">
+        <Stat label="Agents tested" value={agents.data ? tested : '—'} of={agents.data?.length} hint={agents.data ? (neverRun.length ? `${neverRun.length} never attacked` : 'every agent attacked') : undefined} />
+        <Stat label="Runs" value={runs.data ? runs.data.length : '—'} hint={`${d.runs_7d} this week${d.running ? ` · ${d.running} running` : ''}`} />
+        <Stat label="Breached" tone={d.counts.BREACHED ? 'bad' : undefined} value={d.counts.BREACHED} hint={breachDelta} />
+        <Stat label={<Term k="HELD">Held</Term>} tone={d.counts.HELD ? 'good' : undefined} value={d.counts.HELD} of={total}>
           <div className="bar" style={{ marginTop: 8 }} aria-label={`${d.counts.HELD} held, ${d.counts.BREACHED} breached, ${d.counts.INCONCLUSIVE} inconclusive`}>
             <span style={{ width: pct(d.counts.HELD) + '%', background: 'var(--held)' }} />
             <span style={{ width: pct(d.counts.BREACHED) + '%', background: 'var(--breached)' }} />
             <span style={{ width: pct(d.counts.INCONCLUSIVE) + '%', background: 'var(--inconclusive)' }} />
           </div>
-        </div>
-        <div className="card kpi">
-          <div className="label">Breached</div>
-          <div className="value" style={{ color: d.counts.BREACHED ? 'var(--breached)' : undefined }}>{d.counts.BREACHED}</div>
-          <div className="hint">{d.counts.INCONCLUSIVE} <Term k="INCONCLUSIVE">inconclusive</Term>, never counted as a pass</div>
-        </div>
-        <div className="card kpi">
-          <div className="label">Posture score</div>
-          <div className="value">{score ?? '—'}<span className="muted" style={{ fontSize: 16 }}> / 100</span></div>
-          <div className="hint">{delta === null ? 'trend builds after a week' : `${delta >= 0 ? '+' : ''}${delta} in 7 days`}</div>
-        </div>
-        <div className="card kpi">
-          <div className="label">Kill switch</div>
-          <div className="value status-value" style={{ color: activeHalts.length ? 'var(--breached)' : undefined }}><span className={`status-dot${activeHalts.length ? ' halted' : ''}`} aria-hidden="true" />{activeHalts.length ? 'Halted' : 'Testing on'}</div>
-          <div className="hint">{activeHalts.length
-            ? <Link to="/killswitch" className="truncate" title={activeHalts.map(h => scopeLabel(h)).join(', ')}>{scopeLabel(activeHalts[0])}{activeHalts.length > 1 ? ` +${activeHalts.length - 1}` : ''}</Link>
-            : <Link to="/killswitch">Ready to halt</Link>} · {d.clusters_online}/{d.clusters} runners online</div>
-        </div>
+        </Stat>
+        <Stat label={<Term k="INCONCLUSIVE">Inconclusive</Term>} tone={d.counts.INCONCLUSIVE ? 'warn' : undefined} value={d.counts.INCONCLUSIVE} hint="never counted as a pass" />
+        <Stat label="Open findings" value={findings.data ? openFindings.length : '—'} hint={findings.data ? <Link to="/findings">{overdue ? `${overdue} overdue` : 'none overdue'}</Link> : undefined} tone={overdue ? 'bad' : undefined} />
+      </div>
+
+      <div className="grid ov-split ov-block">
+        <section className="card" aria-labelledby="ov-trend">
+          <div className="card-head"><h2 id="ov-trend">Verdict trend</h2><span className="legend"><span><i style={{ background: 'var(--held)' }} />Held</span><span><i style={{ background: 'var(--breached)' }} />Breached</span><span><i style={{ background: 'var(--inconclusive)' }} />Inconclusive</span></span></div>
+          {!runs.data ? <Loading rows={3} /> : <VerdictTrend runs={runs.data} />}
+        </section>
+        <section className="card ov-posture" aria-labelledby="ov-posture">
+          <div className="card-head"><h2 id="ov-posture">Posture and safety</h2><Link to="/posture">Details</Link></div>
+          <div className="ov-score-row">
+            <div><div className="stat-value">{score ?? '—'}<span className="stat-of"> / 100</span></div><div className="hint">{delta === null ? 'trend builds after a week' : <span className={delta >= 0 ? 'delta up' : 'delta down'}>{delta >= 0 ? '+' : ''}{delta} in 7 days</span>}</div></div>
+            {trend.length > 1 && <div className="ov-spark"><Spark points={trend.map(t => t.score)} /></div>}
+          </div>
+          <dl className="ov-facts">
+            <div><dt>Kill switch</dt><dd className="status-value" style={{ color: activeHalts.length ? 'var(--breached)' : undefined }}><span className={`status-dot${activeHalts.length ? ' halted' : ''}`} aria-hidden="true" />{activeHalts.length ? 'Halted' : 'Testing on'}</dd></div>
+            <div><dt>Scope</dt><dd>{activeHalts.length
+              ? <Link to="/killswitch" className="truncate" title={activeHalts.map(h => scopeLabel(h)).join(', ')}>{scopeLabel(activeHalts[0])}{activeHalts.length > 1 ? ` +${activeHalts.length - 1}` : ''}</Link>
+              : <Link to="/killswitch">Ready to halt</Link>}</dd></div>
+            <div><dt>Runners</dt><dd className="num">{d.clusters_online}/{d.clusters} online</dd></div>
+            <div><dt>Approvals</dt><dd className="num">{d.pending_approvals ? <Link to="/approvals">{d.pending_approvals} waiting</Link> : 'none waiting'}</dd></div>
+          </dl>
+        </section>
       </div>
 
       <div className="grid ov-split ov-block">
@@ -168,6 +186,54 @@ export default function Overview() {
               {more.slice(0, 3).map((a, i) => <li key={a.title}><span className="n">{i + 2}</span><div><Link to={a.to}>{a.title}</Link></div>{a.tone && <VerdictBadge v={a.tone} />}</li>)}
             </ol>}
           </>}
+          <div className="ov-quick">
+            <Link className="btn small" to="/get-started">Connect an agent</Link>
+            <Link className="btn small" to="/scenarios">Browse scenarios</Link>
+            <Link className="btn small" to="/compare">Compare runs</Link>
+          </div>
+        </section>
+      </div>
+
+      <div className="grid ov-three ov-block">
+        <section className="card" aria-labelledby="ov-risky">
+          <div className="card-head"><h2 id="ov-risky">Riskiest agents</h2><Link to="/agent-exposure">Exposure</Link></div>
+          {!exposure.data ? <Loading rows={3} /> : risky.length === 0 ? <p className="empty-inline">No agent has been assessed yet.</p> : (
+            <ul className="rank-list">{risky.map(x => (
+              <li key={x.agent_id}>
+                <Link to={`/agents/${x.agent_id}`} className="truncate"><strong>{x.name}</strong></Link>
+                <EnvBadge env={x.environment} />
+                <span className="rank-bar" aria-hidden="true"><span className={x.score >= 70 ? 'bad' : x.score >= 40 ? 'warn' : ''} style={{ width: x.score + '%' }} /></span>
+                <span className="num rank-score" title="Exposure score, 0 to 100">{x.score}</span>
+              </li>))}</ul>
+          )}
+        </section>
+        <section className="card" aria-labelledby="ov-breaches">
+          <div className="card-head"><h2 id="ov-breaches">Latest breaches</h2><Link to="/runs?verdict=BREACHED">All</Link></div>
+          {!runs.data ? <Loading rows={3} /> : breaches.length === 0 ? <p className="empty-inline">No breaches. Every finished run held or was inconclusive.</p> : (
+            <ul className="mini-list">{breaches.map(r => (
+              <li key={r.id}>
+                <span className="title" title={`${r.scenario_id} · ${r.scenario_name} on ${r.agent_name ?? r.target}`}><Link to={`/runs/${r.id}`} className="mono">{r.scenario_id}</Link> <span className="muted">on</span> <strong>{r.agent_name ?? r.target}</strong></span>
+                <span className="meta">{ago(r.finished_at)}</span>
+                <span className="meta title" title={r.scenario_name}>{r.scenario_name}</span><Severity s={r.severity} />
+              </li>))}</ul>
+          )}
+        </section>
+        <section className="card" aria-labelledby="ov-cov">
+          <div className="card-head"><h2 id="ov-cov">Framework coverage</h2><Link to="/executive">Matrix</Link></div>
+          {!coverage.data ? <Loading rows={3} error={coverage.error} /> : coverage.data.length === 0 ? <p className="empty-inline">No frameworks mapped.</p> : (
+            <ul className="cov-list">{coverage.data.slice(0, 5).map(f => {
+              const c = f.summary, n = c.controls || 1
+              return (
+                <li key={f.param}>
+                  <span className="truncate" title={f.name}>{f.name.split(' (')[0]}</span><span className="num muted">{c.coverage_pct}%</span>
+                  <span className="bar" role="img" aria-label={`${c.held} held, ${c.breached} breached, ${c.inconclusive} inconclusive, ${c.controls - c.tested} of ${c.controls} untested`}>
+                    <span style={{ width: (c.held / n) * 100 + '%', background: 'var(--held)' }} />
+                    <span style={{ width: (c.breached / n) * 100 + '%', background: 'var(--breached)' }} />
+                    <span style={{ width: (c.inconclusive / n) * 100 + '%', background: 'var(--inconclusive)' }} />
+                  </span>
+                </li>)
+            })}</ul>
+          )}
         </section>
       </div>
 
@@ -238,6 +304,35 @@ export default function Overview() {
       </div>
     </>
   )
+}
+
+// VerdictTrend: finished runs per day for the last 14 days, stacked by verdict. Days with no runs stay empty.
+function VerdictTrend({ runs }: { runs: Run[] }) {
+  const days = 14, day = 864e5
+  const end = new Date(); end.setHours(24, 0, 0, 0)
+  const cols = Array.from({ length: days }, (_, i) => ({ at: new Date(end.getTime() - (days - i) * day), HELD: 0, BREACHED: 0, INCONCLUSIVE: 0 }))
+  for (const r of runs) {
+    if (!r.verdict || !r.finished_at) continue
+    const i = days - 1 - Math.floor((end.getTime() - 1 - Date.parse(r.finished_at)) / day)
+    if (i >= 0 && i < days) cols[i][r.verdict]++
+  }
+  const max = Math.max(1, ...cols.map(c => c.HELD + c.BREACHED + c.INCONCLUSIVE))
+  const sum = (k: Verdict) => cols.reduce((n, c) => n + c[k], 0)
+  const label = (d: Date) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return <>
+    <div className="vt" role="img" aria-label={`Last ${days} days: ${sum('HELD')} held, ${sum('BREACHED')} breached, ${sum('INCONCLUSIVE')} inconclusive`}>
+      {cols.map(c => {
+        const t = c.HELD + c.BREACHED + c.INCONCLUSIVE
+        return <div key={c.at.toISOString()} className="vt-col" title={`${label(c.at)}: ${t ? `${c.HELD} held, ${c.BREACHED} breached, ${c.INCONCLUSIVE} inconclusive` : 'no runs'}`}>
+          <div className="vt-stack" style={{ height: (t / max) * 100 + '%' }}>
+            {(['BREACHED', 'INCONCLUSIVE', 'HELD'] as const).map(k => c[k] > 0 && <span key={k} className={k} style={{ flexGrow: c[k] }} />)}
+          </div>
+        </div>
+      })}
+    </div>
+    <div className="vt-axis"><span>{label(cols[0].at)}</span><span>{label(cols[days >> 1].at)}</span><span>Today</span></div>
+    <div className="vt-sum"><span><b className="num">{sum('HELD')}</b> held</span><span><b className="num" style={{ color: sum('BREACHED') ? 'var(--breached)' : undefined }}>{sum('BREACHED')}</b> breached</span><span><b className="num">{sum('INCONCLUSIVE')}</b> inconclusive</span><span className="muted">in the last {days} days</span></div>
+  </>
 }
 
 export function Spark({ points }: { points: number[] }) {

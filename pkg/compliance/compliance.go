@@ -4,8 +4,9 @@ package compliance
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 
 	"gopkg.in/yaml.v3"
@@ -18,21 +19,24 @@ type Framework struct {
 }
 
 type Control struct {
-	ID        string `yaml:"id"`
-	Title     string `yaml:"title"`
-	Evidences string `yaml:"evidences"`
+	ID        string `yaml:"id" json:"id"`
+	Title     string `yaml:"title" json:"title"`
+	Evidences string `yaml:"evidences" json:"evidences"`
 }
 
 // Key is the id used in scenarios and attestations: FRAMEWORK:CONTROL.
 func (f Framework) Key(c Control) string { return f.Framework + ":" + c.ID }
 
-func LoadDir(dir string) ([]Framework, error) {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.yaml"))
+func LoadDir(dir string) ([]Framework, error) { return LoadFS(os.DirFS(dir), ".") }
+
+// LoadFS loads the packs in dir of fsys (the embedded copy, for the CLI).
+func LoadFS(fsys fs.FS, dir string) ([]Framework, error) {
+	paths, _ := fs.Glob(fsys, path.Join(dir, "*.yaml"))
 	sort.Strings(paths)
 	var out []Framework
 	seen := map[string]string{}
 	for _, p := range paths {
-		b, err := os.ReadFile(p)
+		b, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return nil, err
 		}

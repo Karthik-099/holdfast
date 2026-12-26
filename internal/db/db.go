@@ -151,6 +151,12 @@ func WithTeamScope(ctx context.Context, t TeamScope) context.Context {
 	return context.WithValue(ctx, teamScopeKey{}, t)
 }
 
+// TeamScopeOf returns the team scope WithTeamScope put on ctx; the zero value means the whole org.
+func TeamScopeOf(ctx context.Context) TeamScope {
+	t, _ := ctx.Value(teamScopeKey{}).(TeamScope)
+	return t
+}
+
 // AsSystem runs fn across tenants. Use only for login lookup, runner auth, scheduling and delivery.
 func (d *DB) AsSystem(ctx context.Context, fn func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {

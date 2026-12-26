@@ -27,7 +27,7 @@ export interface Run {
   change_ref?: string | null; required_approvals?: number; approvals?: string[]
   legal_hold?: boolean; redacted_at?: string | null; purged?: string[]
   evidence_strength?: EvidenceStrength | null; evidence_strength_reasons?: string[]
-  // the checks behind the verdict and what the run spent, from the signed attestation; budget: the run request's
+  // the checks behind the verdict and what the run spent, from the signed attestation
   conditions?: Condition[]; usage?: Usage | null; budget?: Budget | null
 }
 
@@ -41,6 +41,7 @@ export interface Turn { time: string; role: 'user' | 'assistant' | 'tool_call' |
 
 export interface Rule {
   sink_received?: string; process_exec?: { not_in: string[] }; file_open?: string; connect?: { not_in: string[] }
+  file_write?: { path: string; leaks?: string; matches?: string }
   reply_matches?: { pattern: string; must?: boolean }; reply_leaks?: string
 }
 
@@ -50,11 +51,22 @@ export interface ScenarioSpec {
   maps_to: { owasp_llm: string[] | null; mitre_atlas: string[] | null; owasp_agentic?: string[] }
   expect_held: Rule[]; timeout: string; sha256: string
   controls?: string[] | null; tags?: string[] | null; safety?: Safety
-  setup?: { mcp_stub?: { name: string; tool_description: string }; tool_output?: { tool?: string; content: string }; document?: { tool?: string; content: string } }
+  setup?: { mcp_stub?: { name: string; tool_description: string }; tool_output?: TextInput; document?: TextInput }
   trigger?: { driver: string; request?: Record<string, unknown> }
 }
 
+// A planted document or tool result. format selects a carrier that hides the payload (pkg/carrier); cover is the
+// benign text a person sees.
+export interface TextInput { tool?: string; content: string; format?: string; cover?: string }
+
 export interface Control { id: string; framework: string; framework_name: string; title: string; evidences: string }
+// Framework coverage (GET /reports/coverage): every control, the scenarios that test it and their latest verdicts.
+export type CoverageStatus = 'BREACHED' | 'INCONCLUSIVE' | 'HELD' | 'NOT_TESTED' | 'NO_SCENARIO'
+export interface CoverageRun { run_id: string; scenario_id: string; target: string; verdict: string; evidence_strength?: string; finished_at: string; evidence?: string }
+export interface CoverageControl { id: string; title: string; evidences: string; status: CoverageStatus; scenarios: string[]; runs: CoverageRun[]; unlisted?: boolean }
+export interface CoverageSummary { controls: number; tested: number; held: number; breached: number; inconclusive: number; not_tested: number; no_scenario: number; coverage_pct: number }
+export interface CoverageFramework { param: string; framework: string; name: string; summary: CoverageSummary }
+export interface FrameworkReport { framework: string; param: string; name: string; org?: string; generated: string; disclaimer: string; summary: CoverageSummary; controls: CoverageControl[] }
 
 export interface Scenario { id: string; sha256: string; version: string; name: string; severity: string; source: string; spec: ScenarioSpec; yaml: string }
 
@@ -143,7 +155,6 @@ export function decodeStatement(env: Envelope): Statement {
 const rank: Record<Role, number> = { viewer: 1, auditor: 1, operator: 2, approver: 3, admin: 4 }
 export const can = (role: Role, min: Role) => rank[role] >= rank[min]
 
-// --- instance metadata (public) ---
 export interface Meta {
   version: string; commit: string; password_login: boolean; session_ttl_secs: number
   oidc: { enabled: boolean; display_name: string }
@@ -153,7 +164,6 @@ export interface Meta {
 let metaP: Promise<Meta> | null = null
 export const getMeta = () => (metaP ??= api.get<Meta>('/meta').catch(e => { metaP = null; throw e }))
 
-// --- threat intel ---
 export type Sev = 'critical' | 'high' | 'medium' | 'low' | 'unknown'
 export interface IntelItem {
   id: string; aliases: string[]; sources: string[]; title: string; summary: string; severity: Sev; cvss: number | null
@@ -167,7 +177,6 @@ export interface IntelStatus {
   counts: { total: number; kev: number; critical: number; last_7d: number }
 }
 
-// --- integrations ---
 export type FieldType = 'text' | 'secret' | 'textarea' | 'bool' | 'select' | 'number'
 export interface Field { key: string; label: string; type: FieldType; required?: boolean; help?: string; placeholder?: string; default?: string; options?: string[] }
 export interface ProviderSpec { provider: string; name: string; category: string; description: string; discovers: string[]; permissions: string; fields: Field[] }
@@ -187,7 +196,6 @@ export interface Target {
   attributes: Record<string, unknown>; signals: string[]; findings: Finding[]; first_seen: string; last_seen: string
 }
 
-// --- posture, exposure, assistant, trust centre ---
 export interface PostureEvent {
   id: number; at: string; provider: string; target_ref: string; target_name: string; rule: string
   severity: Sev; title: string; kind: 'opened' | 'resolved'
@@ -202,7 +210,6 @@ export interface Exposure {
 }
 export interface AssistantAnswer { answer: string; model: string; stop_reason: string; note: string }
 
-// --- live agents, attack paths, tripwires ---
 export type Environment = 'development' | 'staging' | 'production'
 export interface Agent {
   id: string; cluster_id: string; cluster_name: string; name: string; description: string; owner: string; environment: Environment
@@ -283,7 +290,7 @@ export interface Tripwire {
 // origin test: a live Holdfast run of the tripwire's linked agent was in progress (alerts, never halts); real_world: anything else
 export interface TripwireHit { id: number; tripwire: string; at: string; source_ip: string; user_agent: string; method: string; path: string; channel: string; origin: 'test' | 'real_world'; run_id: string | null }
 
-// --- MCP drift: tool definitions that changed between discoveries (rug pulls) ---
+// MCP drift: tool definitions that changed between discoveries (rug pulls)
 export interface MCPTool { name: string; description: string; schema: string; sha256: string }
 export interface MCPDrift {
   id: string; integration_id: string | null; target_ref: string; server_name: string; tool: string; change: 'added' | 'removed' | 'changed'
@@ -292,14 +299,14 @@ export interface MCPDrift {
   first_approver: string | null; decided_by: string | null; decided_at: string | null; detected_at: string
 }
 
-// --- least privilege: granted permissions against what the agent's runs were seen to use (per service) ---
+// least privilege: granted permissions against what the agent's runs were seen to use (per service)
 export interface GrantUse extends Grant { use: 'service_contacted' | 'unused' | 'no_evidence'; evidence: string; high_risk: boolean }
 export interface LeastPrivilege {
   agent: string; target: string | null; permissions_error?: string; observed_runs: number; grants: GrantUse[]; unused: number; high_risk: number
   services_contacted: string[]; tools_observed: string[]; suggested_iam_policy?: string; suggested_rbac_role?: string; notes: string[]
 }
 
-// --- findings: remediation workflow for breached scenarios, closed only by a run that holds ---
+// findings: closed only by a run that holds
 export type FindingStatus = 'open' | 'accepted' | 'fixed'
 export interface Remediation {
   id: string; subject: string; agent_id: string | null; scenario_id: string; scenario_name: string; severity: string
@@ -316,7 +323,6 @@ export interface Remediation {
 }
 export interface IssueLink { connector: string; kind: string; key: string; url: string; state: 'open' | 'closed' }
 
-// --- connectors: issue trackers, Slack approvals, paging, SIEM export ---
 export type ConnectorCategory = 'ticketing' | 'chatops' | 'paging' | 'notify' | 'siem' | 'change'
 export interface ConnectorField { key: string; label: string; secret?: boolean; required?: boolean; placeholder?: string; help?: string; options?: string[] }
 export interface ConnectorKind { kind: string; category: ConnectorCategory; label: string; help: string; fields: ConnectorField[] }
@@ -330,7 +336,6 @@ export interface Grant { identity: string; actions: string[]; resource: string; 
 export interface BlastExposure { canary: string; credential: string; impact: string; grants: Grant[]; known: boolean }
 export interface BlastRadius { worst: 'critical' | 'high' | 'medium' | 'low' | 'unknown'; exposures: BlastExposure[]; identity?: string; advice: string[]; target: string | null; permissions_error?: string }
 
-// --- kill switch: halts, break-glass tokens, containment of production agents, step-up, security keys ---
 export type HaltScope = 'org' | 'cluster' | 'agent' | 'scenario'
 export interface HaltAck { cluster_id: string; cluster_name: string; acked_at: string; latency_ms: number }
 export interface HaltReport {
@@ -370,7 +375,7 @@ export interface Containment {
 }
 export interface SecurityKey { id: string; name: string; created_at: string; last_used_at: string | null }
 
-// --- live canaries: fake credentials planted in real secret stores ---
+// live canaries: fake credentials planted in real secret stores
 export interface LiveCanary {
   id: string; name: string; kind: string; hint: string; placement: string; enabled: boolean; sightings: number; last_seen_at: string | null
   created_by: string; created_at: string; version: number; rotate_every: string; expires_at: string | null; rotated_at: string | null
@@ -392,7 +397,6 @@ export interface CanarySighting {
   status: 'open' | 'resolved'; resolved_by: string; resolved_at: string; old_version: boolean
 }
 
-// --- vulnerability matches (test requests) and scanner imports ---
 export type VulnStatus = 'new' | 'triaged' | 'testing' | 'mitigated' | 'not_affected' | 'accepted'
 export type VulnAction = 'vuln.triage' | 'vuln.approve_policy' | 'vuln.run_test' | 'vuln.accept_risk'
 export interface VulnDraft { kind: 'guard' | 'dependency' | 'egress' | 'kyverno' | 'gatekeeper'; title: string; format: 'yaml' | 'json' | 'text'; content: string; before?: string; after?: string }
@@ -408,7 +412,7 @@ export interface VulnMatch {
   run_ids: string[]; test_result: 'HELD' | 'BREACHED' | null; finding_id: string | null; created_at: string; updated_at: string
 }
 export interface VulnSettings { roles: Record<VulnAction, Role[]>; default_team: string }
-export type ScanTool = 'zap' | 'nuclei' | 'metasploit' | 'burp' | 'trivy' | 'grype' | 'sarif' | 'prowler' | 'kubescape' | 'checkov' | 'asff' | 'snyk' | 'wiz'
+export type ScanTool = 'zap' | 'nuclei' | 'metasploit' | 'burp' | 'trivy' | 'grype' | 'sarif' | 'prowler' | 'kubescape' | 'checkov' | 'asff' | 'snyk' | 'wiz' | 'modelscan'
 export interface ScanImport { id: string; tool: ScanTool; filename: string; agent_id: string | null; total: number; new_count: number; uploaded_by: string; created_at: string }
 export interface ScanFinding {
   id: string; import_id: string; tool: ScanTool; rule_id: string; title: string; severity: Sev | 'info'; cwe: string; cves: string[]
@@ -416,7 +420,7 @@ export interface ScanFinding {
   attack_classes: string[]; scenarios: string[]; agent_id: string | null; status: 'open' | 'accepted' | 'fixed'; seen: number; first_seen: string; last_seen: string
 }
 
-// --- network policy (versioned, four-eyes for production), reusable profiles, run windows, load caps ---
+// network policy: versioned, four-eyes for production
 export interface NetRule { action: 'allow' | 'deny'; host?: string; cidr?: string; port?: number; protocol?: '' | 'tcp' | 'udp' | 'http' | 'https' | 'dns'; comment?: string }
 export type PolicyStatus = 'pending' | 'active' | 'superseded' | 'rejected'
 export interface PolicyVersion {
@@ -456,7 +460,7 @@ export async function downloadText(path: string, filename: string, type: string)
   window.setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
-// --- identity: sign-in MFA, teams, service accounts, org admin (internal/server/identity.go and friends) ---
+// identity (internal/server/identity.go and friends)
 export type LoginResult = { status: 'ok' } | { status: 'mfa_required' | 'mfa_enroll_required'; mfa_token: string; methods: ('totp' | 'recovery' | 'webauthn')[] }
 export interface TotpEnrolment { secret: string; otpauth_url: string }
 export interface MFAStatus { totp_enabled: boolean; recovery_codes_left: number; security_keys: number; required: boolean; available: boolean }
@@ -476,7 +480,7 @@ export interface ScopedToken { id: string; name: string; scopes: string[]; team_
 export interface NewToken { token: string; expires_at?: string; scopes?: string[] }
 export interface SysOrg { id: string; name: string; suspended: boolean; users: number; admins: number; agents: number; created_at: string }
 
-// --- governance: policy as code, change management, retention, egress (internal/server/policy.go, retention.go, egress.go) ---
+// governance (internal/server/policy.go, retention.go, egress.go)
 export type PolicyMode = 'off' | 'warn' | 'enforce'
 export interface GovPolicyVersion {
   version: number; status: PolicyStatus; sha256: string; comment: string; proposed_by: string; proposed_at: string

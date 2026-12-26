@@ -16,7 +16,6 @@
 .pg-cta { margin-top: 110px; padding: 80px 0; border-top: 1px solid var(--ink); text-align: center; }
 .pg-cta h2 { font-size: clamp(40px, 5.6vw, 76px); }
 
-/* comparison table */
 .cmp-scroll { overflow-x: auto; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); background: var(--paper); }
 .cmp-scroll:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .cmp-t { border-collapse: collapse; min-width: 1180px; width: 100%; font-size: 14px; line-height: 1.45; }
@@ -47,7 +46,6 @@
 .sources a { color: var(--muted); overflow-wrap: anywhere; }
 .sources a:hover { color: var(--ink); text-decoration: underline; }
 
-/* use cases */
 .uc-index { border-top: 2px solid var(--ink); }
 .uc-index a { display: grid; grid-template-columns: 60px minmax(0, 1fr) 40px; gap: 20px; align-items: baseline; padding: 28px 0; border-bottom: 1px solid var(--line-2); }
 .uc-index .mono { color: var(--red); font-size: 13px; }
@@ -78,7 +76,6 @@
 .rel b { font-weight: 600; color: var(--ink); }
 .rel a:hover { background: rgba(242, 194, 48, .14); }
 
-/* research */
 .research { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .case { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; padding: 24px; background: var(--paper); border: 1px solid var(--line-2); border-top: 3px solid var(--ink); }
 .case-top { display: flex; justify-content: space-between; align-items: center; }

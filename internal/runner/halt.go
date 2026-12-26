@@ -24,14 +24,10 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
-// Kill switch, runner side. Three things stop work in flight:
-//   - the control plane: the runner long-polls /runner/v1/halt and cancels what it is told to (or everything,
-//     for a halt of its cluster or org), then acknowledges with a signed statement;
-//   - a revoked runner token (level 2 halt): 401 from the control plane cancels everything;
-//   - the cluster owner, locally: a file state_dir/HALT or, in Kubernetes, the ConfigMap holdfast-runner-halt with
-//     halted=true. Both are checked every second and before each lease, and need nothing from the control plane,
-//     so they work even if it is compromised or unreachable.
-// A cancelled run tears down its twin (the engine's teardown ignores cancellation) and posts no result.
+// Kill switch, runner side. Work in flight stops on a control-plane halt (long-poll of /runner/v1/halt), a
+// revoked runner token (401), or the cluster owner's local switch (state_dir/HALT or the holdfast-runner-halt
+// ConfigMap), which needs nothing from the control plane so it works even if that is compromised or unreachable.
+// A cancelled run tears down its twin and posts no result.
 
 // LocalHaltFile is the name of the local kill file in state_dir.
 const LocalHaltFile = "HALT"

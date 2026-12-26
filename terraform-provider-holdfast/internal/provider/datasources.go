@@ -11,8 +11,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// --- holdfast_scenarios ---
-
 type scenariosDataSource struct{ dsBase }
 
 func newScenariosDataSource() datasource.DataSource { return &scenariosDataSource{} }
@@ -68,8 +66,6 @@ func (d *scenariosDataSource) Read(ctx context.Context, req datasource.ReadReque
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
-
-// --- holdfast_gate ---
 
 type gateDataSource struct{ dsBase }
 

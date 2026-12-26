@@ -17,10 +17,8 @@ import (
 	"github.com/Karthik-099/holdfast/internal/config"
 )
 
-// CI federation: a GitHub Actions or GitLab CI job presents its OIDC ID token and receives a short-lived scoped
-// token for a service account, so no long-lived Holdfast secret has to live in CI. The token's signature is
-// checked against the issuer's published keys (go-oidc: RS256/ES256 only, so alg=none and HS256 key-confusion
-// tokens are refused), then iss, aud, exp and nbf, then every claim pattern of the trust rule.
+// CI federation: a CI job trades its OIDC ID token for a short-lived scoped token, so no long-lived secret lives in CI.
+// go-oidc accepts RS256/ES256 only, so alg=none and HS256 key-confusion tokens are refused.
 
 type ciVerifiers struct {
 	mu sync.Mutex

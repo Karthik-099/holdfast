@@ -264,7 +264,7 @@ func cond2(c *hf.HoldfastCanary) string {
 	return ""
 }
 
-// Canaries returns what the API listed (the result used to be read before the call filled it).
+// Canaries returns what the API listed.
 func TestCanariesListed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

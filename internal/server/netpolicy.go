@@ -582,10 +582,8 @@ func liveNetwork(ctx context.Context, tx pgx.Tx, agentID, runID string) (*netpol
 
 func jsonNum(f float64) string { b, _ := json.Marshal(f); return string(b) }
 
-// recordModelDigest stores the weights digest a run's model server reported (signed, from the attestation). When it
-// differs from the agent's last known digest the agent counts as changed from this run's start: the deployment gate
-// then wants every previously held scenario held again on the new weights, and this run already counts for its own.
-// The change is logged and those reruns are queued for approval (agentchange.go).
+// recordModelDigest stores the signed weights digest a run reported; a changed digest marks the agent changed, so the
+// deployment gate wants every held scenario held again (agentchange.go).
 func recordModelDigest(ctx context.Context, tx pgx.Tx, orgID, runID, digest string, started time.Time) error {
 	if digest == "" {
 		return nil

@@ -1,0 +1,22 @@
+# Vapi end-of-call-report server message (message.type = end-of-call-report).
+vendor: vapi
+id: message.call.id
+agent_id: message.assistant.id
+started_at: message.startedAt
+ended_at: message.endedAt
+end_reason: message.endedReason
+turns:
+  path: message.artifact.messages
+  speaker: role
+  speaker_map: {user: caller, bot: agent, assistant: agent, system: skip, tool_calls: skip, tool_call_result: skip}
+  text: message
+  start: time
+  end: endTime
+  time_unit: epoch_ms
+  tools:
+    path: toolCalls
+    name: function.name
+    args: function.arguments
+metadata:
+  recording_url: message.artifact.recordingUrl
+  call_type: message.call.type

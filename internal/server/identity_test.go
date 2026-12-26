@@ -157,6 +157,16 @@ func TestTeamIsolation(t *testing.T) {
 	if code := scoped.do("GET", "/api/v1/agents/"+a2, nil, nil); code != 404 {
 		t.Fatalf("other team's agent by id: %d", code)
 	}
+	// a signed coverage report is built from what row-level security let this user see, and says so
+	var cov struct{ Org string }
+	scoped.must("GET", "/api/v1/reports/coverage?framework=owasp-llm", nil, &cov)
+	if !strings.Contains(cov.Org, "only teams "+pay) {
+		t.Fatalf("team-scoped coverage report reads as org-wide: %q", cov.Org)
+	}
+	plain.must("GET", "/api/v1/reports/coverage?framework=owasp-llm", nil, &cov)
+	if strings.Contains(cov.Org, "only teams") {
+		t.Fatalf("org-wide user's report labelled team-only: %q", cov.Org)
+	}
 	if got := names(t, scoped, "/api/v1/teams"); got != "payments" {
 		t.Fatalf("team-scoped user lists teams %q", got)
 	}
@@ -333,8 +343,6 @@ func TestServiceAccountsAndScopes(t *testing.T) {
 	}
 }
 
-// --- CI token exchange ---
-
 type ciIdP struct {
 	*httptest.Server
 	key *rsa.PrivateKey
@@ -492,8 +500,6 @@ func TestCITrustValidation(t *testing.T) {
 		t.Fatal("role_map with an unknown role was accepted")
 	}
 }
-
-// --- SCIM ---
 
 func TestSCIM(t *testing.T) {
 	e := identityServer(t, func(c *config.Server) {
@@ -678,8 +684,6 @@ func TestSCIM(t *testing.T) {
 		t.Fatalf("get deleted: %d", code)
 	}
 }
-
-// --- TOTP ---
 
 func TestTOTPVectors(t *testing.T) {
 	secret := []byte("12345678901234567890") // RFC 6238 appendix B, SHA-1
@@ -872,8 +876,6 @@ func TestMFALogin(t *testing.T) {
 	}
 }
 
-// --- OIDC group mapping ---
-
 func TestOIDCGroupMapping(t *testing.T) {
 	d := testDB(t)
 	ctx := context.Background()
@@ -957,8 +959,6 @@ func TestOIDCGroupMapping(t *testing.T) {
 		t.Fatalf("IdP sync overwrote a manual membership: %+v", me.Teams)
 	}
 }
-
-// --- super-admins ---
 
 func TestSuperadmin(t *testing.T) {
 	e := identityServer(t, func(c *config.Server) { c.Identity.Superadmins = []string{"Admin@acme.test"} })

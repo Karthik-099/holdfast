@@ -293,10 +293,8 @@ func (s *Server) gateAdmission(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, admissionReview{APIVersion: "admission.k8s.io/v1", Kind: "AdmissionReview", Response: resp})
 }
 
-// retestNeeded lists the scenarios that must hold again before an agent whose configuration changed may ship: every
-// scenario whose latest result before the change was HELD (the whole current library if none was), each needing a
-// HELD run that finished after the change and tested the new fingerprint. An agent never tested before the change
-// needs nothing here (require_tested covers it).
+// retestNeeded lists the scenarios that held before the config change and need a HELD run on the new fingerprint.
+// An agent never tested before the change needs nothing here (require_tested covers it).
 func retestNeeded(ctx context.Context, tx pgx.Tx, agentID string) (string, []string, error) {
 	var changedAt *time.Time
 	var fp, adapter, sb string

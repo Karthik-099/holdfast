@@ -81,7 +81,6 @@ func TestTracesImportReplayAndRisk(t *testing.T) {
 		t.Fatalf("unknown session: %d", code)
 	}
 
-	// OTLP/HTTP receiver with an API token
 	var tok struct{ Token string }
 	admin.must("POST", "/api/v1/tokens", map[string]any{"name": "otel", "days": 1}, &tok)
 	req, _ := http.NewRequest("POST", ts.URL+"/otlp/v1/traces?agent=support-bot", bytes.NewReader(raw))

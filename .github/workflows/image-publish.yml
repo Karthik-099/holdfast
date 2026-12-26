@@ -1,8 +1,4 @@
-# Reusable: publish the container image so no tag ever points at an image that failed a gate.
-#   build (linux/amd64 + arm64, multi-stage, distroless) → push by digest, untagged
-#   → Trivy (fixable HIGH/CRITICAL fail) → cosign keyless signature → SLSA provenance + SBOM attestations
-#   → only then the tags move: GHCR always, Docker Hub when DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are set.
-# Called by ci.yml (main: :main, :sha-<short>) and release.yml (tags: :vX.Y.Z, :latest).
+# Reusable: publish the image so no tag ever points at an image that failed the Trivy gate, signing or attestation.
 # Verify: cosign verify ghcr.io/<owner>/holdfast:<tag> --certificate-identity-regexp 'https://github.com/<owner>/<repo>/' \
 #           --certificate-oidc-issuer https://token.actions.githubusercontent.com
 name: Image publish

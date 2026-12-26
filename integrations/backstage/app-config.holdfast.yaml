@@ -1,6 +1,5 @@
-# Merge into your Backstage app-config.yaml (or pass with --config). Backstage substitutes ${VAR} from the backend's
-# environment, so the tokens never live in the repository. Holdfast tokens are created under Settings > Service
-# accounts; give each proxy endpoint the narrowest one that works.
+# Merge into your Backstage app-config.yaml. ${VAR} comes from the backend's environment, so tokens never live in the
+# repository; give each proxy endpoint the narrowest Holdfast service-account token that works.
 proxy:
   endpoints:
     # Read-only view for plugins and dashboards: GET only, token scope "read".
@@ -11,11 +10,8 @@ proxy:
       credentials: require          # only signed-in Backstage users and backend services
       headers:
         Authorization: Bearer ${HOLDFAST_READ_TOKEN}
-    # Used only by the "Register an AI agent with Holdfast" scaffolder template. Creating agents needs an unscoped
-    # Admin service-account token, so this endpoint is pinned to /api/v1/agents and POST. Note that POST sub-paths
-    # (/agents/{id}/generate, /agents/{id}/policy-rules) are reachable too: restrict who may run the template with
-    # the Backstage permission framework, and keep the service account dedicated to Backstage so its audit trail
-    # (agent.create by <service account>) is unambiguous.
+    # Only for the "Register an AI agent" scaffolder template: needs an unscoped Admin token, so it is pinned to
+    # /api/v1/agents and POST. POST sub-paths are reachable too: restrict the template with the permission framework.
     /holdfast-agents:
       target: https://holdfast.example.com/api/v1/agents
       changeOrigin: true

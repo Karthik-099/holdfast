@@ -11,11 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Feature switches: an org admin turns each optional feature on or off and sets the lowest role that may use it;
-// the server operator can lock a feature off for every org (config `features: {<key>: {allow: false}}`). The
-// route wrappers (wrap, public, scim) enforce it from the route pattern, workers skip orgs with the feature off,
-// and public endpoints that find their org in the handler call requireFeature. Core safety features (sign-in,
-// runs and approvals, the kill switch, audit, evidence signing) are listed for the console but cannot be changed.
+// Feature switches: org admins toggle optional features and their role floor; operators can lock one off for every
+// org. Core safety features (sign-in, runs, approvals, kill switch, audit, evidence signing) cannot be changed.
 type feature struct {
 	Key, Group, Description string
 	Core                    bool     // never switchable: halting, audit and signing must always work
@@ -92,6 +89,8 @@ var baseFeatures = []feature{
 	{Key: "evidence.executive_report", Group: "evidence", Description: "Executive report", Routes: []string{"GET /api/v1/reports/executive"}},
 	{Key: "evidence.public_badges", Group: "evidence", Description: "Public trust page and per-agent badges", Routes: []string{
 		"GET /badge/{slug}/{file}", "GET /api/v1/public/trust/{slug}"}},
+
+	{Key: "eval.ingest", Group: "evaluate", Description: "Production call ingest webhooks from voice platforms", Routes: []string{"POST /api/v1/eval/ingest/{source}"}},
 
 	{Key: "assistant", Group: "assistant", Description: "Ask-AI assistant in the console", Routes: []string{"POST /api/v1/assistant"}},
 }
@@ -261,8 +260,6 @@ func (s *Server) validateFeatureConfig() error {
 	}
 	return nil
 }
-
-// --- API ---
 
 type featureOut struct {
 	Key         string `json:"key"`

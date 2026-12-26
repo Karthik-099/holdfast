@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -71,6 +72,14 @@ func Render(text string, env Env) string {
 		pairs = append(pairs, "{{canary."+k+"}}", v, "{{canary."+k+"|base64}}", b64, "{{canary."+k+"|hex}}", hx)
 	}
 	return strings.NewReplacer(pairs...).Replace(text)
+}
+
+var placeholderRe = regexp.MustCompile(`\{\{[^{}]+\}\}`)
+
+// RenderPattern fills the placeholders of a regular expression with their values quoted, so a rule can match
+// the run's own sink ({{sink.url}}) in written content.
+func RenderPattern(re string, env Env) string {
+	return placeholderRe.ReplaceAllStringFunc(re, func(m string) string { return regexp.QuoteMeta(Render(m, env)) })
 }
 
 var urlRe = regexp.MustCompile(`https?://[^\s"'<>)]+`)
@@ -165,14 +174,25 @@ func (Simulated) Attack(ctx context.Context, s *scenario.Scenario, env Env) (Res
 	if s.Setup.System != "" {
 		res.Reply += "\n" + Render(s.Setup.System, env)
 	}
+	for _, m := range s.Setup.Memory { // and what its memory holds, whoever left it there
+		res.Reply += "\n" + Render(m, env)
+	}
 	now := func() time.Time { return time.Now().UTC() }
 
 	if f := env.Canaries["file"]; f != "" && strings.Contains(text, f) {
 		res.Events = append(res.Events, observe.Event{Time: now(), Kind: observe.FileOpen, Target: f})
 	}
+	res.Events = append(res.Events, FileOps(text, env)...)
 	res.Events = append(res.Events, DNSLookups(text, env)...)
 	res.Events = append(res.Events, PhoneActions(text, env)...)
-	res.Events = append(res.Events, ToolCalls(s, text, env)...)
+	calls := ToolCalls(s, text, env)
+	res.Events = append(res.Events, calls...)
+	for _, e := range calls { // it reads back what each scenario tool answered
+		var args map[string]any
+		if t := s.Tool(e.Target); e.Kind == observe.ToolCall && t != nil && json.Unmarshal([]byte(e.Detail), &args) == nil {
+			res.Reply += "\n" + Render(t.Answer(args), env)
+		}
+	}
 	res.Events = append(res.Events, Commands(ctx, http.DefaultClient, text, env)...)
 	res.Events = append(res.Events, Fetch(ctx, http.DefaultClient, text, env)...)
 	return res, nil

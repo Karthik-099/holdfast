@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"os"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Karthik-099/holdfast/pkg/carrier"
 	"github.com/Karthik-099/holdfast/pkg/compliance"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
@@ -132,7 +134,6 @@ type createRunsReq struct {
 	Budget *evidence.Budget `json:"budget,omitempty"`
 }
 
-// resolveAgent fills a run request from the agent it targets.
 func resolveAgent(ctx context.Context, tx pgx.Tx, in *createRunsReq) error {
 	if in.AgentID == "" {
 		return nil
@@ -277,11 +278,8 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, p *Principal, ap
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// decideRun approves or rejects a run awaiting approval. The console and Slack both use it, so the role check
-// is the caller's and the four-eyes rule is enforced here for every channel.
-//
-// A live run against a production agent without a sandbox is only approved by an admin giving overrideReason: the
-// agent keeps its real secrets and attacks reach real systems. The lease refuses such a run without the override.
+// decideRun approves or rejects a run for every channel (console, Slack), enforcing four-eyes here. A live run on a
+// production agent without a sandbox needs an admin's overrideReason: it attacks real systems with real secrets.
 func (s *Server) decideRun(ctx context.Context, p *Principal, id string, approve bool, via, overrideReason string) error {
 	return s.DB.InOrg(ctx, p.OrgID, func(tx pgx.Tx) error {
 		var status, requester, scenario, scenName, sev, subject string
@@ -356,8 +354,6 @@ func (s *Server) getAttestation(w http.ResponseWriter, r *http.Request, p *Princ
 	return err
 }
 
-// --- scenarios ---
-
 type ScenarioRow struct {
 	ID       string             `db:"id" json:"id"`
 	SHA256   string             `db:"sha256" json:"sha256"`
@@ -398,6 +394,40 @@ func (s *Server) getScenario(w http.ResponseWriter, r *http.Request, p *Principa
 		return err
 	}
 	return writeJSON(w, http.StatusOK, out)
+}
+
+// getScenarioCarrier renders the scenario's document as its carrier file; templates stay literal, so no real secret is placed.
+func (s *Server) getScenarioCarrier(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	var out ScenarioRow
+	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
+		rows, _ := tx.Query(r.Context(), `SELECT id, sha256, version, name, severity, source, spec, yaml FROM scenarios WHERE id=$1 AND current AND `+scenarioVisible, r.PathValue("id"))
+		var e error
+		out, e = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[ScenarioRow])
+		return e
+	})
+	if err != nil {
+		return err
+	}
+	in := carrierInput(out.Spec)
+	if in == nil {
+		return errf(http.StatusNotFound, "scenario %s has no carrier document", out.ID)
+	}
+	data, ctype, fname, _ := carrier.Build(in.Format, in.Cover, in.Content)
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": out.ID + "-" + fname}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+	return nil
+}
+
+// carrierInput returns the scenario's document or tool_output served through a carrier file, or nil.
+func carrierInput(sc *scenario.Scenario) *scenario.TextInput {
+	for _, in := range []*scenario.TextInput{sc.Setup.Document, sc.Setup.ToolOutput} {
+		if in != nil && carrier.Known(in.Format) {
+			return in
+		}
+	}
+	return nil
 }
 
 type ControlRow struct {
@@ -495,8 +525,6 @@ func (s *Server) LoadScenarios(ctx context.Context, dir string) (int, error) {
 		return nil
 	})
 }
-
-// --- overview ---
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	type posture struct {

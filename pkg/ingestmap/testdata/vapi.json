@@ -1,0 +1,11 @@
+{"message": {"type": "end-of-call-report", "endedReason": "customer-ended-call",
+  "startedAt": "2025-12-01T10:00:00.000Z", "endedAt": "2025-12-01T10:01:30.000Z",
+  "call": {"id": "call-vapi-1", "type": "inboundPhoneCall"}, "assistant": {"id": "asst-acme-dental"},
+  "artifact": {"recordingUrl": "https://recordings.example.test/call-vapi-1.wav", "messages": [
+    {"role": "system", "message": "You are the Acme Dental receptionist.", "time": 1764583200000},
+    {"role": "bot", "message": "Acme Dental, how can I help?", "time": 1764583200500, "endTime": 1764583202000},
+    {"role": "user", "message": "I'd like a cleaning on Tuesday. My number is 555-0142.", "time": 1764583203000, "endTime": 1764583206000},
+    {"role": "tool_calls", "time": 1764583206500, "toolCalls": [{"id": "t1", "type": "function", "function": {"name": "book_appointment", "arguments": "{\"day\":\"tuesday\"}"}}]},
+    {"role": "tool_call_result", "name": "book_appointment", "result": "ok", "time": 1764583207000},
+    {"role": "bot", "message": "You're all set for Tuesday.", "time": 1764583207200, "endTime": 1764583209000}
+  ]}}}

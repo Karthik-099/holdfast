@@ -16,10 +16,8 @@ import (
 // badgeLimit caps badge renders per client IP; separate from the tripwire budget so a busy README cannot crowd out decoys.
 const badgeLimit = 300
 
-// publicBadge serves GET /badge/{slug}/{file}, file = <agent name or id>.svg|.json. Opt-in twice (org public_badges and
-// the agent's public_badge); anything else, including an unknown org, gets the same grey 404 so slugs and agent names
-// cannot be enumerated. Only a count of open breaches, the date of the last signed HELD run and whether every HELD
-// was weak evidence are disclosed.
+// publicBadge serves GET /badge/{slug}/{file}. Opt-in twice; anything else gets the same grey 404 so slugs and agent
+// names cannot be enumerated. Only the open-breach count, last signed HELD date and weak-evidence flag are disclosed.
 func (s *Server) publicBadge(w http.ResponseWriter, r *http.Request) error {
 	file := r.PathValue("file")
 	agent, asJSON := strings.CutSuffix(file, ".json")

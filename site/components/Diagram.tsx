@@ -1,7 +1,5 @@
 import type React from 'react'
-// Inline-SVG diagrams in the site's paper-and-ink style. Server components: no client JS.
-// Box diagrams place boxes by hand and draw straight or routed arrows between them; sequence diagrams draw lifelines.
-// Colours come from CSS (diagram.css), so the same markup reads on paper and on the dark sections.
+// Inline-SVG diagrams in the site's paper-and-ink style; colours come from CSS, so they read on paper and on dark sections.
 
 export type Tone = 'ink' | 'red' | 'canary' | 'green' | 'muted'
 export interface Group { x: number; y: number; w: number; h: number; label: string; tone?: Tone }

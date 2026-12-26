@@ -34,8 +34,7 @@ import (
 	"golang.org/x/oauth2/google"
 )
 
-// Connectors added after the first set: Microsoft Sentinel, Elastic and Google SecOps (SIEM), ServiceNow incidents
-// (ticketing), Microsoft Teams (chatops, notification only) and email (notify).
+// Sentinel, Elastic, Google SecOps (SIEM), ServiceNow incidents, Teams (notify only) and email.
 
 func init() {
 	categoryEvents["notify"] = []string{evRunAwaiting, evRunDecided, evFindingOpened, evFindingRegressed, evFindingFixed, evTripwire, evCanary, evVulnMatched, evVulnOverdue}
@@ -154,8 +153,6 @@ func validateExtra(kind string, cfg map[string]string) error {
 	return nil
 }
 
-// --- OAuth tokens ---
-
 type cachedToken struct {
 	token string
 	exp   time.Time
@@ -199,8 +196,6 @@ func (s *Server) clientCredentials(ctx context.Context, vendor, tokenURL, client
 		return out.AccessToken, time.Duration(out.ExpiresIn) * time.Second, nil
 	})
 }
-
-// --- SIEM: Sentinel, Elastic, Google SecOps ---
 
 var sentinelCloud = map[string][2]string{ // login base key, Azure Monitor scope
 	"public": {"entra-public", "https://monitor.azure.com/.default"},
@@ -337,8 +332,6 @@ func (s *Server) sendChronicle(ctx context.Context, c *loadedConnector, evs []Ev
 		map[string]any{"customer_id": c.Cfg["customer_id"], "events": events}, nil)
 }
 
-// --- ServiceNow incidents ---
-
 type servicenow struct {
 	s   *Server
 	cfg map[string]string
@@ -402,12 +395,8 @@ func (n *servicenow) setOpen(ctx context.Context, id string, open bool) error {
 	return n.do(ctx, http.MethodPatch, "/api/now/table/incident/"+url.PathEscape(id)+"?sysparm_fields=sys_id", body, nil)
 }
 
-// --- Microsoft Teams ---
-
-// deliverTeams posts approval requests and their outcome to a Teams Workflows (Power Automate) webhook as an
-// Adaptive Card. This is deliberately NOT Action.Execute: that needs a Bot Framework registration. The card's
-// Action.OpenUrl buttons only open the run in the console, where the approver signs in (with step-up) and decides.
-// Webhooks cannot edit a posted card, so a decision is a new card.
+// deliverTeams posts approval cards to a Teams Workflows webhook. Not Action.Execute, which needs a Bot Framework
+// registration: the buttons only open the run in the console, where the approver signs in with step-up.
 func (s *Server) deliverTeams(ctx context.Context, c *loadedConnector, ev *Event) error {
 	var title string
 	var facts []any
@@ -459,8 +448,6 @@ func (s *Server) postTeams(ctx context.Context, c *loadedConnector, title string
 		map[string]any{"contentType": "application/vnd.microsoft.card.adaptive", "content": card},
 	}}, nil)
 }
-
-// --- email ---
 
 var emailTitles = map[string]string{
 	evRunAwaiting:      "Run awaiting approval",

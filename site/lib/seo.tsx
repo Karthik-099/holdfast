@@ -9,8 +9,7 @@ export function fit(desc: string, pad = 'Holdfast is open-source AI agent securi
   return d
 }
 
-/** pageMeta: title, description, canonical, Open Graph and Twitter for one page. Next replaces (not merges) the
- *  layout's openGraph/twitter objects, so the image and site name are repeated here. path is relative, e.g. 'docs/'. */
+/** pageMeta: title, description, canonical, Open Graph and Twitter for one page. Next replaces the layout's openGraph/twitter, so image and site name are repeated. */
 export function pageMeta({ title, description, path, keywords, type = 'website' }: { title: string; description: string; path: string; keywords?: string[]; type?: 'website' | 'article' }): Metadata {
   const d = fit(description)
   const ogTitle = `${title} · Holdfast`

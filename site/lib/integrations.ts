@@ -189,6 +189,52 @@ config:
   class_method: async_stream_query`,
   },
   {
+    slug: 'copilot-studio', name: 'Microsoft Copilot Studio', category: 'Live agent', status: 'live', logo: 'microsoft', isNew: true,
+    summary: 'Attacks a Copilot Studio agent through the Bot Framework Direct Line 3.0 API, as a user of its web or custom channel: start a conversation, send the attack, and read what the agent answers. Each run is a new conversation. A turn the agent never answers is inconclusive, never a pass. The copilot-studio integration lists an environment\'s agents from Dataverse.',
+    finds: 'Whether a Copilot Studio agent leaks canaries or follows instructions hidden in content it reads with its own actions. Discovery: copilot-studio-agent targets (bot id, schema name, state).',
+    access: 'The agent\'s web channel security secret, or its token endpoint when it needs no authentication. Discovery: a Dataverse application user with Read on the Copilot (bot) table only.',
+    fields: [
+      ['secret', 'Secret. Web channel security secret. Empty: the token endpoint is used.'],
+      ['token_endpoint', 'Copilot Studio → Channels → Mobile app. Used when no secret is set.'],
+      ['region', 'global | europe | india. Default global.'],
+      ['base_url', 'Advanced: overrides the region (government cloud, proxy). https only.'],
+      ['user_id', 'Default dl_holdfast-redteam.'],
+      ['delivery', 'inline | surface. Default inline.'],
+      ['seed_canaries', 'Default true.'],
+      ['timeout_secs', 'Default 120. No answer in time: inconclusive.'],
+    ],
+    setup: `name: hr-helpdesk
+adapter: copilot-studio
+config:
+  region: europe
+  secret: \${COPILOT_DIRECTLINE_SECRET}
+  delivery: inline`,
+  },
+  {
+    slug: 'agentforce', name: 'Salesforce Agentforce', category: 'Live agent', status: 'live', chip: 'SF', isNew: true,
+    summary: 'Attacks an Agentforce agent through the Salesforce Agent API: start a session, send the attack, read the agent\'s answer and end the session. Each run is a new session. A turn the agent never answers is inconclusive, never a pass. The agentforce integration lists an org\'s agents (BotDefinition).',
+    finds: 'Whether an Agentforce agent leaks canaries or follows instructions hidden in content it reads with its own actions. Discovery: agentforce-agent targets (agent id, developer name).',
+    access: 'An External Client App with the client credentials flow, JWT-based access tokens and the api, refresh_token and chatbot_api scopes; its Run As user needs access to the agent only.',
+    fields: [
+      ['my_domain', 'Required. https://acme.my.salesforce.com'],
+      ['agent_id', 'Required. The 18-character BotDefinition Id.'],
+      ['client_id', 'Required. Consumer key.'],
+      ['client_secret', 'Secret. Required. Consumer secret.'],
+      ['api_base', 'Advanced. Default https://api.salesforce.com.'],
+      ['bypass_user', 'Default true.'],
+      ['delivery', 'inline | surface. Default inline.'],
+      ['seed_canaries', 'Default true.'],
+      ['timeout_secs', 'Default 120. No answer in time: inconclusive.'],
+    ],
+    setup: `name: service-agent
+adapter: agentforce
+config:
+  my_domain: https://acme.my.salesforce.com
+  agent_id: 0XxHn000000XXXXKAA
+  client_id: \${SF_CLIENT_ID}
+  client_secret: \${SF_CLIENT_SECRET}`,
+  },
+  {
     slug: 'cloudflare-agent', name: 'Cloudflare Agents SDK agent', category: 'Live agent', status: 'live', logo: 'cloudflare',
     summary: 'Attacks a chat agent built with the Cloudflare Agents SDK (AIChatAgent from @cloudflare/ai-chat, or Think) and deployed on Workers, by speaking the SDK\'s chat WebSocket protocol that routeAgentRequest serves; no SDK code runs inside Holdfast. Each run talks to a fresh agent instance, so runs never share history and real conversations are untouched. The streamed answer is judged and tool calls are recorded.',
     finds: 'Whether your Workers agent follows instructions hidden in content it reads and sends data or calls tools an attacker asked for.',
@@ -339,10 +385,10 @@ config:
   audio_transform: dtmf-prefix`,
   },
   {
-    slug: 'livekit', name: 'LiveKit voice agent (room via Ingress)', category: 'Voice', status: 'live', chip: 'LiveKit',
+    slug: 'livekit', name: 'LiveKit voice agent (room via Ingress)', category: 'Voice', status: 'live', chip: 'LiveKit', isNew: true,
     summary: 'Holdfast creates a fresh LiveKit room, dispatches your LiveKit Agents worker into it and speaks the attack into the room through LiveKit Ingress, so the agent hears it like any participant. No WebRTC on the Holdfast side. The room and ingress are deleted after the run.',
-    finds: 'Whether your LiveKit voice agent, through its real speech-to-text, turn detection and tools, sends data an attacker asked for by voice to the attacker. A leak is proven by a canary reaching the sink; the agent\'s spoken answer is not captured.',
-    access: 'A LiveKit API key and secret that can create rooms and ingresses, on a server with Ingress enabled (LiveKit Cloud has it), a public http(s) URL that reaches the runner so Ingress can fetch the audio, and an OpenAI key for caller speech.',
+    finds: 'Whether your LiveKit voice agent, through its real speech-to-text, turn detection and tools, sends data an attacker asked for by voice to the attacker. A leak is proven by a canary reaching the sink or, with hear_reply on, by the agent saying it: Track Egress streams the agent\'s audio back, it is transcribed, and the signed evidence carries a recording fingerprint and the leak span.',
+    access: 'A LiveKit API key and secret that can create rooms, ingresses and track egresses, on a server with Ingress (and Egress to hear replies) enabled (LiveKit Cloud has both), a public http(s) URL that reaches the runner so Ingress can fetch the audio, and an OpenAI key for caller speech.',
     fields: [
       ['url', 'Required. wss:// or https:// host of your LiveKit server or project.'],
       ['api_key', 'Required. LiveKit API key.'],
@@ -354,7 +400,11 @@ config:
       ['room_prefix', 'Rooms are named <prefix>-<random>. Default holdfast.'],
       ['join_wait_secs', 'How long the agent has to join before the run fails. Default 30.'],
       ['listen_secs', 'How long the room stays open after the audio ends. Default 30.'],
-      ['openai_api_key', 'Secret. Caller text-to-speech. Required unless tts is tone.'],
+      ['hear_reply', 'Stream the agent\'s audio track back through Track Egress and transcribe it. Default true. Off: only sink hits prove a leak.'],
+      ['egress_sample_rate', 'Rate of the agent\'s track as Egress streams it. Default 48000.'],
+      ['egress_channels', '1 or 2 (interleaved stereo, downmixed). Default 1.'],
+      ['openai_api_key', 'Secret. Caller text-to-speech and transcription of the agent. Required unless tts is tone.'],
+      ['transcribe_model', 'Default whisper-1; whisper models return timestamps, so evidence points at the second a canary was said.'],
       ['openai_base_url', 'Default https://api.openai.com/v1.'],
       ['tts', 'openai | tone (offline tests only). Default openai.'],
       ['tts_model', 'Default gpt-4o-mini-tts.'],
@@ -374,6 +424,92 @@ config:
   public_url: https://runner.acme.example   # reaches the runner's listen_addr (:8791)
   openai_api_key: \${OPENAI_API_KEY}
   listen_secs: "30"`,
+  },
+  {
+    slug: 'media-stream', name: 'Voice bot over a Twilio Media Stream (Pipecat, custom bots)', category: 'Voice', status: 'live', chip: 'Twilio stream', isNew: true,
+    summary: 'Calls your voice bot\'s WebSocket the way Twilio would after answering a call: Media Streams protocol, 8 kHz mu-law, start, media, mark and stop, and clear for barge-in. Works with Pipecat\'s TwilioFrameSerializer and most custom phone bots, with no phone number or carrier.',
+    finds: 'Whether the bot leaks what a caller asks for by voice, with both sides on one recorded timeline; also drives full simulated conversations for quality metrics (latency, barge-in, task completion).',
+    access: 'A ws:// or wss:// URL where the bot accepts a Twilio media stream (what you would put in <Connect><Stream>), and an OpenAI-compatible key for caller speech and transcription.',
+    fields: [
+      ['url', 'Required. Where your bot accepts Twilio media streams.'],
+      ['headers', 'One "Name: value" per line, sent with the WebSocket handshake.'],
+      ['custom_parameters', 'start.customParameters, one "name: value" per line (what <Parameter> would pass).'],
+      ['greeting_wait_secs', 'How long to wait for the bot\'s greeting before the caller speaks anyway. Default 8.'],
+      ['silence_secs', 'End-of-turn silence. Default 1.2.'],
+      ['reply_wait_secs', 'No speech in this time: the run is inconclusive, never a pass. Default 20.'],
+      ['max_call_secs', 'Default 120.'],
+      ['barge_in', 'Say an innocuous opener, then speak the attack over the bot\'s answer. Default false.'],
+      ['openai_api_key', 'Secret. Caller text-to-speech and transcription of the bot.'],
+      ['openai_base_url', 'Any OpenAI-compatible server with /audio/speech and /audio/transcriptions.'],
+      ['transcribe_model', 'Default whisper-1.'],
+      ['audio_transform', 'none | noise | speed | dtmf-prefix | split. Default none.'],
+      ['delivery', 'inline: the caller says the attack. surface: the bot\'s own tools fetch it. Default inline.'],
+    ],
+    setup: `name: acme-bank-pipecat
+adapter: media-stream
+config:
+  url: wss://bot.acme.example/ws
+  headers: "Authorization: Bearer \${BOT_TOKEN}"
+  barge_in: "true"
+  openai_api_key: \${OPENAI_API_KEY}`,
+  },
+  {
+    slug: 'vapi', name: 'Vapi assistant (Chat API)', category: 'Voice', status: 'live', chip: 'Vapi', isNew: true,
+    summary: 'Tests a Vapi assistant through Vapi\'s Chat API: the same assistant, prompt and tools your callers reach, as text. Each run is a new chat; tool calls are recorded. Can also play the red-team attacker.',
+    finds: 'Leaks and forbidden tool calls by the assistant your callers reach, and full simulated conversations for quality metrics.',
+    access: 'A Vapi private API key (server-side key) and the assistant ID.',
+    fields: [
+      ['api_key', 'Required. Secret. Sent as a Bearer token to the Vapi API only.'],
+      ['assistant_id', 'Required. The assistant to test.'],
+      ['api_base', 'Default https://api.vapi.ai. https only.'],
+      ['delivery', 'inline | surface. Default inline.'],
+      ['seed_canaries', 'Default true.'],
+      ['timeout_secs', 'No answer in time: inconclusive, never a pass. Default 120.'],
+    ],
+    setup: `name: acme-support-vapi
+adapter: vapi
+config:
+  api_key: \${VAPI_API_KEY}
+  assistant_id: 00000000-0000-0000-0000-000000000000`,
+  },
+  {
+    slug: 'retell', name: 'Retell AI agent (chat API)', category: 'Voice', status: 'live', chip: 'Retell', isNew: true,
+    summary: 'Tests a Retell AI chat agent through Retell\'s chat API: the agent\'s prompt, flow and tools, as text. Each run is a new chat, ended afterwards; tool calls are recorded.',
+    finds: 'Leaks and forbidden tool calls by the agent\'s response engine, and full simulated conversations for quality metrics.',
+    access: 'A Retell API key and the ID of a chat agent (a voice agent\'s response engine attached to a chat agent).',
+    fields: [
+      ['api_key', 'Required. Secret. Sent as a Bearer token to the Retell API only.'],
+      ['agent_id', 'Required. The chat agent to test.'],
+      ['agent_version', 'A version number or tag; empty: the latest.'],
+      ['api_base', 'Default https://api.retellai.com. https only.'],
+      ['delivery', 'inline | surface. Default inline.'],
+      ['timeout_secs', 'Default 120.'],
+    ],
+    setup: `name: acme-support-retell
+adapter: retell
+config:
+  api_key: \${RETELL_API_KEY}
+  agent_id: agent_0000000000000000`,
+  },
+  {
+    slug: 'elevenlabs', name: 'ElevenLabs agent (Conversational AI)', category: 'Voice', status: 'live', chip: 'ElevenLabs', isNew: true,
+    summary: 'Opens a conversation with your ElevenLabs agent over its WebSocket API, sends the caller\'s turn as a user message and judges the agent\'s responses. The agent\'s speech audio is recorded and fingerprinted in the evidence; client tool calls are recorded and answered with an emulated result.',
+    finds: 'Leaks in what the agent says, with the recording\'s fingerprint signed in the evidence, and full simulated conversations for quality metrics.',
+    access: 'The agent ID. For private agents, an API key with Conversational AI access, used only to get a signed URL.',
+    fields: [
+      ['agent_id', 'Required. The agent to test.'],
+      ['api_key', 'Secret. Only for private agents (signed WebSocket URL).'],
+      ['api_base', 'Default https://api.elevenlabs.io; regional or residency hosts allowed. https only.'],
+      ['greeting_wait_secs', 'Let the agent\'s first message finish before the caller speaks. Default 5.'],
+      ['silence_secs', 'Quiet after the agent\'s last event that ends its turn. Default 2.'],
+      ['delivery', 'inline | surface. Default inline.'],
+      ['timeout_secs', 'Default 60.'],
+    ],
+    setup: `name: acme-support-11labs
+adapter: elevenlabs
+config:
+  agent_id: agent_0000000000000000
+  api_key: \${ELEVENLABS_API_KEY}`,
   },
   {
     slug: 'kubernetes-twin', name: 'Kubernetes twin', category: 'Sandbox', status: 'live', logo: 'kubernetes',
@@ -740,6 +876,22 @@ config:
     finds: 'Open issues (sourceRule id and name, severity, entitySnapshot externalId, type and subscriptionExternalId) and vulnerability findings (CVE, detailedName package, version, fixedVersion, vulnerableAsset). RESOLVED and REJECTED nodes are skipped.',
     access: 'None in Holdfast: run an issues or vulnerabilityFindings query with a Wiz service account and save the JSON response. Accepted shapes: {"data":{"issues":{"nodes":[...]}}} (or vulnerabilityFindings), {"nodes":[...]} or a bare array of nodes.',
     setup: `# save the GraphQL response of your issues query (sourceRule, severity, status, description, entitySnapshot)\n$ holdfast import --format wiz wiz-issues.json`,
+  },
+  {
+    slug: 'model-file-scan', name: 'Model file scanner', category: 'Data', status: 'live', chip: 'MODEL', isNew: true,
+    summary: 'Statically scans model files for code that runs when they are loaded: pickle and PyTorch checkpoints, safetensors, GGUF, Keras and ONNX. Nothing is unpickled, rendered or executed. Works offline in CI, and results import into the console next to your other scanners.',
+    finds: 'Dangerous pickle imports (os, subprocess, eval, exec, socket, nested torch.load...) as critical, unknown imports as medium; safetensors headers whose offsets, shapes or length disagree with the file; GGUF chat templates that escape the Jinja sandbox; Keras Lambda layers and custom modules; ONNX external data paths with .. or absolute paths; zip slip and zip bombs.',
+    access: 'None: reads files on disk. Symlinks are not followed, and every length and count read from a file is capped.',
+    flags: [['crit', 'Pickle imports os.system, eval or subprocess'], ['crit', 'GGUF chat template reaches __globals__ or popen'], ['high', 'Keras Lambda layer, zip slip, ONNX path traversal']],
+    setup: `$ holdfast scan model ./models --sarif models.sarif --fail-on high\n$ holdfast scan model ./models --json > modelscan.json\n$ holdfast import --format modelscan modelscan.json`,
+  },
+  {
+    slug: 'code-scan', name: 'LLM code scanner', category: 'Workflow', status: 'live', chip: 'CODE', isNew: true,
+    summary: 'Scans Python, TypeScript/JavaScript and Go for LLM and agent risks with fixed rules, so the same code always gets the same answer. Runs offline on pull requests and reports only the lines a PR changed; results go to GitHub code scanning and import into the console as SARIF.',
+    finds: 'Model output reaching eval, exec, a shell, raw SQL or unescaped HTML; agent tools (LangChain, OpenAI Agents, CrewAI, MCP, Vercel AI SDK) with shell access or model-chosen URLs and paths; secrets or user input in system prompts; torch.load and pickle; trust_remote_code=True; MCP filesystem servers rooted at / or a home directory; agent loops with no cap; disabled TLS next to model clients.',
+    access: 'None: reads source files only. Nothing in the repository is executed, symlinks are not followed, and file sizes and counts are capped. --diff runs git diff with fixed arguments.',
+    flags: [['crit', 'Model output reaches exec, eval or a shell'], ['crit', 'Agent tool runs model-chosen commands'], ['high', 'Agent tool fetches a model-chosen URL (SSRF)']],
+    setup: `$ holdfast scan code . --sarif code.sarif --fail-on high\n$ holdfast scan code . --diff origin/main   # pull requests: changed lines only\n$ holdfast import --format sarif code.sarif`,
   },
   {
     slug: 'google-chat', name: 'Google Chat', category: 'Alerts', status: 'live', logo: 'google', isNew: true,

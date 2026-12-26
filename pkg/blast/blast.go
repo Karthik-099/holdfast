@@ -167,7 +167,6 @@ func Attr(attrs map[string]any) []Grant {
 	return gs
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // AWS IAM
 
 type stringOrList []string
@@ -225,7 +224,6 @@ func IAMGrants(identity, via, doc string) ([]Grant, error) {
 	return out, nil
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Kubernetes RBAC
 
 // Rule is a Kubernetes PolicyRule.

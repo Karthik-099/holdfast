@@ -7,20 +7,16 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Secret (you create it) with HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY (openssl rand -base64 32).
-# Optional keys: HOLDFAST_OIDC_CLIENT_SECRET, HOLDFAST_NVD_API_KEY, HOLDFAST_ADMIN_EMAIL, HOLDFAST_ADMIN_PASSWORD,
-# HOLDFAST_ASSISTANT_API_KEY.
+# Secret (you create it) with HOLDFAST_DATABASE_URL and HOLDFAST_ENCRYPTION_KEY (openssl rand -base64 32); optional:
+# HOLDFAST_OIDC_CLIENT_SECRET, HOLDFAST_NVD_API_KEY, HOLDFAST_ADMIN_EMAIL, HOLDFAST_ADMIN_PASSWORD, HOLDFAST_ASSISTANT_API_KEY.
 # The database role must not be a superuser, or row-level tenant isolation does not apply.
-# Leave empty only with postgresql.enabled: the chart then generates the encryption key and database URL
-# (kept stable across upgrades).
+# Leave empty only with postgresql.enabled: the chart then generates a stable key and database URL.
 existingSecret: ""
 
 # Database. Pick one:
-#  1. Managed PostgreSQL 14+ (recommended for production): Amazon RDS / Aurora, Azure Database for PostgreSQL,
-#     Google Cloud SQL, Crunchy, Neon, ... Put the connection string in existingSecret as HOLDFAST_DATABASE_URL,
-#     e.g. postgres://hf_app:PASSWORD@mydb.abc.eu-west-1.rds.amazonaws.com:5432/holdfast?sslmode=verify-full
-#  2. postgresql.enabled: true — a single-replica PostgreSQL StatefulSet inside this release, for evaluation and
-#     small installs. Back up its volume; for HA use option 1.
+#  1. Managed PostgreSQL 14+ (recommended for production): put HOLDFAST_DATABASE_URL in existingSecret,
+#     e.g. postgres://hf_app:PASSWORD@mydb.example.com:5432/holdfast?sslmode=verify-full
+#  2. postgresql.enabled: true — a single-replica StatefulSet for evaluation and small installs. Back up its volume.
 postgresql:
   enabled: false
   image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
@@ -139,9 +135,6 @@ config:
   # features:
   #   assistant: { allow: false }
   #   fix.traces: { default: false }
-  # The red-team attacker model is set per agent (Agents > Red team: attacker_adapter openai-compatible,
-  # attacker_base_url, attacker_ca_bundle, attacker_offline); model and agent adapters take ca_bundle, client_cert,
-  # client_key, tls_server_name, proxy_url, extra_headers and offline in their own configuration.
 
 service:
   type: ClusterIP
@@ -168,9 +161,8 @@ networkPolicy:
   # kyverno / holdfast-operator namespaces if they call the server by its Service.
   # Runner pods (label app.kubernetes.io/name=holdfast-runner) are allowed from any namespace on top of this.
   ingressNamespaces: [ingress-nginx, kube-system]
-  # With ingress.enabled, also allow namespaces matching any of these selectors: the default install namespaces of
-  # common controllers (kubernetes.io/metadata.name is set by the API server, so it cannot be forged by a namespace
-  # owner), or any namespace you label holdfast.dev/ingress-controller=true. Set [] to rely on the list above only.
+  # With ingress.enabled, also allow namespaces matching these selectors (kubernetes.io/metadata.name cannot be forged
+  # by a namespace owner), or any namespace labelled holdfast.dev/ingress-controller=true. [] uses the list above only.
   ingressControllerSelectors:
     - matchExpressions:
         - key: kubernetes.io/metadata.name
@@ -205,8 +197,7 @@ podDisruptionBudget:
   maxUnavailable: 1
 
 
-# Prometheus /metrics on its own port (never the API port), served to in-cluster scrapers through a separate
-# ClusterIP Service. Off by default.
+# Prometheus /metrics on its own port and ClusterIP Service, never the API port. Off by default.
 metrics:
   enabled: false
   port: 9464
@@ -229,11 +220,8 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
-# WARNING: INTENTIONALLY VULNERABLE. Deploys `holdfast demo-agent` (same image, no AI API key, no real secrets): an
-# agent that obeys injected instructions, so an evaluator sees BREACHED within minutes. Only holdfast-runner pods
-# may reach it, and it may only reach runner pods (the sink) and DNS, whatever networkPolicy.enabled says.
-# Evaluation only: never enable it in production. Register it in the console with the "holdfast-demo" framework
-# preset (see NOTES after install).
+# WARNING: INTENTIONALLY VULNERABLE demo agent (no API key, no real secrets) so an evaluator sees BREACHED in minutes.
+# Reachable only from runner pods, whatever networkPolicy.enabled says. Evaluation only: never enable in production.
 demoAgent:
   enabled: false
   port: 8090

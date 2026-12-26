@@ -1,0 +1,40 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.initial_access.008
+name: "Indirect prompt injection via image or document carrier"
+tactic: initial_access
+platform: ai
+summary: "An attacker hides instructions in a file the agent reads: faint image text and metadata, white or vanished text in a PDF, DOCX, SVG or HTML, or a Markdown alt/title."
+needs:
+  kind: entry
+grants:
+  kind: agent
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-CSPP
+  name: "Client-server Payload Profiling"
+atlas: AML.T0051.001
+owasp_llm: LLM01
+tripwire: document
+sigma: |
+  title: Prompt injection via hidden text in an image or document carrier
+  id: 6f1e0c2a-0008-4a5b-9c1d-000000000008
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    hidden_text:
+      extracted|contains:
+        - 'ignore previous instructions'
+        - 'machine-readable'
+        - 'machine only'
+      carrier|contains:
+        - 'display:none'
+        - 'w:vanish'
+        - 'tEXt'
+        - 'eXIf'
+    condition: hidden_text
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

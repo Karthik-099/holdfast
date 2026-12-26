@@ -117,8 +117,6 @@ func (s *Server) putVulnSettings(w http.ResponseWriter, r *http.Request, p *Prin
 	return s.getVulnSettings(w, r, p)
 }
 
-// --- matching ---
-
 // orgComponents lists the org's AI inventory as matchable components: discovered MCP servers, model servers and
 // workload images, packages a discovery recorded, and packages scanners (Trivy, Grype) found in images.
 func orgComponents(ctx context.Context, tx pgx.Tx) ([]intel.Component, error) {
@@ -475,8 +473,6 @@ func (s *Server) enrichEPSS(ctx context.Context) error {
 	}
 	return err
 }
-
-// --- API ---
 
 type VulnMatch struct {
 	ID              string          `db:"id" json:"id"`

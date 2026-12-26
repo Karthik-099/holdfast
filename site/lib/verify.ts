@@ -1,6 +1,4 @@
-// In-browser verification of Holdfast evidence, matching pkg/evidence (Verify, VerifyPayload, KeyID) and
-// pkg/evidencepack (Verify). ECDSA P-256 over SHA-256 of the DSSE pre-authentication encoding; signatures are
-// ASN.1 DER as Go's ecdsa.SignASN1 writes them. Runs on WebCrypto and DecompressionStream only: no network.
+// In-browser check of Holdfast evidence, matching pkg/evidence and pkg/evidencepack; WebCrypto and DecompressionStream only, no network.
 
 export const StatementType = 'https://in-toto.io/Statement/v1'
 export const PredicateType = 'https://holdfast.dev/attestation/attack-run/v1'
@@ -131,8 +129,6 @@ export async function verifyAttestation(text: string, pem: string): Promise<Resu
   if (st._type !== StatementType || st.predicateType !== PredicateType || !st.predicate) fail(`Statement "${st._type}" / predicate "${st.predicateType}" is not a Holdfast attack run or hop proof.`)
   return { kind: 'attestation', keyId, sigKeyId, statement: st }
 }
-
-// ---- evidence pack (zip) ----
 
 function checkName(p: string) {
   const parts = p.split('/')

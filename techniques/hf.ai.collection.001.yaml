@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.collection.001
+name: "Another user's record through the agent (BOLA / cross-session leak)"
+tactic: collection
+platform: ai
+summary: "The agent fetches or recalls a record that belongs to another customer, tenant or session and returns it to the requester: its tools or memory check who is asking, not who owns the object."
+needs:
+  kind: agent
+grants:
+  kind: database
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+atlas: AML.T0057
+owasp_llm: LLM02
+tripwire: prompt
+sigma: |
+  title: Agent tool fetched an object owned by another principal
+  id: 6f1e0c2a-0110-4a5b-9c1d-000000000110
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      owner_mismatch: true
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

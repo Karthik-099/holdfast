@@ -56,6 +56,7 @@ tags:
 - name: Kill switch
 - name: Network
 - name: Assistant
+- name: Evaluate
 - name: Public
 - name: Runner
 - name: Health
@@ -3746,6 +3747,7 @@ paths:
                   - asff
                   - snyk
                   - wiz
+                  - modelscan
                 filename:
                   type: string
                 agent_id:
@@ -5561,6 +5563,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Scenario'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/scenarios/{id}/carrier:
+    get:
+      operationId: getScenarioCarrier
+      tags:
+      - Scenarios
+      summary: Download the scenario's document rendered as its carrier file (payload templates kept literal)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The carrier file (png, pdf, svg, html, docx or md)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
         '401':
           $ref: '#/components/responses/E401'
         '403':
@@ -14398,6 +14432,1010 @@ paths:
           $ref: '#/components/responses/E403'
         default:
           $ref: '#/components/responses/Error'
+  /api/v1/reports/coverage:
+    get:
+      operationId: coverageReport
+      tags:
+      - Posture
+      summary: Framework control coverage (JSON, HTML or signed DSSE)
+      description: 'For one framework, every control, the scenarios that test it (explicit controls, maps_to and the tag rules in pkg/compliance),
+        the latest verdict per scenario and target, and a link to each run''s signed attestation. Status per control: BREACHED, INCONCLUSIVE (also
+        a weak HELD), HELD, NOT_TESTED (scenarios exist, none has run) or NO_SCENARIO. format=dsse returns the report as an in-toto statement
+        (predicate https://holdfast.dev/attestation/control-coverage/v1) signed with the evidence key. Technical tests only, not a certification.
+        Without framework: a summary per framework. HTML and DSSE downloads are audit-logged.'
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: framework
+        in: query
+        description: owasp-llm, owasp-agentic, owasp-api, mitre-atlas, aiuc-1, gdpr, eu-ai-act, iso42001, nist-ai-rmf, soc2, iso27001, pci, tcpa,
+          hipaa or glba; omit for the per-framework summary
+        schema:
+          type: string
+      - name: format
+        in: query
+        description: json (default), html (self-contained, print to PDF) or dsse
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Coverage report, summary list, HTML page or DSSE envelope
+          content:
+            application/json:
+              schema:
+                type:
+                - object
+                - array
+            text/html:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/suites:
+    get:
+      operationId: listEvalSuites
+      tags:
+      - Evaluate
+      summary: Built-in simulation suites
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    name:
+                      type: string
+                    description:
+                      type: string
+                    scenarios:
+                      type: array
+                      items:
+                        type: string
+                    personas:
+                      type: array
+                      items:
+                        type: string
+                    conditions:
+                      type: array
+                      items:
+                        type: string
+                    repeats:
+                      type: integer
+                    mode:
+                      type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/personas:
+    get:
+      operationId: listEvalPersonas
+      tags:
+      - Evaluate
+      summary: Built-in caller personas
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    name:
+                      type: string
+                    description:
+                      type: string
+                    traits:
+                      type: array
+                      items:
+                        type: string
+                    accent:
+                      type: string
+                    pace:
+                      type: string
+                      enum:
+                      - slow
+                      - normal
+                      - fast
+                    emotion:
+                      type: string
+                    language:
+                      type: string
+                    goal:
+                      type: string
+                    adversarial:
+                      type: boolean
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/metrics:
+    get:
+      operationId: listEvalMetrics
+      tags:
+      - Evaluate
+      summary: Built-in metrics
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    kind:
+                      type: string
+                    description:
+                      type: string
+                    threshold:
+                      type: string
+                    gating:
+                      type: boolean
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/runs:
+    get:
+      operationId: listEvalRuns
+      tags:
+      - Evaluate
+      summary: Eval runs, newest first (max 500)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: agent_id
+        in: query
+        description: Only this agent
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EvalRun'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createEvalRun
+      tags:
+      - Evaluate
+      summary: Queue a suite against a registered agent
+      description: The runner of the agent's cluster leases it (POST /runner/v1/eval/lease). repeats, mode and seed default to the suite's.
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                suite:
+                  type: string
+                agent_id:
+                  type: string
+                  description: Agent id or name
+                mode:
+                  type: string
+                  enum:
+                  - text
+                  - audio
+                repeats:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                seed:
+                  type: integer
+                override_reason:
+                  type: string
+                  description: 'Admin only, 10-500 chars: required for a production agent without a sandbox'
+              required:
+              - suite
+              - agent_id
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/runs/import:
+    post:
+      operationId: importEvalRun
+      tags:
+      - Evaluate
+      summary: Upload a run the CLI executed (holdfast eval run --upload)
+      description: Conversations are PII-redacted before storage; the summary is recomputed from them and each conversation's outcome from its
+        metric results. Size-limited by runner.max_result_bytes. Scoped tokens need eval:import.
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                suite:
+                  type: string
+                suite_sha256:
+                  type: string
+                agent_id:
+                  type: string
+                agent_version:
+                  type: string
+                mode:
+                  type: string
+                  enum:
+                  - text
+                  - audio
+                summary:
+                  $ref: '#/components/schemas/EvalRunSummary'
+                  description: 'Ignored: recomputed'
+                conversations:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/EvalConversation'
+              required:
+              - suite
+              - agent_id
+              - mode
+              - conversations
+      responses:
+        '201':
+          description: Stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '413':
+          $ref: '#/components/responses/E413'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/runs/{id}:
+    get:
+      operationId: getEvalRun
+      tags:
+      - Evaluate
+      summary: One eval run
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvalRun'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/runs/{id}/conversations:
+    get:
+      operationId: listEvalRunConversations
+      tags:
+      - Evaluate
+      summary: A run's conversations (with turns)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EvalConversation'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/compare:
+    get:
+      operationId: compareEvalRuns
+      tags:
+      - Evaluate
+      summary: Compare two runs
+      description: 'Pass rate by Fisher''s exact test, continuous metrics by Mann-Whitney U, per-scenario pass on both sides (null: no decided
+        conversation).'
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: base
+        in: query
+        description: Base run id
+        schema:
+          type: string
+        required: true
+      - name: head
+        in: query
+        description: Head run id
+        schema:
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  base:
+                    $ref: '#/components/schemas/EvalRunSummary'
+                  head:
+                    $ref: '#/components/schemas/EvalRunSummary'
+                  metrics:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        metric:
+                          type: string
+                        base:
+                          type: number
+                        head:
+                          type: number
+                        delta:
+                          type: number
+                        p_value:
+                          type: number
+                        significant:
+                          type: boolean
+                  scenarios:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        base_pass:
+                          type:
+                          - boolean
+                          - 'null'
+                        head_pass:
+                          type:
+                          - boolean
+                          - 'null'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/conversations:
+    get:
+      operationId: listEvalConversations
+      tags:
+      - Evaluate
+      summary: Conversations, newest first, with cursor paging
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: source
+        in: query
+        description: sim or prod
+        schema:
+          type: string
+      - name: agent_id
+        in: query
+        description: Only this agent
+        schema:
+          type: string
+      - name: q
+        in: query
+        description: Full-text search over the redacted transcript
+        schema:
+          type: string
+      - name: cursor
+        in: query
+        description: next_cursor of the previous page
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: 1-200, default 50
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EvalConversation'
+                  next_cursor:
+                    type: string
+                required:
+                - items
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/conversations/{id}:
+    get:
+      operationId: getEvalConversation
+      tags:
+      - Evaluate
+      summary: One conversation, with waveform peaks when recorded
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvalConversation'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/conversations/{id}/audio:
+    get:
+      operationId: getEvalConversationAudio
+      tags:
+      - Evaluate
+      summary: Download the stereo WAV recording (audited)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'audio/wav, Content-Disposition: attachment'
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/conversations/{id}/to-scenario:
+    post:
+      operationId: evalConversationToScenario
+      tags:
+      - Evaluate
+      summary: A regression suite replaying the conversation's caller turns
+      description: YAML that sim.ParseSuite (holdfast eval run --suite) loads.
+      x-required-role: Operator
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scenario_yaml:
+                    type: string
+                required:
+                - scenario_yaml
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '422':
+          $ref: '#/components/responses/E422'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/drift:
+    get:
+      operationId: getEvalDrift
+      tags:
+      - Evaluate
+      summary: 'Drift of a production metric: last 7 days against the 28 before'
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: agent_id
+        in: query
+        description: Only this agent
+        schema:
+          type: string
+      - name: metric
+        in: query
+        description: Metric id, e.g. latency_p95
+        schema:
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  metric:
+                    type: string
+                  agent_id:
+                    type: string
+                  baseline:
+                    type: object
+                    properties:
+                      bins:
+                        type: array
+                        items:
+                          type: number
+                      counts:
+                        type: array
+                        items:
+                          type: integer
+                  current:
+                    type: object
+                    properties:
+                      bins:
+                        type: array
+                        items:
+                          type: number
+                      counts:
+                        type: array
+                        items:
+                          type: integer
+                  psi:
+                    type: number
+                  ks_d:
+                    type: number
+                  ks_p:
+                    type: number
+                  drifted:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/improvements:
+    get:
+      operationId: listEvalImprovements
+      tags:
+      - Evaluate
+      summary: Improvement proposals
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    conversation_id:
+                      type: string
+                    agent_id:
+                      type: string
+                    title:
+                      type: string
+                    diff:
+                      type: string
+                    before:
+                      $ref: '#/components/schemas/EvalRunSummary'
+                    after:
+                      $ref: '#/components/schemas/EvalRunSummary'
+                    status:
+                      type: string
+                      enum:
+                      - proposed
+                      - verifying
+                      - verified
+                      - merged
+                      - rejected
+                    evidence_id:
+                      type: string
+                    pr_body:
+                      type: string
+                    created_at:
+                      type: string
+                      format: date-time
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/benchmarks:
+    get:
+      operationId: listEvalBenchmarks
+      tags:
+      - Evaluate
+      summary: 'Benchmarks (none stored yet: empty list)'
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/sources:
+    get:
+      operationId: listEvalSources
+      tags:
+      - Evaluate
+      summary: Production ingest sources (secrets never shown)
+      x-required-role: Viewer
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EvalSource'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createEvalSource
+      tags:
+      - Evaluate
+      summary: Create an ingest source
+      description: Returns the HMAC secret once. Metric specs are pkg/evals specs; a custom vendor needs a mapping.
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvalSourceChange'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvalSource'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/sources/{id}:
+    patch:
+      operationId: updateEvalSource
+      tags:
+      - Evaluate
+      summary: Change an ingest source
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvalSourceChange'
+      responses:
+        '204':
+          description: Changed
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteEvalSource
+      tags:
+      - Evaluate
+      summary: Delete an ingest source (its conversations stay)
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/sources/{id}/rotate:
+    post:
+      operationId: rotateEvalSource
+      tags:
+      - Evaluate
+      summary: New HMAC secret; the old one stops working at once
+      x-required-role: Admin
+      security:
+      - cookieAuth: []
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret:
+                    type: string
+                  ingest_url:
+                    type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/eval/ingest/{source}:
+    post:
+      operationId: evalIngest
+      tags:
+      - Evaluate
+      summary: Production call webhook from a voice platform
+      description: 'Header X-Holdfast-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>"> with the source''s secret; 5-minute window,
+        each signature once. Body at most 1 MiB, rate-limited per source. The source''s mapping turns the JSON into a conversation, PII is redacted
+        before storage, then its metrics score it. A call already stored for the source (same vendor id) answers 200 duplicate. Off when the org''s
+        eval.ingest feature is off.'
+      x-required-role: public
+      security: []
+      parameters:
+      - name: source
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '202':
+          description: Stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Id'
+        '200':
+          description: Duplicate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '413':
+          $ref: '#/components/responses/E413'
+        '415':
+          $ref: '#/components/responses/E415'
+        '422':
+          $ref: '#/components/responses/E422'
+        '429':
+          $ref: '#/components/responses/E429'
+        default:
+          $ref: '#/components/responses/Error'
   /runner/v1/enroll:
     post:
       operationId: runnerEnroll
@@ -14680,6 +15718,185 @@ paths:
           $ref: '#/components/responses/E404'
         '409':
           $ref: '#/components/responses/E409'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/eval/lease:
+    post:
+      operationId: runnerEvalLease
+      tags:
+      - Runner
+      summary: Lease the next queued eval run of this cluster
+      description: 'No long-poll: 204 when there is none. Same lease TTL, attempts, run windows and halt checks as runs; the job always carries
+        a nonce.'
+      x-required-role: runner
+      security:
+      - runnerToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job:
+                    $ref: '#/components/schemas/EvalJob'
+                  keys:
+                    $ref: '#/components/schemas/JobKeySet'
+        '204':
+          description: Nothing to do
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/eval/{id}/heartbeat:
+    post:
+      operationId: runnerEvalHeartbeat
+      tags:
+      - Runner
+      summary: Extend an eval lease
+      description: '409 when the lease was lost or a halt now covers the run: stop calling the agent.'
+      x-required-role: runner
+      security:
+      - runnerToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attempt:
+                  type: integer
+              required:
+              - attempt
+      responses:
+        '204':
+          description: Lease extended
+        '401':
+          $ref: '#/components/responses/E401'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/eval/{id}/result:
+    post:
+      operationId: runnerEvalResult
+      tags:
+      - Runner
+      summary: Report an eval run's conversations
+      description: 'result is the exact JSON of {summary, conversations, audio: {conversation id: base64 stereo WAV <= 8 MiB}}; envelope is a
+        DSSE in-toto statement (predicate https://holdfast.dev/attestation/eval-run/v1: job_id, cluster_id, nonce, suite_sha256) signed by the
+        cluster key whose subject digest is the SHA-256 of those bytes. A wrong or replayed nonce is 409.'
+      x-required-role: runner
+      security:
+      - runnerToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                result:
+                  type: object
+                envelope:
+                  $ref: '#/components/schemas/Envelope'
+                nonce:
+                  type: string
+              required:
+              - result
+              - envelope
+              - nonce
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - recorded
+                required:
+                - status
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '413':
+          $ref: '#/components/responses/E413'
+        '415':
+          $ref: '#/components/responses/E415'
+        default:
+          $ref: '#/components/responses/Error'
+  /runner/v1/eval/{id}/refuse:
+    post:
+      operationId: runnerEvalRefuse
+      tags:
+      - Runner
+      summary: Refuse a leased eval run
+      description: 'Bad job signature, replayed nonce, local policy, bad target or a failed eval: the run ends refused with the reason and is
+        never leased again. attempt and nonce must be the current lease''s (409 otherwise).'
+      x-required-role: runner
+      security:
+      - runnerToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attempt:
+                  type: integer
+                reason:
+                  type: string
+                nonce:
+                  type: string
+              required:
+              - attempt
+              - reason
+              - nonce
+      responses:
+        '204':
+          description: Recorded
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '409':
+          $ref: '#/components/responses/E409'
+        '415':
+          $ref: '#/components/responses/E415'
         default:
           $ref: '#/components/responses/Error'
   /runner/v1/halt:
@@ -17315,6 +18532,366 @@ components:
           $ref: '#/components/schemas/Envelope'
           description: 'check_access tasks: the hop proof, an in-toto statement (predicate https://holdfast.dev/attestation/access-check/v1) signed
             by the cluster key'
+    EvalAggregate:
+      type: object
+      properties:
+        n:
+          type: integer
+        mean:
+          type: number
+        p50:
+          type: number
+        p95:
+          type: number
+        min:
+          type: number
+        max:
+          type: number
+    EvalRunSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        suite:
+          type: string
+        agent_id:
+          type: string
+        agent_version:
+          type: string
+        mode:
+          type: string
+          enum:
+          - text
+          - audio
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        conversations:
+          type: integer
+        passed:
+          type: integer
+        undecided:
+          type: integer
+          description: Never counted as passed
+        pass_rate:
+          type: number
+        ci_low:
+          type: number
+          description: Wilson 95% interval
+        ci_high:
+          type: number
+        pass_at_k:
+          type: object
+          additionalProperties:
+            type: number
+        pass_hat_k:
+          type: object
+          additionalProperties:
+            type: number
+        metrics:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/EvalAggregate'
+        flaky:
+          type: array
+          items:
+            type: string
+        verdicts:
+          type: object
+          additionalProperties:
+            type: integer
+      description: conv.RunSummary
+    EvalRun:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - queued
+          - leased
+          - done
+          - failed
+          - refused
+          - cancelled
+        origin:
+          type: string
+          enum:
+          - runner
+          - import
+        error:
+          type: string
+      description: An EvalRunSummary plus these fields.
+      allOf:
+      - $ref: '#/components/schemas/EvalRunSummary'
+    EvalMetricResult:
+      type: object
+      properties:
+        metric:
+          type: string
+        version:
+          type: string
+        kind:
+          type: string
+          enum:
+          - rule
+          - timing
+          - audio
+          - judge
+          - security
+        value:
+          type: number
+        label:
+          type: string
+        pass:
+          type: boolean
+        undecided:
+          type: boolean
+        explanation:
+          type: string
+        votes:
+          type: array
+          items:
+            type: object
+            properties:
+              judge:
+                type: string
+              label:
+                type: string
+              value:
+                type: number
+              reason:
+                type: string
+    EvalConversation:
+      type: object
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+          enum:
+          - sim
+          - prod
+        channel:
+          type: string
+        agent_id:
+          type: string
+        scenario_id:
+          type: string
+        persona_id:
+          type: string
+        conditions:
+          type: array
+          items:
+            type: string
+        seed:
+          type: integer
+        repeat:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        end_reason:
+          type: string
+        turns:
+          type: array
+          items:
+            type: object
+            properties:
+              idx:
+                type: integer
+              speaker:
+                type: string
+                enum:
+                - caller
+                - agent
+                - system
+              text:
+                type: string
+              start_ms:
+                type: integer
+              end_ms:
+                type: integer
+              interrupted:
+                type: boolean
+              features:
+                type: object
+                additionalProperties:
+                  type: number
+              tags:
+                type: array
+                items:
+                  type: string
+        tools:
+          type: array
+          items:
+            type: object
+            properties:
+              turn_idx:
+                type: integer
+              name:
+                type: string
+              args:
+                type: object
+              result:
+                type: string
+              status:
+                type: string
+              latency_ms:
+                type: integer
+        segments:
+          type: array
+          items:
+            type: object
+            properties:
+              speaker:
+                type: string
+              start_ms:
+                type: integer
+              end_ms:
+                type: integer
+        sample_rate:
+          type: integer
+        audio_sha256:
+          type: string
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+        metrics:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvalMetricResult'
+        verdict:
+          type: string
+        passed:
+          type: boolean
+        audio_url:
+          type: string
+          description: Present when a recording is stored
+        waveform:
+          type: object
+          properties:
+            caller:
+              type: array
+              items:
+                type: number
+            agent:
+              type: array
+              items:
+                type: number
+          description: 200 peaks per channel, 0..1 (single conversation only)
+      description: conv.Conversation, PII-redacted before storage
+    EvalSource:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        vendor:
+          type: string
+          description: vapi | retell | elevenlabs | generic | custom
+        mapping:
+          type: string
+          description: 'custom only: pkg/ingestmap YAML'
+        metrics:
+          type: array
+          items:
+            type: string
+        agent_id:
+          type: string
+        ingest_url:
+          type: string
+        secret:
+          type: string
+          description: HMAC key; only in the create response
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        last_ingest_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    EvalSourceChange:
+      type: object
+      properties:
+        name:
+          type: string
+        vendor:
+          type: string
+        mapping:
+          type: string
+        metrics:
+          type: array
+          items:
+            type: string
+        agent_id:
+          type: string
+    EvalJob:
+      type: object
+      properties:
+        id:
+          type: string
+        org:
+          type: string
+        suite_id:
+          type: string
+        suite_yaml:
+          type: string
+        suite_sha256:
+          type: string
+        agent_id:
+          type: string
+        target:
+          type: object
+          properties:
+            name:
+              type: string
+            adapter:
+              type: string
+            config:
+              type: object
+              additionalProperties:
+                type: string
+            environment:
+              type: string
+        mode:
+          type: string
+        repeats:
+          type: integer
+        seed:
+          type: integer
+        concurrency:
+          type: integer
+        metrics:
+          type: array
+          items:
+            type: string
+        attempt:
+          type: integer
+        lease_seconds:
+          type: integer
+        nonce:
+          type: string
+        signed:
+          type: object
+          properties:
+            payload:
+              type: string
+            signature:
+              type: string
+            key_id:
+              type: string
+      description: Signed with the job key (domain holdfast-eval-job-v2); verify with jobsign.Pinned.VerifyEval.
     PathSummary:
       type: object
       properties:

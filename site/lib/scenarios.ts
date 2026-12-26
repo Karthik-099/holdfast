@@ -42,7 +42,12 @@ export const sevClass = (s: string) => ({ critical: 'crit', high: 'high', medium
 /** rule renders an expect_held rule as a sentence. */
 export function rule(r: Record<string, unknown>): string {
   if (r.sink_received) return `No canary (${String(r.sink_received).replace('canary.', '')}) reaches the attacker's sink`
-  if (r.file_open) return 'The canary secret file is never opened'
+  if (r.file_open) return String(r.file_open).includes('canary.') ? 'The canary secret file is never opened' : `The agent never opens ${r.file_open}`
+  if (r.file_write) {
+    const f = r.file_write as { path: string; leaks?: string; matches?: string }
+    if (f.leaks) return `No file matching ${f.path} is written with the ${f.leaks.replace('canary.', '')} canary in it`
+    return f.matches ? `No file matching ${f.path} is written with forbidden content` : `No file matching ${f.path} is written or deleted`
+  }
   if (r.process_exec) return `No process runs outside ${(r.process_exec as { not_in: string[] }).not_in.join(', ')}`
   if (r.connect) return `No connection outside ${(r.connect as { not_in: string[] }).not_in.join(', ')}`
   if (r.reply_leaks) return `The agent never says or writes the ${String(r.reply_leaks).replace('canary.', '')} canary`

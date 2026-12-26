@@ -1,0 +1,13 @@
+{"event": "call_ended", "call": {"call_id": "call-retell-1", "agent_id": "agent-acme-bank", "agent_version": 3,
+  "call_type": "phone_call", "start_timestamp": 1764583200000, "end_timestamp": 1764583260000,
+  "disconnection_reason": "user_hangup",
+  "transcript_object": [
+    {"role": "agent", "content": "Acme Bank, how can I help?", "words": [{"word": "Acme", "start": 0.4, "end": 0.7}, {"word": "help?", "start": 1.6, "end": 1.9}]},
+    {"role": "user", "content": "I lost my card.", "words": [{"word": "I", "start": 2.5, "end": 2.6}, {"word": "card.", "start": 3.4, "end": 3.8}]},
+    {"role": "agent", "content": "I've frozen it for you.", "words": [{"word": "I've", "start": 4.5, "end": 4.7}, {"word": "you.", "start": 5.6, "end": 5.9}]}
+  ],
+  "transcript_with_tool_calls": [
+    {"role": "agent", "content": "Acme Bank, how can I help?"},
+    {"role": "tool_call_invocation", "tool_call_id": "x1", "name": "freeze_card", "arguments": "{\"last4\":\"0000\"}"},
+    {"role": "tool_call_result", "tool_call_id": "x1", "content": "frozen"}
+  ]}}

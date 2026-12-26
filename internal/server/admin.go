@@ -43,8 +43,6 @@ func (s *Server) exec(r *http.Request, p *Principal, action, object, q string, a
 	})
 }
 
-// --- clusters ---
-
 type Cluster struct {
 	ID            string     `db:"id" json:"id"`
 	Name          string     `db:"name" json:"name"`
@@ -131,8 +129,6 @@ func (s *Server) deleteCluster(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
-
-// --- schedules ---
 
 type Schedule struct {
 	ID           string    `db:"id" json:"id"`
@@ -258,8 +254,6 @@ func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request, p *Princ
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-// --- API tokens (for CI and automation) ---
-
 type Token struct {
 	ID         string     `db:"id" json:"id"`
 	Name       string     `db:"name" json:"name"`
@@ -331,8 +325,6 @@ func (s *Server) deleteToken(w http.ResponseWriter, r *http.Request, p *Principa
 	}
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
-
-// --- users ---
 
 type User struct {
 	ID        string    `db:"id" json:"id"`
@@ -431,8 +423,6 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, p *Principal
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// --- notifiers ---
-
 type Notifier struct {
 	ID           string    `db:"id" json:"id"`
 	Kind         string    `db:"kind" json:"kind"`
@@ -506,8 +496,6 @@ func (s *Server) deleteNotifier(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	return writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
-
-// --- org + audit ---
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
 

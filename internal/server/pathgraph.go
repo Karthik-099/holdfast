@@ -21,9 +21,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/sigma"
 )
 
-// Prompt-to-crown-jewel attack paths (pkg/paths), computed on read from the org's agents, their latest runs,
-// tripwires, discovered workloads and permissions, stored cloud checks and imported paths. /api/v1/attack-paths
-// (the lethal-trifecta view of inventory) is separate and unchanged.
+// Prompt-to-crown-jewel attack paths (pkg/paths), computed on read. /api/v1/attack-paths (the lethal-trifecta view) is separate.
 
 const (
 	maxListedPaths   = 500
@@ -337,9 +335,7 @@ func attackPaths(ctx context.Context, tx pgx.Tx) ([]paths.Path, error) {
 	return out, nil
 }
 
-// inventoryMatch finds the graph node an imported node stands for: an IAM role by ARN, a service account by
-// namespace/name, a workload by name (and namespace). Indexed once: up to 1000 imports of 64 nodes each are matched
-// against up to 5000 workloads on every read.
+// inventoryMatch finds the graph node an imported node stands for, indexed once because every read matches all imports.
 func inventoryMatch(ws []paths.Workload, g *paths.Graph) func(paths.Node) string {
 	roles, sas, names := map[string]bool{}, map[string]string{}, map[string][]int{}
 	for i, w := range ws {
@@ -402,7 +398,6 @@ func (s *Server) listPaths(w http.ResponseWriter, r *http.Request, p *Principal)
 	return writeJSON(w, http.StatusOK, out)
 }
 
-// findPath computes the org's paths and returns the one with id.
 func findPath(ctx context.Context, tx pgx.Tx, id string) (*paths.Path, error) {
 	ps, err := attackPaths(ctx, tx)
 	if err != nil {
@@ -599,9 +594,6 @@ func (s *Server) importPaths(w http.ResponseWriter, r *http.Request, p *Principa
 	return writeJSON(w, http.StatusOK, out)
 }
 
-// --- runner side ---
-
-// checkTask fills a leased check_access task.
 func checkTask(ctx context.Context, tx pgx.Tx, taskID string) (*runnerapi.AccessCheck, error) {
 	var c runnerapi.AccessCheck
 	err := tx.QueryRow(ctx, `SELECT c.id::text, c.identity, c.action, c.resource, c.namespace, c.name, c.technique_id, c.edge
@@ -610,8 +602,8 @@ func checkTask(ctx context.Context, tx pgx.Tx, taskID string) (*runnerapi.Access
 	return &c, err
 }
 
-// checkResult records a check_access result. The hop proof must verify against the cluster's signing key and say
-// exactly what was asked; only then is the decision stored.
+// checkResult stores a check_access decision only when the hop proof verifies against the cluster's signing key and
+// says exactly what was asked.
 func checkResult(ctx context.Context, tx pgx.Tx, id *runnerIdentity, taskID string, in *runnerapi.TaskResult) error {
 	var want runnerapi.AccessCheck
 	if err := tx.QueryRow(ctx, `SELECT c.id::text, c.identity, c.action, c.resource, c.namespace, c.name, c.technique_id, c.edge

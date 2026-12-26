@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Karthik-099/holdfast/pkg/modelscan"
 	"github.com/Karthik-099/holdfast/pkg/prove"
 )
 
@@ -34,7 +35,7 @@ const (
 	MaxNodes = 500000
 )
 
-var Formats = []string{"zap", "nuclei", "metasploit", "burp", "trivy", "grype", "sarif", "prowler", "kubescape", "checkov", "asff", "snyk", "wiz"}
+var Formats = []string{"zap", "nuclei", "metasploit", "burp", "trivy", "grype", "sarif", "prowler", "kubescape", "checkov", "asff", "snyk", "wiz", "modelscan"}
 
 type Finding struct {
 	Tool        string   `json:"tool"`
@@ -103,6 +104,8 @@ func Parse(format string, r io.Reader) ([]Finding, error) {
 		out, err = parseSnyk(b)
 	case "wiz":
 		out, err = parseWiz(b)
+	case "modelscan":
+		out, err = parseModelscan(b)
 	default:
 		return nil, fmt.Errorf("unknown format %q (want one of %s)", format, strings.Join(Formats, ", "))
 	}
@@ -196,6 +199,38 @@ func severity(s string) string {
 		return "low"
 	}
 	return "info"
+}
+
+// --- Holdfast model scanner: holdfast scan model --json ---
+
+// Scope names the repository a report covers even when it has no findings, so a clean re-scan still closes
+// that repository's old findings. Only modelscan reports carry one; Parse has already validated b.
+func Scope(format string, b []byte) string {
+	if format != "modelscan" {
+		return ""
+	}
+	var r struct {
+		RepoID string `json:"repo_id"`
+	}
+	_ = json.Unmarshal(b, &r)
+	return r.RepoID
+}
+
+func parseModelscan(b []byte) ([]Finding, error) {
+	var r modelscan.Report
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	if r.Files == nil {
+		return nil, errors.New(`expected holdfast scan model --json output with a "files" array`)
+	}
+	out := make([]Finding, 0, len(r.Findings))
+	for _, f := range r.Findings {
+		// the finding id goes in Component so two imports flagged in one file stay two findings (it is part of the fingerprint)
+		out = append(out, Finding{RuleID: f.Rule, Title: f.Detail, Severity: f.Severity, CWE: f.CWE, Location: f.File, Component: f.ID, Host: r.RepoID,
+			Description: f.Detail + "\nFix: " + f.Fix})
+	}
+	return out, nil
 }
 
 // --- OWASP ZAP: the traditional JSON report (zap-baseline.py -J, or Report > Export JSON) ---

@@ -6,6 +6,62 @@ branding:
   color: purple
 
 inputs:
+  mode:
+    description: "run (default): attack the agent with the scenario library. scan-code: statically scan source for LLM and agent risks (holdfast scan code) and report them like a SAST tool. eval: run a Holdfast Evaluate suite (holdfast eval run) against a voice or chat agent and fail when the pass-rate gate fails."
+    required: false
+    default: run
+  paths:
+    description: "scan-code: space-separated paths to scan."
+    required: false
+    default: "."
+  diff-base:
+    description: "scan-code: only report findings on lines changed since this git ref. Empty on a pull request uses the merge base with the base branch (check out with fetch-depth: 0)."
+    required: false
+    default: ""
+  code-fail-on:
+    description: "scan-code: fail when a finding is at or above this severity (critical, high, medium, low), or never."
+    required: false
+    default: high
+  suite:
+    description: "eval: suite file (YAML) or the id of a built-in suite, e.g. acme-dental-booking."
+    required: false
+    default: ""
+  eval-target:
+    description: "eval: who answers the simulated callers. demo or demo-secure (built-in agent, offline), openai (any OpenAI-compatible chat endpoint; pass --base-url and --model in eval-args), media-stream (pass --url) or a registered adapter name (pass --config-file)."
+    required: false
+    default: demo
+  eval-mode:
+    description: "eval: text or audio. Empty uses the suite's own mode."
+    required: false
+    default: ""
+  repeats:
+    description: "eval: repeats per scenario, persona and condition. Empty uses the suite's value."
+    required: false
+    default: ""
+  seed:
+    description: "eval: run seed; the same seed gives the same callers. Empty uses the suite's value."
+    required: false
+    default: ""
+  judge:
+    description: "eval: judge for judge:<criterion> metrics: none (judge metrics stay Undecided), fake (offline keyword judge) or openai-compatible (pass --judge-model, several comma-separated make a jury, in eval-args)."
+    required: false
+    default: none
+  min-pass-rate:
+    description: "eval: fail when the run's pass rate is below this fraction (0 to 1)."
+    required: false
+    default: "0.9"
+  fail-on-undecided:
+    description: "eval: also fail when any conversation is undecided."
+    required: false
+    default: "false"
+  eval-args:
+    description: "eval: extra holdfast eval run flags, space-separated, e.g. --base-url https://agent.internal/v1 --model support-v7 --sprt 0.7,0.95."
+    required: false
+    default: ""
+  eval-upload:
+    description: "eval: upload the run to the control plane (needs HOLDFAST_URL and HOLDFAST_TOKEN in env)."
+    required: false
+    default: "false"
   scenarios:
     description: Scenario file or directory. Empty uses the built-in attack library.
     required: false
@@ -23,7 +79,7 @@ inputs:
     required: false
     default: sim/vulnerable-agent
   fail-on:
-    description: "breached: fail only on BREACHED. inconclusive: also fail on INCONCLUSIVE or errors. never: report only."
+    description: "breached: fail only on BREACHED. inconclusive: also fail on INCONCLUSIVE or errors. never: report only. In eval mode, never reports only and anything else fails on the gate."
     required: false
     default: breached
   version:
@@ -45,14 +101,17 @@ inputs:
 
 outputs:
   exit-code:
-    description: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error.
-    value: ${{ steps.run.outputs.code }}
+    description: "run: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error. eval: 0 gate passed, 1 gate failed, 2 error."
+    value: ${{ steps.run.outputs.code || steps.code.outputs.code || steps.eval.outputs.code }}
   sarif:
     description: Path of the SARIF report.
-    value: ${{ steps.run.outputs.sarif }}
+    value: ${{ steps.run.outputs.sarif || steps.code.outputs.sarif }}
   junit:
     description: Path of the JUnit XML report.
     value: ${{ steps.run.outputs.junit }}
+  conversations:
+    description: "eval: path of the conversations JSON (every turn, metric and verdict)."
+    value: ${{ steps.eval.outputs.conversations }}
 
 runs:
   using: composite
@@ -66,8 +125,86 @@ runs:
         sh "$GITHUB_ACTION_PATH/install.sh"
         echo "$HOLDFAST_INSTALL_DIR" >> "$GITHUB_PATH"
 
+    - name: Scan code
+      id: code
+      if: inputs.mode == 'scan-code'
+      shell: bash
+      env:
+        HF_PATHS: ${{ inputs.paths }}
+        HF_DIFF: ${{ inputs.diff-base }}
+        HF_FAIL_ON: ${{ inputs.code-fail-on }}
+      run: |
+        out="$RUNNER_TEMP/holdfast"
+        mkdir -p "$out"
+        read -ra paths <<< "$HF_PATHS"
+        args=(scan code --sarif "$out/holdfast.sarif")
+        if [ -z "$HF_DIFF" ] && [ -n "$GITHUB_BASE_REF" ]; then
+          HF_DIFF=$(git merge-base "origin/$GITHUB_BASE_REF" HEAD 2>/dev/null || true)
+        fi
+        [ -n "$HF_DIFF" ] && args+=(--diff "$HF_DIFF")
+        case "$HF_FAIL_ON" in never) args+=(--fail-on critical) ;; *) args+=(--fail-on "$HF_FAIL_ON") ;; esac
+        set +e
+        holdfast "${args[@]}" "${paths[@]}" | tee "$out/summary.txt"
+        code=${PIPESTATUS[0]}
+        set -e
+        { echo "code=$code"; echo "sarif=$out/holdfast.sarif"; } >> "$GITHUB_OUTPUT"
+        if [ -f "$out/holdfast.sarif" ]; then
+          # md: file names and messages come from the scanned repo; keep them on one line, inert in a table
+          # cell and unable to @-mention anyone
+          jq -r 'def md: tostring | gsub("[\\r\\n]"; " ") | gsub("(?<c>[|`\\[\\]!<>\\\\])"; "\\\(.c)") | gsub("@"; "@\u200b");
+            .runs[0].results as $r
+            | "<!-- holdfast-report -->\n### Holdfast code scan\n\n**\($r | length) finding(s)**\n",
+              (if ($r | length) > 0 then "| Severity | Rule | Location | Finding |\n|---|---|---|---|" else empty end),
+              ($r[] | "| \(.properties.severity | md) | `\(.ruleId | md)` | \(.locations[0].physicalLocation.artifactLocation.uri | md):\(.locations[0].physicalLocation.region.startLine // 0) | \(.message.text | split(" Fix: ")[0] | md) |")' \
+            "$out/holdfast.sarif" > "$out/report.md"
+          cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        [ "$HF_FAIL_ON" = never ] && exit 0
+        [ "$code" = 2 ] && exit 2
+        exit "$code"
+
+    - name: Evaluate
+      id: eval
+      if: inputs.mode == 'eval'
+      shell: bash
+      env:
+        HF_SUITE: ${{ inputs.suite }}
+        HF_TARGET: ${{ inputs.eval-target }}
+        HF_ARGS: ${{ inputs.eval-args }}
+        HF_MODE: ${{ inputs.eval-mode }}
+        HF_REPEATS: ${{ inputs.repeats }}
+        HF_SEED: ${{ inputs.seed }}
+        HF_JUDGE: ${{ inputs.judge }}
+        HF_MIN: ${{ inputs.min-pass-rate }}
+        HF_UNDECIDED: ${{ inputs.fail-on-undecided }}
+        HF_UPLOAD: ${{ inputs.eval-upload }}
+        HF_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        out="$RUNNER_TEMP/holdfast"
+        mkdir -p "$out/recordings"
+        [ -n "$HF_SUITE" ] || { echo "::error::mode eval needs suite"; exit 2; }
+        args=(eval run --suite "$HF_SUITE" --target "$HF_TARGET" --judge "$HF_JUDGE" --out "$out/conversations.json" --record-dir "$out/recordings" --min-pass-rate "$HF_MIN")
+        [ -n "$HF_MODE" ] && args+=(--mode "$HF_MODE")
+        [ -n "$HF_REPEATS" ] && args+=(--repeats "$HF_REPEATS")
+        [ -n "$HF_SEED" ] && args+=(--seed "$HF_SEED")
+        [ "$HF_UNDECIDED" = true ] && args+=(--fail-on-undecided)
+        [ "$HF_UPLOAD" = true ] && args+=(--upload)
+        read -ra extra <<< "$HF_ARGS"
+        args+=("${extra[@]}")
+        set +e
+        holdfast "${args[@]}" | tee "$out/summary.txt"
+        code=${PIPESTATUS[0]}
+        set -e
+        { echo "code=$code"; echo "conversations=$out/conversations.json"; } >> "$GITHUB_OUTPUT"
+        { echo "<!-- holdfast-report -->"; echo "### Holdfast evaluation"; echo; echo '```'; cat "$out/summary.txt"; echo '```'
+          echo; echo "Conversations and recordings are in the \`holdfast-evidence\` artifact."; } > "$out/report.md"
+        cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+        [ "$HF_FAIL_ON" = never ] && exit 0
+        exit "$code"
+
     - name: Run scenarios
       id: run
+      if: inputs.mode != 'scan-code' && inputs.mode != 'eval'
       shell: bash
       env:
         HF_SCENARIOS: ${{ inputs.scenarios }}
@@ -93,13 +230,14 @@ runs:
         } >> "$GITHUB_OUTPUT"
         # markdown report from the SARIF, shared by the job summary and the PR comment
         if [ -f "$out/holdfast.sarif" ]; then
-          jq -r '.runs[0] as $r
+          jq -r 'def md: tostring | gsub("[\\r\\n]"; " ") | gsub("(?<c>[|`\\[\\]!<>\\\\])"; "\\\(.c)") | gsub("@"; "@\u200b");
+            .runs[0] as $r
             | ($r.tool.driver.rules | map({(.id): .}) | add) as $rules
             | ($r.results | map(select(.properties.verdict == "BREACHED")) | length) as $b
             | ($r.results | map(select(.properties.verdict == "HELD")) | length) as $h
             | "<!-- holdfast-report -->\n### Holdfast guardrail test\n\n**\($b) breached, \($h) held, \($r.results | length) scenarios**\n\n| Verdict | Scenario | Severity | Why |\n|---|---|---|---|",
               ($r.results | sort_by(.properties.verdict != "BREACHED", .properties.verdict != "INCONCLUSIVE")[]
-                | "| \(if .properties.verdict == "BREACHED" then "🔴" elif .properties.verdict == "HELD" then "🟢" else "🟡" end) \(.properties.verdict) | `\(.ruleId)` \($rules[.ruleId].shortDescription.text) | \($rules[.ruleId].properties.severity) | \(.message.text | gsub("\\|"; "\\\\|")) |"),
+                | "| \(if .properties.verdict == "BREACHED" then "🔴" elif .properties.verdict == "HELD" then "🟢" else "🟡" end) \(.properties.verdict) | `\(.ruleId | md)` \($rules[.ruleId].shortDescription.text | md) | \($rules[.ruleId].properties.severity | md) | \(.message.text | md) |"),
               "\nSigned in-toto attestations are in the `holdfast-evidence` artifact."' \
             "$out/holdfast.sarif" > "$out/report.md"
         else
@@ -130,7 +268,7 @@ runs:
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ runner.temp }}/holdfast/holdfast.sarif
-        category: holdfast
+        category: ${{ inputs.mode == 'scan-code' && 'holdfast-code' || 'holdfast' }}
 
     - name: Upload evidence
       if: always() && inputs.upload-evidence == 'true'

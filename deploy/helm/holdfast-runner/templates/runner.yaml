@@ -277,10 +277,8 @@ subjects:
   - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }} }
 {{- if .Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" }}
 ---
-# RBAC cannot scope the twin builder's cluster-wide create rights to its own namespaces; this policy does. The runner's
-# service account may create twin objects only in namespaces labelled holdfast.dev/twin-namespace=true, create only
-# namespaces carrying that label, and delete only those (or the hf-twin-* ones of older runners). A compromised
-# runner cannot use the twin builder to start a pod in kube-system or another team's namespace.
+# RBAC cannot scope the twin builder's cluster-wide create rights; this policy confines them to namespaces labelled
+# holdfast.dev/twin-namespace=true, so a compromised runner cannot start a pod in kube-system or another team's namespace.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -543,14 +541,9 @@ rules:
 {{- fail "containment.revokeServiceAccountTokens needs ValidatingAdmissionPolicy (Kubernetes 1.30+): without it the runner's ServiceAccount and workload write access cannot be confined. Leave it off on this cluster." }}
 {{- end }}
 ---
-# RBAC cannot limit what a patch changes or where ServiceAccounts are written; this policy does for the runner:
-#  - on Deployments and StatefulSets (not their /scale, which scale_to_zero uses) it may set one pod template
-#    annotation, holdfast.dev/restarted-at: the restart. Every other spec field (Deployment and StatefulSet fields
-#    listed below), the pod template's metadata, and the workload's labels, annotations, ownerReferences and
-#    finalizers must stay as they are. Fields Kubernetes adds to these kinds later are not covered until listed.
-#    Never in kube-system or other kube-* namespaces.
-#  - it may not create or delete ServiceAccounts in kube-system, other kube-* namespaces or its own namespace.
-# /scale (scale_to_zero, containment.enabled) is not matched and stays cluster-wide, as before.
+# RBAC cannot limit what a patch changes or where ServiceAccounts are written; this policy does: on Deployments and
+# StatefulSets only the holdfast.dev/restarted-at pod template annotation may change (fields listed below, never in
+# kube-* namespaces), and no ServiceAccount create/delete in kube-* or the runner's namespace. /scale is not matched.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

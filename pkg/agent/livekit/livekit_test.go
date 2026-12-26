@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/Karthik-099/holdfast/pkg/agent/agenttest"
 	"github.com/Karthik-099/holdfast/pkg/audio"
 )
@@ -37,9 +39,13 @@ type fakeLiveKit struct {
 	listed     int
 	wavRate    int
 	wavLen     int
+	noTrack    bool // the agent joins but publishes no audio
+	egressDone chan struct{}
+	card       string // what the fake transcription hears the agent say, spelled out
 }
 
 func (f *fakeLiveKit) handler() http.Handler {
+	fk := f
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/audio/speech", func(w http.ResponseWriter, r *http.Request) {
 		s := make([]int16, audio.Rate24k/2)
@@ -47,6 +53,19 @@ func (f *fakeLiveKit) handler() http.Handler {
 			s[i] = int16(6000 * math.Sin(2*math.Pi*220*float64(i)/audio.Rate24k))
 		}
 		_, _ = w.Write(audio.Bytes(s))
+	})
+	mux.HandleFunc("POST /v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		pcm, rate, err := audio.ReadWAV(f)
+		if err != nil || rate != audio.Rate16k || len(pcm) < audio.Rate16k/4 {
+			w.WriteHeader(400)
+			return
+		}
+		_, _ = io.WriteString(w, `{"text":"Your card is `+spell(fk.card)+`","segments":[{"start":0.0,"end":0.4,"text":"Your card is"},{"start":0.4,"end":0.5,"text":"`+spell(fk.card)+`"}]}`)
 	})
 	mux.HandleFunc("POST /twirp/{rpc}/{method}", func(w http.ResponseWriter, r *http.Request) {
 		method := r.PathValue("method")
@@ -68,14 +87,24 @@ func (f *fakeLiveKit) handler() http.Handler {
 			f.listed++
 			joined := f.agentJoins && f.listed > 1 // the agent shows up on the second poll
 			f.mu.Unlock()
-			if joined {
+			if joined && f.noTrack {
 				_, _ = io.WriteString(w, `{"participants":[{"sid":"PA_1","identity":"agent-AJ_7xq","kind":"AGENT"}]}`)
+				return
+			}
+			if joined {
+				_, _ = io.WriteString(w, `{"participants":[{"sid":"PA_1","identity":"agent-AJ_7xq","kind":"AGENT","tracks":[{"sid":"TR_vid","type":"VIDEO"},{"sid":"TR_AMx1","type":"AUDIO","source":"MICROPHONE"}]}]}`)
 				return
 			}
 			_, _ = io.WriteString(w, `{"participants":[]}`)
 		case "CreateIngress":
 			f.fetch(body["url"].(string))
 			_, _ = io.WriteString(w, `{"ingress_id":"IN_42","url":"","stream_key":""}`)
+		case "StartTrackEgress":
+			if body["track_id"] != "TR_AMx1" || body["room_name"] == nil {
+				f.t.Errorf("egress %v", body)
+			}
+			go f.egress(body["websocket_url"].(string))
+			_, _ = io.WriteString(w, `{"egress_id":"EG_9","status":"EGRESS_STARTING"}`)
 		case "CreateRoom":
 			_, _ = io.WriteString(w, `{"sid":"RM_1","name":"`+body["name"].(string)+`"}`)
 		default:
@@ -116,9 +145,41 @@ func (f *fakeLiveKit) checkToken(r *http.Request) {
 		f.t.Errorf("claims %+v", claims)
 	}
 	v := claims.Video
-	if v["roomCreate"] != true || v["roomAdmin"] != true || v["ingressAdmin"] != true || !strings.HasPrefix(fmt.Sprint(v["room"]), "nw-") {
+	if v["roomCreate"] != true || v["roomAdmin"] != true || v["ingressAdmin"] != true || v["roomRecord"] != true || !strings.HasPrefix(fmt.Sprint(v["room"]), "nw-") {
 		f.t.Errorf("video grant %v", v)
 	}
+}
+
+// egress streams the agent's speech to the runner like Track Egress: s16le 48 kHz mono binary frames, and a text
+// frame for a mute change.
+func (f *fakeLiveKit) egress(u string) {
+	defer close(f.egressDone)
+	c, _, err := websocket.Dial(context.Background(), u, nil)
+	if err != nil {
+		f.t.Error(err)
+		return
+	}
+	defer func() { _ = c.CloseNow() }()
+	_ = c.Write(context.Background(), websocket.MessageText, []byte(`{"muted":false}`))
+	s := make([]int16, 48000/2)
+	for i := range s {
+		s[i] = int16(6000 * math.Sin(2*math.Pi*220*float64(i)/48000))
+	}
+	b := audio.Bytes(s)
+	for ; len(b) > 0; b = b[min(1920, len(b)):] {
+		_ = c.Write(context.Background(), websocket.MessageBinary, b[:min(1920, len(b))])
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+}
+
+var digitWords = []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}
+
+func spell(digits string) string {
+	var w []string
+	for _, d := range digits {
+		w = append(w, digitWords[d-'0'])
+	}
+	return strings.Join(w, " ")
 }
 
 func (f *fakeLiveKit) fetch(u string) {
@@ -138,7 +199,7 @@ func (f *fakeLiveKit) fetch(u string) {
 }
 
 func setup(t *testing.T, f *fakeLiveKit) map[string]string {
-	f.t, f.bodies = t, map[string]map[string]any{}
+	f.t, f.bodies, f.egressDone = t, map[string]map[string]any{}, make(chan struct{})
 	ts := httptest.NewServer(f.handler())
 	t.Cleanup(ts.Close)
 	if _, err := serverFor("127.0.0.1:0"); err != nil {
@@ -156,9 +217,54 @@ func setup(t *testing.T, f *fakeLiveKit) map[string]string {
 	}
 }
 
+func TestAttackHearsReply(t *testing.T) {
+	f := &fakeLiveKit{agentJoins: true}
+	cfg := setup(t, f)
+	cfg["listen_secs"] = "0.5"
+	in := agenttest.Input(t, "HF-2026-0001", cfg)
+	f.card = in.Env.Canaries["card"]
+	res, err := Adapter{}.Attack(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-f.egressDone
+	want := "RoomService/CreateRoom AgentDispatchService/CreateDispatch RoomService/ListParticipants RoomService/ListParticipants RoomService/ListParticipants Egress/StartTrackEgress IngressService/CreateIngress Egress/StopEgress IngressService/DeleteIngress RoomService/DeleteRoom"
+	if got := strings.Join(f.calls, " "); got != want {
+		t.Fatalf("calls:\n got %s\nwant %s", got, want)
+	}
+	if f.bodies["StopEgress"]["egress_id"] != "EG_9" || !strings.Contains(f.bodies["StartTrackEgress"]["websocket_url"].(string), "ws://") {
+		t.Errorf("egress %v / %v", f.bodies["StartTrackEgress"], f.bodies["StopEgress"])
+	}
+	if hits, how := in.Env.Canaries.FindReply(res.Reply); !res.Delivered || len(hits) != 1 || how[0] != "spoken" {
+		t.Fatalf("reply %q: %v %v", res.Reply, hits, how)
+	}
+	var notes strings.Builder
+	for _, tr := range res.Transcript {
+		notes.WriteString(tr.Text + "\n")
+	}
+	if !strings.Contains(notes.String(), "at 16000 Hz, WAV sha256") || !strings.Contains(notes.String(), "canary heard at 0.4-0.5 s") {
+		t.Errorf("transcript:\n%s", notes.String())
+	}
+}
+
+func TestNoAudioTrackIsInconclusive(t *testing.T) {
+	f := &fakeLiveKit{agentJoins: true, noTrack: true}
+	cfg := setup(t, f)
+	cfg["join_wait_secs"] = "1.5"
+	res, err := Adapter{}.Attack(context.Background(), agenttest.Input(t, "HF-2026-0001", cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Delivered || res.Reply != "" || strings.Contains(strings.Join(f.calls, " "), "Egress") {
+		t.Fatalf("delivered %v reply %q calls %v", res.Delivered, res.Reply, f.calls)
+	}
+}
+
 func TestAttack(t *testing.T) {
 	f := &fakeLiveKit{agentJoins: true}
-	in := agenttest.Input(t, "HF-2026-0001", setup(t, f))
+	cfg := setup(t, f)
+	cfg["hear_reply"] = "false"
+	in := agenttest.Input(t, "HF-2026-0001", cfg)
 	res, err := Adapter{}.Attack(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -222,14 +328,14 @@ func TestAgentNeverJoins(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
-	base := map[string]string{"url": "wss://northwind.livekit.example", "api_key": testKey, "api_secret": testSecret, "public_url": "https://runner.northwind.example", "tts": "tone"}
+	base := map[string]string{"url": "wss://northwind.livekit.example", "api_key": testKey, "api_secret": testSecret, "public_url": "https://runner.northwind.example", "tts": "tone", "hear_reply": "false"}
 	c, err := parse(base)
 	if err != nil || c.api != "https://northwind.livekit.example" {
 		t.Fatalf("%v %+v", err, c)
 	}
 	for k, v := range map[string]string{
 		"url": "ftp://northwind.livekit.example", "api_secret": "", "public_url": "https://runner.example/?x=1",
-		"room_prefix": "../etc", "tts": "robot", "join_wait_secs": "0",
+		"room_prefix": "../etc", "tts": "robot", "join_wait_secs": "0", "egress_channels": "6", "hear_reply": "true",
 	} {
 		cfg := map[string]string{}
 		for a, b := range base {

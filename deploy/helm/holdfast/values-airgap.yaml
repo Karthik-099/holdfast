@@ -33,7 +33,6 @@ config:
     #   base_url: https://llm-gateway.corp.internal
     #   model: claude-opus-5-5
     #   fallbacks: false   # gateways often reject beta fields
-    # A local OpenAI-compatible model (vLLM, Ollama, LM Studio) is not supported by the server config yet.
     enabled: false
   install:
     # What the console shows in "Add cluster" and install guides.

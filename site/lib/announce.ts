@@ -4,27 +4,44 @@
 export const ANN_KEY = 'hf-announce' // localStorage: the id of the last dismissed announcement
 
 export const announcement = {
-  id: '2026-12-attack-paths',
-  text: 'New: prompt-to-crown-jewel attack paths, remote MCP server, 15 new integrations',
-  short: 'New: attack paths, remote MCP, 12 integrations',
-  href: '/changelog/',
+  id: '2026-12-evaluate',
+  text: 'New: Evaluate voice and chat agents: simulated callers, latency and barge-in metrics, judges with Undecided, production ingest and Grafana dashboards',
+  short: 'New: evaluate voice and chat agents',
+  href: '/docs/voice-simulation/',
 }
 
 export const release = {
-  id: '2026-12',
-  since: '2026-12-23',
+  id: '2026-12-d',
+  since: '2026-12-26',
   items: [
-    { title: 'Prompt-to-crown-jewel attack paths', text: 'From one poisoned prompt to the data it can reach, with signed hop proofs.', href: '/docs/attack-paths/' },
-    { title: 'Remote MCP server', text: 'Ask Holdfast from Claude, Cursor or VS Code over remote MCP.', href: '/docs/mcp-server/' },
-    { title: 'New integrations', text: 'Prowler, Wiz, Snyk, Security Hub, Langfuse, LangSmith, Okta and more.', href: '/integrations/' },
-    { title: 'Chokepoint fixes and what-if', text: 'The one fix that cuts the most paths, checked before you ship it.', href: '/changelog/' },
+    { title: 'Voice and chat simulation', text: 'Personas, scripted scenarios with speech tags, noise, codecs and packet loss, in text or 20 ms audio, repeatable from a seed.', href: '/docs/voice-simulation/' },
+    { title: 'Evaluation and metrics', text: 'Rules, timing from voice activity, audio signals and judge juries; Wilson intervals, pass^k, Fisher and SPRT; Undecided never passes.', href: '/docs/evaluation/' },
+    { title: 'Voice connectors', text: 'LiveKit now hears replies through Track Egress; Pipecat and custom bots over Twilio Media Streams; Vapi, Retell and ElevenLabs.', href: '/docs/voice-connectors/' },
+    { title: 'Voice red teaming', text: 'Canaries matched when read aloud, and a signed recording fingerprint with the span where the secret was said.', href: '/docs/voice-red-team/' },
+    { title: 'Production monitoring', text: 'Map any vendor webhook to a conversation, redact before storage, score and watch drift in your own Grafana or Datadog.', href: '/docs/production-monitoring/' },
   ],
 }
 
 // docs pages added in this release; an entry in docs-nav can also carry its own `since`
 export const newDocs: Record<string, string> = {
-  'attack-paths': release.since,
-  'mcp-server': release.since,
+  'voice-simulation': release.since,
+  'evaluation': release.since,
+  'voice-connectors': release.since,
+  'voice-red-team': release.since,
+  'production-monitoring': release.since,
+  'self-improving': release.since,
+  'rl-environments': release.since,
+  'call-view': release.since,
+  'carriers': release.since,
+  'model-scan': release.since,
+  'low-code-agents': release.since,
+  'canary-challenge': release.since,
+  'coding-agent-attacks': release.since,
+  'authz-and-leaks': release.since,
+  'industry-packs': release.since,
+  'framework-coverage': release.since,
+  'code-scan': release.since,
+  'red-team': release.since,
 }
 
 const DAY = 864e5

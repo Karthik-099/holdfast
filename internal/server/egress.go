@@ -17,13 +17,9 @@ import (
 	"github.com/Karthik-099/holdfast/internal/config"
 )
 
-// egress is the corporate proxy and extra CA roots for the control plane's outbound calls (webhooks, connectors,
-// intel feeds). nil: direct connections with the system roots.
-//
-// Limitation: through a proxy the destination is resolved and checked here, but the proxy resolves it again. A
-// hostname whose DNS answer changes between the two lookups (DNS rebinding) can still reach a private address via
-// the proxy. Configure the proxy to deny RFC 1918, loopback and link-local destinations (e.g. Squid
-// `acl to_private dst 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 169.254.0.0/16; http_access deny to_private`).
+// egress is the corporate proxy and extra CA roots for outbound calls; nil means direct with the system roots.
+// Limitation: the proxy re-resolves names, so DNS rebinding can still reach a private address through it; configure
+// the proxy to deny RFC 1918, loopback and link-local destinations.
 type egress struct {
 	proxy   *url.URL // carries the credentials from the environment as userinfo; never logged or returned
 	noProxy []string

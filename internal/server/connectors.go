@@ -18,27 +18,7 @@ import (
 	"github.com/Karthik-099/holdfast/internal/secretbox"
 )
 
-// Event is the JSON document every connector receives and every SIEM connector stores verbatim. It is the
-// stable export schema: fields are only ever added.
-//
-//	id             string  unique per event (hex); SIEMs can dedupe on it
-//	type           string  run.completed | run.awaiting_approval | run.decided | finding.opened | finding.fixed |
-//	                       finding.regressed | tripwire.triggered | canary.sighted | audit.entry | connector.test |
-//	                       agent.config_changed
-//	time           string  RFC 3339, UTC
-//	org_id         string  organisation UUID
-//	severity       string  critical | high | medium | low (empty for events without one)
-//	summary        string  one human-readable line
-//	path           string  console path, e.g. /runs/ar-123
-//	url            string  absolute console link (http.public_url + path), set at delivery
-//	run_id         string  for run.* and finding.* events
-//	finding_id     string  for finding.* events
-//	scenario_id    string  e.g. HF-2026-0001
-//	scenario_name  string
-//	subject        string  agent name, or the simulated target
-//	verdict        string  HELD | BREACHED | INCONCLUSIVE
-//	actor          string  who caused it (user email, runner, scheduler, tripwire)
-//	data           object  type-specific detail: reasons (evidence), requested_by, decision, source_ip, audit detail...
+// Event is the JSON document every connector receives: the stable export schema, where fields are only ever added.
 type Event struct {
 	ID           string         `json:"id"`
 	Type         string         `json:"type"`
@@ -217,8 +197,6 @@ func emitEvent(ctx context.Context, tx pgx.Tx, orgID string, ev *Event) error {
 	return err
 }
 
-// --- API ---
-
 type Connector struct {
 	ID               string            `db:"id" json:"id"`
 	Kind             string            `db:"kind" json:"kind"`
@@ -382,12 +360,13 @@ func (s *Server) unsealConnector(id string, plain map[string]string, blob []byte
 // urlKeys are the settings that choose where a connector sends its credentials.
 var urlKeys = []string{"site_url", "api_url", "url", "endpoint"}
 
-// secretsReentered refuses an update that points stored credentials at a new destination (any url, endpoint, host
-// or server setting) without re-entering them, so a hijacked admin session cannot ship them to its own host.
+// secretsReentered refuses an update that points stored credentials at a new destination (any url, endpoint, host,
+// domain, base, CA bundle, TLS server name or server setting) without re-entering them, so a hijacked admin session
+// cannot ship them to its own host.
 func secretsReentered(cur, in map[string]string, secretKeys []string) error {
 	for key, v := range in {
 		k := strings.ToLower(key)
-		dest := strings.Contains(k, "url") || strings.Contains(k, "endpoint") || strings.Contains(k, "host") || k == "server"
+		dest := k == "server" || strings.HasSuffix(k, "domain") || slices.ContainsFunc([]string{"url", "endpoint", "host", "base", "ca_bundle", "tls_server_name"}, func(s string) bool { return strings.Contains(k, s) })
 		if !dest || v == cur[key] || slices.Contains(secretKeys, key) {
 			continue
 		}
@@ -615,8 +594,6 @@ func (s *Server) testConnector(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{"ok": terr == nil, "message": msg})
 }
-
-// --- delivery ---
 
 type outboxItem struct {
 	ID       int64

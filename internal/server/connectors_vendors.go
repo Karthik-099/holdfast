@@ -146,8 +146,6 @@ func (s *Server) vendorDo(ctx context.Context, vendor, method, u string, hdr map
 	return nil
 }
 
-// --- issue trackers ---
-
 type tracker interface {
 	create(ctx context.Context, title, body, severity string) (id, key, link string, err error)
 	comment(ctx context.Context, id, text string) error
@@ -299,9 +297,7 @@ func reasonsOf(v any) []string {
 	return out
 }
 
-// inertMarkup defuses tracker markup in reasons, which quote tool names and arguments the attacked agent chose:
-// a zero-width space stops @mentions (GitHub, GitLab, Linear), markdown images and links (a tracking pixel in
-// the issue), and Jira-style [~user] mentions.
+// inertMarkup defuses tracker markup in reasons, which quote attacker-chosen text: mentions, images, links.
 var inertMarkup = strings.NewReplacer("@", "@\u200b", "![", "!\u200b[", "](", "]\u200b(", "[~", "[\u200b~")
 
 type jira struct {
@@ -508,8 +504,6 @@ func (g *github) setOpen(ctx context.Context, id string, open bool) error {
 	return g.do(ctx, http.MethodPatch, "/issues/"+url.PathEscape(id), body, nil)
 }
 
-// --- paging ---
-
 func pageKey(ev *Event) string {
 	if ev.FindingID != "" {
 		return "holdfast-finding-" + ev.FindingID
@@ -581,8 +575,6 @@ func (s *Server) page(ctx context.Context, c *loadedConnector, ev *Event) error 
 	}
 	return nil
 }
-
-// --- SIEM ---
 
 var otlpSeverity = map[string]int{"critical": 21, "high": 17, "medium": 13, "low": 9}
 
@@ -682,8 +674,6 @@ func otlpLogs(c *loadedConnector, evs []Event) map[string]any {
 		"scopeLogs": []any{map[string]any{"scope": map[string]string{"name": "holdfast"}, "logRecords": records}},
 	}}}
 }
-
-// --- "Send test" ---
 
 // probe makes a real call that proves the settings work without creating noise: permission checks for issue
 // trackers, a test message for Slack, a trigger-and-resolve for paging, one test event for SIEMs.

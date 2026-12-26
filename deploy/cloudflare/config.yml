@@ -1,6 +1,4 @@
-# cloudflared configuration for a named tunnel in front of the Holdfast control plane.
-# Keys checked against cloudflared 2026.11 (config/configuration.go, ingress/rule.go). Replace every example value.
-#
+# cloudflared configuration for a named tunnel in front of the Holdfast control plane. Replace every example value.
 #   cloudflared tunnel login
 #   cloudflared tunnel create holdfast                 # writes <tunnel-id>.json; keep it secret
 #   cloudflared tunnel route dns holdfast holdfast.example.com
@@ -23,9 +21,8 @@ ingress:
     path: ^/(t|runner/v1|integrations/slack)/
     service: http://server:8080
 
-  # 2. Everything else: the console and API. cloudflared itself refuses any request without a valid Access token
-  #    for this application, so a missing Access policy fails closed. Holdfast verifies the token again
-  #    (auth.cloudflare_access) to sign the person in.
+  # 2. Everything else. cloudflared refuses requests without a valid Access token, so a missing Access policy fails
+  #    closed; Holdfast verifies the token again (auth.cloudflare_access).
   - hostname: holdfast.example.com
     service: http://server:8080
     originRequest:

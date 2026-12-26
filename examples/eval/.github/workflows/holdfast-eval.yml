@@ -1,0 +1,37 @@
+# Runs a Holdfast Evaluate suite on every pull request that touches the agent, and fails the check when the pass
+# rate drops below the gate or a conversation is undecided. Copy to .github/workflows/ in your agent's repo.
+name: Agent quality
+
+on:
+  pull_request:
+    paths: ["agent/**", "prompts/**", "evals/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write   # one summary comment per PR
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Evaluate the agent
+        uses: Karthik-099/holdfast@main
+        with:
+          mode: eval
+          suite: evals/acme-support.suite.yaml
+          eval-target: openai          # demo | openai | media-stream | a registered adapter
+          eval-args: --base-url ${{ vars.AGENT_BASE_URL }} --model acme-support --prompt-file prompts/system.md
+          repeats: "3"
+          seed: "7"
+          judge: fake                  # offline keyword judge; openai-compatible + --judge-model for a real jury
+          min-pass-rate: "0.9"
+          fail-on-undecided: "true"
+          eval-upload: ${{ vars.HOLDFAST_URL != '' }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.AGENT_API_KEY }}   # read by the openai target (--api-key-env)
+          # used by eval-upload: the run shows in the console and in compare
+          HOLDFAST_URL: ${{ vars.HOLDFAST_URL }}
+          HOLDFAST_TOKEN: ${{ secrets.HOLDFAST_TOKEN }}

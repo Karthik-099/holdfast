@@ -1,0 +1,7 @@
+{"call": {"uuid": "c-77", "agent": "acme-support", "started": "2027-01-12T09:00:00Z",
+  "ended": "2027-01-12T09:03:10Z", "hangup": "caller",
+  "transcript": [{"role": "bot", "text": "Acme support, how can I help?", "t0": 0.0, "t1": 2.1},
+                 {"role": "customer", "text": "Where is order A-10442?", "t0": 2.9, "t1": 4.6},
+                 {"role": "bot", "text": "It shipped yesterday and arrives Thursday.", "t0": 5.3, "t1": 8.0}],
+  "functions": [{"turn": 1, "name": "lookup_order", "arguments": {"order": "A-10442"}, "output": "shipped", "state": "ok"}],
+  "tags": {"region": "eu-west", "release": "2027.01.2"}}}

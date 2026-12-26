@@ -244,7 +244,6 @@ func TestCanaryPlacements(t *testing.T) {
 		}
 	}
 
-	// honey record
 	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/canaries/"+c.ID+"/honey?format=postgres&path=public.customers.api_token", nil)
 	admin.http.Jar.SetCookies(req.URL, admin.http.Jar.Cookies(req.URL))
 	resp, err = admin.http.Do(req)

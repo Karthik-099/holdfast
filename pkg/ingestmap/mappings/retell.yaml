@@ -1,0 +1,23 @@
+# Retell call_ended / call_analyzed webhook.
+vendor: retell
+id: call.call_id
+agent_id: call.agent_id
+started_at: call.start_timestamp
+ended_at: call.end_timestamp
+end_reason: call.disconnection_reason
+turns:
+  path: call.transcript_object
+  speaker: role
+  speaker_map: {agent: agent, user: caller}
+  text: content
+  start: words.0.start
+  end: words.-1.end
+  time_unit: s
+tools:
+  path: call.transcript_with_tool_calls
+  name: name
+  args: arguments
+metadata:
+  recording_url: call.recording_url
+  call_type: call.call_type
+  agent_version: call.agent_version

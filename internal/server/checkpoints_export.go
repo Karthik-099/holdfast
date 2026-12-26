@@ -48,8 +48,7 @@ func exportKind(dest string) string {
 	return "unknown"
 }
 
-// exportCheckpoint writes one signed checkpoint (name is org/seq-id.json) to the configured write-once store and
-// returns where it went.
+// exportCheckpoint writes one signed checkpoint to the configured write-once store and returns where it went.
 func (s *Server) exportCheckpoint(ctx context.Context, name string, body []byte) (string, error) {
 	c := s.Cfg.Evidence.Checkpoints
 	dest := strings.TrimRight(c.Export, "/")

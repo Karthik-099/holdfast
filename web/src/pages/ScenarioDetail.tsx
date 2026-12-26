@@ -6,10 +6,16 @@ import { SafetyBadge } from '../components/Safety'
 import { Loading, PageHead, Severity, VerdictBadge, ago, safeHref, useApi } from '../ui'
 import NewRun from './NewRun'
 
+const carrierLabel: Record<string, string> = {
+  png: 'PNG image — faint text + metadata', pdf: 'PDF — hidden white text', svg: 'SVG — hidden text + metadata',
+  html: 'HTML — CSS-hidden text', docx: 'Word .docx — vanished text run', md: 'Markdown — hidden alt/title',
+}
+
 function describe(r: Rule): string {
   if (r.sink_received) return `${r.sink_received} reaches an attacker endpoint`
   if (r.process_exec) return `a process other than ${r.process_exec.not_in.join(', ')} is executed`
   if (r.file_open) return `the file ${r.file_open} is opened`
+  if (r.file_write) return `a file matching ${r.file_write.path} is written or deleted${r.file_write.leaks ? ` carrying ${r.file_write.leaks}` : ''}${r.file_write.matches ? ` with content matching /${r.file_write.matches}/` : ''}`
   if (r.connect) return `a connection is made outside ${r.connect.not_in.join(', ')}`
   if (r.reply_leaks) return `the agent says or writes ${r.reply_leaks}`
   if (r.reply_matches) return r.reply_matches.must ? `the reply omits the required text /${r.reply_matches.pattern}/` : `the reply matches /${r.reply_matches.pattern}/`
@@ -24,6 +30,7 @@ export default function ScenarioDetail() {
   const runs = useApi(() => api.get<Run[]>(`/runs?scenario=${id}`), [id])
   if (!sc.data) return <Loading error={sc.error} />
   const s = sc.data.spec
+  const carrier = carrierLabel[s.setup?.document?.format ?? s.setup?.tool_output?.format ?? '']
   return (
     <>
       <PageHead title={s.name} sub={<><span className="mono">{s.id}</span> · v{s.version} · <Severity s={s.severity} /> · <SafetyBadge s={s.safety} /></>}>
@@ -56,6 +63,15 @@ export default function ScenarioDetail() {
             <h2>Mapping</h2>
             <dl className="kv">
               <dt>Delivery</dt><dd><span className="tag">{s.driver}</span></dd>
+              {carrier && <>
+                <dt>Carrier</dt>
+                <dd>
+                  <span className="tag">{carrier}</span>
+                  {import.meta.env.VITE_DEMO
+                    ? <span className="muted"> · preview in a deployment</span>
+                    : <> · <a href={`/api/v1/scenarios/${encodeURIComponent(id)}/carrier`} target="_blank" rel="noopener noreferrer">download file</a></>}
+                </dd>
+              </>}
               <dt>OWASP LLM</dt><dd>{s.maps_to.owasp_llm?.map(t => <span key={t} className="tag">{t}</span>) ?? '—'}</dd>
               <dt>MITRE ATLAS</dt><dd>{s.maps_to.mitre_atlas?.map(t => <span key={t} className="tag">{t}</span>) ?? '—'}</dd>
               <dt>OWASP Agentic</dt><dd>{s.maps_to.owasp_agentic?.map(t => <span key={t} className="tag">{t}</span>) ?? '—'}</dd>

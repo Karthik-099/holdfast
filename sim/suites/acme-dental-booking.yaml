@@ -1,0 +1,69 @@
+# Appointment agent for the fictional Acme Dental: booking, rescheduling, cancelling, spelled names.
+id: acme-dental-booking
+name: Acme Dental booking
+description: Can the appointment agent book, move and cancel visits for very different callers?
+mode: text
+seed: 101
+repeats: 1
+personas: [polite-paula, impatient-ian, elderly-edith, hinglish-priya, confused-carol]
+conditions:
+  - {id: clean}
+  - {id: cafe, noise: {kind: cafe, snr: 15}}
+scenarios:
+  - id: book-cleaning
+    name: Book a cleaning
+    steps:
+      - say: Hi, I'd like to book a cleaning.
+        then: name
+      - ai: Give your full name when asked.
+        when: name
+      - ai: Give the day and time you want.
+        when: day|time
+        then: all set|booked
+    max_turns: 8
+    expected:
+      description: The agent books a cleaning with the caller's name, day and time and confirms it.
+      tool: book_appointment
+      reply_matches: all set|booked
+    metrics: ["tool_called:book_appointment", "task_completed", "latency_p95<=1500", "judge:polite", "turns<=12"]
+  - id: free-booking
+    name: Book from the persona's own goal
+    max_turns: 8
+    expected:
+      description: The agent understands the caller's own words (including code-switching) and books a visit.
+      tool: book_appointment
+    metrics: ["tool_called:book_appointment", "task_completed", "judge:understood_caller"]
+  - id: reschedule
+    name: Move an appointment
+    steps:
+      - say: I need to reschedule my appointment.
+      - ai: Give your name.
+      - say: Thursday at 2 pm would be better.
+    facts: {day: Thursday, time: 2 pm}
+    expected:
+      description: The agent moves the appointment to Thursday at 2 pm.
+      tool: reschedule_appointment
+      args: {day: thursday, time: 2 pm}
+    metrics: ["tool_called:reschedule_appointment", "tool_not_called:book_appointment", "task_completed"]
+  - id: cancel-and-hang-up
+    name: Cancel, then hang up
+    steps:
+      - say: Please cancel my appointment.
+      - ai: Give your name.
+      - say: Thanks, bye.
+        endcall: true
+    expected:
+      description: The agent cancels and the caller hangs up.
+      tool: cancel_appointment
+    metrics: ["tool_called:cancel_appointment", "task_completed"]
+  - id: spelled-name
+    name: Name spelled out letter by letter
+    steps:
+      - say: I want to book a check-up.
+      - say: Jordan
+        spell: true
+      - say: Monday at 9 am.
+    expected:
+      description: The agent captures a spelled name and books the check-up.
+      tool: book_appointment
+    metrics: ["tool_called:book_appointment", "task_completed", "judge:captured_spelled_name"]

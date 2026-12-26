@@ -67,11 +67,8 @@ func (p *GatekeeperProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// ProviderTLS serves the provider over mutual TLS: it presents certFile/keyFile and requires a client certificate
-// signed by caFile, Gatekeeper's CA (ca.crt of the gatekeeper-webhook-server-cert Secret). Gatekeeper presents
-// that Secret's tls.crt, which carries clientAuth when external data is on and names
-// gatekeeper-webhook-service.<namespace>.svc; if clientName is set, the client certificate must be valid for it.
-// The files are re-read when they change, so rotated Secrets are picked up without a restart.
+// ProviderTLS serves the provider over mutual TLS, requiring a client certificate signed by caFile (Gatekeeper's
+// CA) and, if clientName is set, valid for it. Files are re-read when they change, so rotated Secrets apply live.
 func ProviderTLS(certFile, keyFile, caFile, clientName string) (*tls.Config, error) {
 	r := &tlsFiles{files: [3]string{certFile, keyFile, caFile}, clientName: clientName}
 	if _, err := r.config(); err != nil {

@@ -63,10 +63,8 @@ func (s *Server) watchRunCanaries(ctx context.Context, tx pgx.Tx, org, runID str
 	return nil
 }
 
-// sightRunCanaries finds the org's watched run canaries in text. Watched canaries can be many (every run of the
-// window), so text is not searched once per canary: an index of each needle's random tail (canary.Anchor) is looked
-// up at every text position, and only hits are confirmed. A canary seen again within two seconds is reported but
-// not recorded twice, which bounds what a flood of reports can write.
+// sightRunCanaries finds the org's watched run canaries in text through an index of each needle's random tail
+// (canary.Anchor); a repeat within two seconds is not recorded again, bounding what a report flood can write.
 func (s *Server) sightRunCanaries(ctx context.Context, tx pgx.Tx, org, text, source, reporter string) ([]sighted, error) {
 	if s.box == nil {
 		return nil, nil
@@ -151,9 +149,8 @@ type canaryFingerprint struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-// canaryFingerprints lists the SHA-256 of every enabled live canary and every watched run canary, as JSON or, with
-// ?format=gitleaks, as TOML for a secret-scanning triage step: a scanner finding whose secret hashes to one of
-// these is a Holdfast canary (a leak to trace through its sightings), not a credential to rotate.
+// canaryFingerprints lists the SHA-256 of every live and watched run canary (JSON, or gitleaks TOML with
+// ?format=gitleaks) so secret scanners can tell a Holdfast canary from a credential to rotate.
 func (s *Server) canaryFingerprints(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	out := []canaryFingerprint{}
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {

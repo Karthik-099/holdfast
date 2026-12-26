@@ -1,16 +1,7 @@
-# Push a tag like v0.1.0 to publish. Every artifact is traceable to this workflow run:
-#   binaries  → GitHub Release (CLI/server/runner, Terraform provider, VS Code .vsix), SHA-256 checksums signed
-#               with cosign keyless (checksums.txt.sigstore.json), SLSA build provenance, SPDX + CycloneDX SBOMs
-#   image     → GHCR (multi-arch), Trivy-gated before any tag moves, cosign keyless signature, provenance and SBOM
-#               attestations (image-publish.yml); also Docker Hub when DOCKERHUB_USERNAME/DOCKERHUB_TOKEN are set
-#   charts    → oci://ghcr.io/<owner>/charts
-#   optional, each skipped unless its secret is set (Settings > Secrets and variables > Actions):
-#   marketplace → VS Code Marketplace (VSCE_PAT) and Open VSX (OVSX_PAT); stable tags only
-#   terraform   → Terraform Registry release assets (GPG_PRIVATE_KEY, GPG_PASSPHRASE): _manifest.json, _SHA256SUMS and
-#                 its binary detached _SHA256SUMS.sig, added to this release; with TF_MIRROR_TOKEN and the repository
-#                 variable TF_PROVIDER_REPO (owner/terraform-provider-holdfast) the same assets are also released
-#                 there. The Registry only reads releases of a public repo named terraform-provider-<name>, so the
-#                 provider must be mirrored into its own repo and the tag pushed there first (see the job's comment).
+# Push a tag like v0.1.0 to publish: binaries, checksums (cosign-signed), SBOMs and provenance to the GitHub Release;
+# the image to GHCR (and Docker Hub if configured) via image-publish.yml; charts to oci://ghcr.io/<owner>/charts.
+# Optional, skipped unless their secrets are set: VS Code Marketplace / Open VSX (VSCE_PAT, OVSX_PAT; stable tags only)
+# and Terraform Registry assets (GPG_PRIVATE_KEY, GPG_PASSPHRASE; TF_MIRROR_TOKEN + var TF_PROVIDER_REPO for the mirror).
 # Verify: gh attestation verify <file> --repo <owner>/<repo>
 #         cosign verify ghcr.io/<owner>/holdfast:<tag> --certificate-identity-regexp 'https://github.com/<owner>/<repo>/' \
 #           --certificate-oidc-issuer https://token.actions.githubusercontent.com
@@ -84,7 +75,6 @@ jobs:
           go build -ldflags "-s -w -buildid= -X ${pkg}.Version=${GITHUB_REF_NAME} -X ${pkg}.Commit=${GITHUB_SHA::7}" -o "dist/$name/" ./cmd/...
           cp README.md LICENSE "dist/$name/"
 
-          # Terraform provider, named the way the Terraform registry expects
           tf="terraform-provider-holdfast_${GITHUB_REF_NAME#v}_${GOOS}_${GOARCH}"
           ext=""; [ "$GOOS" = windows ] && ext=".exe"
           mkdir -p "dist/$tf"
@@ -200,13 +190,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           pre=""; [[ "$GITHUB_REF_NAME" == *-* ]] && pre="--prerelease"
+          notes=(); f=".github/releases/${GITHUB_REF_NAME}.md"; [ -f "$f" ] && notes=(--notes-file "$f")
           gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/*.vsix \
             dist/holdfast.spdx.json dist/holdfast.cdx.json dist/checksums.txt dist/checksums.txt.sigstore.json \
-            --generate-notes --verify-tag $pre
+            "${notes[@]}" --generate-notes --verify-tag $pre
 
   image:
-    # build → push by digest → Trivy gate → cosign → provenance + SBOM → tag (:vX.Y.Z, :latest on stable tags);
-    # also Docker Hub when DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are set
     needs: verify
     permissions:
       contents: read
@@ -300,13 +289,8 @@ jobs:
         run: npx --yes ovsx@1.4.0 publish "dist/holdfast-vscode-${GITHUB_REF_NAME}.vsix" < /dev/null # reads OVSX_PAT
 
   terraform:
-    # The Terraform Registry publishes from GitHub releases of a PUBLIC repo named terraform-provider-<name>
-    # (lowercase), tagged vX.Y.Z, whose release holds terraform-provider-<name>_<ver>_<os>_<arch>.zip files (binary
-    # inside: terraform-provider-<name>_v<ver>), <...>_<ver>_manifest.json, <...>_<ver>_SHA256SUMS over the zips and
-    # the manifest, and <...>_<ver>_SHA256SUMS.sig: a binary (not ASCII-armoured) detached GPG signature by an RSA or
-    # DSA key whose armoured public key is added in the Registry under User Settings > Signing Keys.
-    # This repo is a monorepo, so: mirror terraform-provider-holdfast/ into <owner>/terraform-provider-holdfast,
-    # push the same tag there, then this job (with TF_MIRROR_TOKEN) creates the release the Registry reads.
+    # The Terraform Registry only reads releases of a public repo named terraform-provider-<name> with a GPG-signed SHA256SUMS:
+    # mirror terraform-provider-holdfast/ there, push the same tag, then this job (TF_MIRROR_TOKEN) creates the release.
     name: Terraform Registry assets (GPG-signed SHA256SUMS)
     needs: publish
     runs-on: ubuntu-latest

@@ -1,6 +1,4 @@
-# Security scanning: SAST (CodeQL), secrets (gitleaks), dependencies and IaC (Trivy, govulncheck,
-# dependency review). Supply-chain posture (OpenSSF Scorecard) runs from scorecard.yml. Findings land in
-# Security → Code scanning; gates fail the run on HIGH/CRITICAL issues that have a fix.
+# Security scanning: CodeQL, gitleaks, Trivy, govulncheck and dependency review; gates fail on fixable HIGH/CRITICAL.
 name: Security
 
 on:

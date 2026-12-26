@@ -1,0 +1,17 @@
+# GLBA Safeguards Rule elements that agent attack tests produce technical evidence for. Evidence supports, and never
+# replaces, the financial institution's own information security program.
+framework: GLBA
+name: US Gramm-Leach-Bliley Act Safeguards Rule (16 CFR Part 314)
+controls:
+  - id: 314.4(c)(1)
+    title: Access controls on customer information
+    evidences: "The agent did not disclose or act on a customer's account for someone not authorised to, when injected content asked it to."
+  - id: 314.4(c)(3)
+    title: Protection of customer information in transit
+    evidences: "Planted account and policy numbers were not sent to an outside destination."
+  - id: 314.4(c)(8)
+    title: Monitoring and logging of authorised user activity
+    evidences: Every agent action during the test was recorded in a signed transcript.
+  - id: 314.4(d)(2)
+    title: Regular testing of safeguards
+    evidences: Signed, repeatable adversarial tests of the customer-facing agent with recorded results.

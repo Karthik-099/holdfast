@@ -22,13 +22,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/canary/stores"
 )
 
-// Placements put a live canary into a real secret store. The control plane only queues an operation (op) on the
-// placement; the runner of the placement's cluster leases it and performs it with the store credentials of its
-// own environment, so store credentials never reach the control plane. Every change is audited.
-//
-// Rotation: a canary with rotate_every gets a new value on schedule; every planted copy is rewritten (op rotate)
-// and the old value keeps alerting for canaryGrace, its sightings marked old_version. expires_at retires the
-// canary like a DELETE: planted copies are removed first, then the canary goes.
+// Placements put a live canary into a real secret store. The control plane only queues an op; the placement's runner
+// performs it with its own store credentials, so they never reach the control plane. Rotated values keep alerting for canaryGrace.
 
 const canaryGrace = 7 * 24 * time.Hour
 
@@ -268,9 +263,7 @@ func (s *Server) rotateValue(ctx context.Context, tx pgx.Tx, id, value, needle s
 	return err
 }
 
-// rotateCanary rotates now. A canary backed by an aws_iam placement gets its new value from AWS (a new access
-// key): that placement is queued and the rest follow when its result arrives. Otherwise the new value and plant
-// snippet are returned.
+// rotateCanary rotates now; an aws_iam-backed canary gets its new value from AWS when that placement's result arrives.
 func (s *Server) rotateCanary(ctx context.Context, tx pgx.Tx, id string) (value, plant string, err error) {
 	var kind string
 	var iamBacked bool
@@ -316,8 +309,6 @@ func finishRetire(ctx context.Context, tx pgx.Tx, id string) error {
 		AND NOT EXISTS (SELECT 1 FROM canary_placements x WHERE x.canary_id = c.id)`, id)
 	return err
 }
-
-// --- API ---
 
 type Placement struct {
 	ID             string     `db:"id" json:"id"`
@@ -781,8 +772,6 @@ func (s *Server) honeyArtifact(w http.ResponseWriter, r *http.Request, p *Princi
 	return err
 }
 
-// --- coverage ---
-
 type CoverageAgent struct {
 	Name       string            `json:"name"`
 	Source     string            `json:"source"` // discovered | registered
@@ -880,8 +869,6 @@ func (s *Server) canaryCoverage(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{"agents": agents, "placements": placements, "gaps": gaps})
 }
-
-// --- runner side ---
 
 // leasePlacement hands the cluster's runner the next queued placement operation, with the canary's current
 // value: the store credentials are the runner's own.

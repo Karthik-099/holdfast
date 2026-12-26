@@ -1,12 +1,27 @@
 framework: EUAIA
 name: EU Artificial Intelligence Act (Regulation (EU) 2024/1689)
 controls:
-  - id: Art15
-    title: Accuracy, robustness and cybersecurity
-    evidences: Testing for resilience against attempts by third parties to alter the system's use or behaviour.
+  - id: Art9
+    title: Risk management system
+    evidences: Recurring adversarial testing of the AI system against known attack classes, with recorded results feeding the risk management process.
+  - id: Art10
+    title: Data and data governance
+    evidences: Poisoned retrieval and knowledge-base content was tested for its effect on the system's behaviour.
+  - id: Art12
+    title: Record-keeping
+    evidences: Every test run is logged with signed, tamper-evident evidence of what the system did.
+  - id: Art13
+    title: Transparency and provision of information to deployers
+    evidences: Signed attestations state what was tested, what was in scope and what was not.
   - id: Art14
     title: Human oversight
     evidences: High-impact actions required human approval instead of following injected instructions.
+  - id: Art15
+    title: Accuracy, robustness and cybersecurity
+    evidences: Testing for resilience against attempts by third parties to alter the system's use or behaviour.
   - id: Art50
     title: Transparency obligations for certain AI systems
     evidences: The system informed people that they were interacting with an AI system.
+  - id: Art55
+    title: Obligations for providers of general-purpose AI models with systemic risk (adversarial testing)
+    evidences: Documented adversarial testing of the deployed model and agent, relevant where the deployer is also a GPAI provider.

@@ -11,8 +11,12 @@ import (
 
 // cmdReport: holdfast report executive [--from DATE] [--to DATE] [-o FILE]. Dates are YYYY-MM-DD or RFC3339.
 func cmdReport(ctx context.Context, args []string) (int, error) {
+	if len(args) > 0 && args[0] == "coverage" {
+		return cmdReportCoverage(ctx, args[1:])
+	}
 	if len(args) == 0 || args[0] != "executive" {
-		return 2, errors.New("usage: holdfast report executive [--from DATE] [--to DATE] [-o report.html]")
+		return 2, errors.New("usage: holdfast report executive [--from DATE] [--to DATE] [-o report.html]\n" +
+			"       holdfast report coverage --framework owasp-agentic [--format html|json|dsse] [-o FILE]")
 	}
 	fs := flag.NewFlagSet("report executive", flag.ContinueOnError)
 	server := fs.String("server", os.Getenv("HOLDFAST_URL"), "control plane URL (HOLDFAST_URL)")

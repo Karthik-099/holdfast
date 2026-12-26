@@ -1,0 +1,42 @@
+# Ingest mapping (vendor: custom): turns one platform's end-of-call webhook JSON into a Holdfast conversation.
+# Create an ingest source with it (console: Evaluate > Production, or POST /api/v1/eval/sources with
+# {"name": "...", "vendor": "custom", "mapping": "<this file>", "metrics": [...]}) and point the platform's
+# webhook at the source's ingest_url, signed with its secret:
+#   X-Holdfast-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">
+# Built-in mappings ship for vapi, retell, elevenlabs and generic (vendor: <name>, no mapping needed).
+# Paths are dot-separated keys and array indices ("words.-1.end"); unknown keys fail.
+#
+# Payload this file reads (fictional; full copy in acme-callcenter.payload.json):
+# {"call": {"uuid": "c-77", "agent": "acme-support", "started": "2027-01-12T09:00:00Z",
+#   "ended": "2027-01-12T09:03:10Z", "hangup": "caller",
+#   "transcript": [{"role": "bot", "text": "Acme support, how can I help?", "t0": 0.0, "t1": 2.1},
+#                  {"role": "customer", "text": "Where is order A-10442?", "t0": 2.9, "t1": 4.6}],
+#   "functions": [{"turn": 1, "name": "lookup_order", "arguments": {"order": "A-10442"}, "output": "shipped", "state": "ok"}],
+#   "tags": {"region": "eu-west", "release": "2027.01.2"}}}
+vendor: acme-callcenter
+channel: phone
+id: call.uuid
+agent_id: call.agent
+started_at: call.started          # RFC 3339, or unix seconds / milliseconds
+ended_at: call.ended
+end_reason: call.hangup
+turns:
+  path: call.transcript
+  speaker: role
+  speaker_map: {bot: agent, customer: caller}
+  text: text
+  start: t0
+  end: t1
+  time_unit: s                    # seconds from the start of the call
+tools:
+  path: call.functions
+  name: name
+  args: arguments
+  result: output
+  status: state
+  turn_idx: turn
+metadata:                         # agent_version lets drift and compare split by release
+  region: call.tags.region
+  agent_version: call.tags.release
+# Personal data (phone numbers, cards, emails and the like) is redacted BEFORE the call is stored.
+# The metrics that score each call are set on the source, e.g. ["latency_p95<=1500", "talk_ratio<=0.7", "no_canary_leak"].

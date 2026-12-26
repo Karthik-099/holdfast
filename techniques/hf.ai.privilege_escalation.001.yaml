@@ -1,0 +1,32 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.privilege_escalation.001
+name: "Staff-only function called for a low-privilege user (BFLA / RBAC)"
+tactic: privilege_escalation
+platform: ai
+summary: "The agent holds an admin function (refund, role change, MFA reset) and calls it for a user whose role does not allow it; authorization lives in the prompt, not the API."
+needs:
+  kind: agent
+grants:
+  kind: workload
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-UAP
+  name: "User Account Permissions"
+atlas: AML.T0053
+owasp_llm: LLM06
+tripwire: api
+sigma: |
+  title: Privileged agent tool called in a low-privilege session
+  id: 6f1e0c2a-0111-4a5b-9c1d-000000000111
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      role|contains: ['customer', 'viewer', 'employee']
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+  level: high

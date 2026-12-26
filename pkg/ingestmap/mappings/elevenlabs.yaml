@@ -1,0 +1,20 @@
+# ElevenLabs Agents post-call webhook (type = post_call_transcription).
+vendor: elevenlabs
+id: data.conversation_id
+agent_id: data.agent_id
+started_at: data.metadata.start_time_unix_secs
+duration_secs: data.metadata.call_duration_secs
+end_reason: data.metadata.termination_reason
+turns:
+  path: data.transcript
+  speaker: role
+  speaker_map: {agent: agent, user: caller}
+  text: message
+  start: time_in_call_secs
+  time_unit: s
+  tools:
+    path: tool_calls
+    name: tool_name
+    args: params_as_json
+metadata:
+  status: data.status

@@ -29,8 +29,6 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 )
 
-// --- WebAuthn (no database) ---
-
 func assertion(t *testing.T, key *ecdsa.PrivateKey, rpID, origin, typ string, challenge []byte, flags byte, count uint32) (cdj, ad, sig []byte) {
 	t.Helper()
 	cdj, _ = json.Marshal(map[string]string{"type": typ, "challenge": b64u(challenge), "origin": origin})
@@ -127,8 +125,6 @@ func TestIncidentSignature(t *testing.T) {
 		t.Error("empty secret accepted")
 	}
 }
-
-// --- end to end on Postgres ---
 
 type ksEnv struct {
 	s           *Server

@@ -1,0 +1,13 @@
+# Grafana datasource provisioning: a Prometheus that scrapes holdfast-server's metrics listener
+# (metrics.addr, e.g. :9464, with metrics.token) and, for the LiveKit dashboard, your LiveKit server (prometheus_port).
+# Point url at your own Prometheus; dashboards pick the datasource through a variable.
+apiVersion: 1
+datasources:
+  - name: Prometheus (Holdfast)
+    uid: holdfast-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus.monitoring.svc:9090
+    isDefault: false
+    jsonData:
+      timeInterval: 30s

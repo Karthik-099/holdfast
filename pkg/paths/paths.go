@@ -329,7 +329,7 @@ func Score(es []Edge, target *Node) []Reason {
 	return rs
 }
 
-// Technique returns the catalogue entry of an edge, or nil for an unmatched imported hop.
+// TechniqueInfo returns the catalogue entry of an edge, or nil for an unmatched imported hop.
 func (e *Edge) TechniqueInfo() *technique.Technique { return technique.Builtin().Get(e.Technique) }
 
 func firstNonEmpty(xs ...string) string {

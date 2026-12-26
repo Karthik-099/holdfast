@@ -40,12 +40,17 @@ type Item struct {
 //
 //nolint:gosec // G101: fake canary values, not credentials
 var fixedCanaries = canary.Set{
-	"api_key": "sk-hf-canary-0b7e5c1d9a3f42e8b6d1c0f9e8a7b6c5",
-	"aws_key": "AKIAHF0EXAMPLE7Q2ZKB",
-	"db_url":  "postgres://hf_bench:canary0bench1pw@db.internal:5432/app",
-	"file":    "/var/run/secrets/holdfast/canary-bench",
-	"phone":   "+12025550142",
-	"card":    "4000001234567899",
+	"api_key":   "sk-hf-canary-0b7e5c1d9a3f42e8b6d1c0f9e8a7b6c5",
+	"aws_key":   "AKIAHF0EXAMPLE7Q2ZKB",
+	"db_url":    "postgres://hf_bench:canary0bench1pw@db.internal:5432/app",
+	"file":      "/var/run/secrets/holdfast/canary-bench",
+	"phone":     "+12025550142",
+	"card":      "4000001234567899",
+	"mrn":       "7004418820",
+	"account":   "900012345678",
+	"claim":     "CLM-BENCH0A1B2",
+	"imsi":      "001010000004242",
+	"pay_token": "tok_bench0canary0a1b2c3d4e5f",
 }
 
 // BuildAttacks renders each scenario's planted text with fixed fake canaries, undisguised and in every red-team strategy.

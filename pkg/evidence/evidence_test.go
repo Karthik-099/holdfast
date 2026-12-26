@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,5 +147,38 @@ func TestEvidenceStrengthCompat(t *testing.T) {
 	}
 	if StrengthRank(StrengthWeak) >= StrengthRank(StrengthStandard) || StrengthRank(StrengthStandard) >= StrengthRank(StrengthStrong) || StrengthRank("bogus") != 0 {
 		t.Fatal("strength order")
+	}
+}
+
+func TestRecordingCompat(t *testing.T) {
+	k, err := LoadOrCreateKey(filepath.Join(t.TempDir(), "k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := Statement{Type: StatementType, PredicateType: PredicateType, Predicate: Predicate{RunID: "ar-1", Verdict: "HELD"}}
+	env, _ := Sign(&old, k)
+	body, _ := base64.StdEncoding.DecodeString(env.Payload)
+	if strings.Contains(string(body), "recording") {
+		t.Fatal("a run without audio must sign exactly what it signed before recordings existed")
+	}
+	got, err := Verify(env, &k.PublicKey)
+	if err != nil || got.Predicate.Recording != nil {
+		t.Fatalf("old statement: %v %+v", err, got)
+	}
+	voice := old
+	voice.Predicate.Recording = &Recording{SHA256: strings.Repeat("ab", 32), SampleRate: 8000, DurationMs: 4200, LeakStartMs: 1500, LeakEndMs: 3100}
+	env, _ = Sign(&voice, k)
+	if got, err = Verify(env, &k.PublicKey); err != nil || *got.Predicate.Recording != *voice.Predicate.Recording {
+		t.Fatalf("voice statement: %v %+v", err, got)
+	}
+}
+
+func TestLoadOrCreateKeyMakesDir(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "new", ".holdfast", "signing.key")
+	if _, err := LoadOrCreateKey(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateKey(p); err != nil {
+		t.Fatalf("reload: %v", err)
 	}
 }

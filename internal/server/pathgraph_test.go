@@ -162,9 +162,7 @@ func TestAttackPathsAPI(t *testing.T) {
 	}
 }
 
-// TestPathFixesAPI: fix options and what-if for the org's paths, an infra fix recorded as a mitigation awaiting the
-// owner's pipeline (never applied by Holdfast), detection records (https only, org-isolated), Sigma coverage and
-// deleting an imported path (audited; another org's is 404).
+// TestPathFixesAPI covers fix options, what-if, mitigations, detections, Sigma coverage and imported-path deletion.
 func TestPathFixesAPI(t *testing.T) {
 	e := killswitchServer(t)
 	ctx := context.Background()

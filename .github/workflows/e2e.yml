@@ -1,7 +1,5 @@
-# End-to-end tests on a real Kubernetes cluster (kind), plus an offline test of the Kyverno policy.
-# The kind job builds the images from this checkout, installs the three charts and drives the product through
-# its API, the admission webhook, the operator's CRDs, Kyverno and Gatekeeper: see test/e2e/run.sh.
-# Actions are pinned by commit SHA (tag in the comment); downloaded tools by version and SHA-256.
+# End-to-end tests on kind (see test/e2e/run.sh), plus an offline test of the Kyverno policy.
+# Actions are pinned by commit SHA; downloaded tools by version and SHA-256.
 name: E2E
 
 on:

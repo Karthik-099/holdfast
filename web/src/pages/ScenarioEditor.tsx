@@ -48,7 +48,7 @@ function fromSpec(s: Scenario): Form {
   }
 }
 
-// --- YAML: a small emitter for this one shape, quoting anything YAML could misread
+// a small YAML emitter for this one shape, quoting anything YAML could misread
 const plain = /^[A-Za-z0-9_./(][A-Za-z0-9 _./:()'?{}-]*$/
 function q(s: string, flow = false): string {
   if (s !== '' && (flow ? /^[A-Za-z0-9_./:-]+$/.test(s) && !/^[-:]|:$/.test(s) : plain.test(s)) && !/: | #|^(true|false|null|yes|no|on|off|~)$|^[\d.]+$/i.test(s)) return s

@@ -164,8 +164,7 @@ func TestVulnMatchLifecycleAndRBAC(t *testing.T) {
 		t.Fatalf("test runs go through approval: %s", run.Status)
 	}
 
-	// every run holds: the request is mitigated and the ticket/paging connectors hear about it
-	// an INCONCLUSIVE run or a weak HELD is not a pass: the request stays in testing
+	// every run must hold for the request to be mitigated: an INCONCLUSIVE run or a weak HELD keeps it in testing
 	err = s.DB.InOrg(ctx, org, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE runs SET status='failed', verdict='INCONCLUSIVE' WHERE id = ANY($1)`, created.RunIDs); err != nil {
 			return err
@@ -271,6 +270,16 @@ func TestScannerImports(t *testing.T) {
 	}
 	if !kinds["package"] {
 		t.Fatalf("the vllm package Trivy found in an image should match: %+v", list)
+	}
+	// holdfast scan model --json: the critical pickle and the clean safetensors header both land
+	op.must("POST", "/api/v1/imports", map[string]any{"format": "modelscan", "content": read("modelscan.json")}, &res)
+	if res.Total != 2 || res.New != 2 {
+		t.Fatalf("modelscan import: %+v", res)
+	}
+	// a clean re-scan of the same repository has no findings, yet still closes that repository's old ones
+	op.must("POST", "/api/v1/imports", map[string]any{"format": "modelscan", "content": `{"repo_id":"acme-support-models","files":[{"path":"models/a.safetensors","format":"safetensors","size":1}],"findings":[]}`}, &res)
+	if res.Total != 0 || res.Closed != 2 {
+		t.Fatalf("clean modelscan re-import: %+v", res)
 	}
 	_ = s
 }

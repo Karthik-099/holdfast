@@ -20,11 +20,7 @@ import (
 )
 
 // The remote MCP server: Streamable HTTP (MCP 2025-06-18) at POST /mcp, stateless, JSON responses only.
-//
-// Every tools/call runs the shared control-plane tool table (mcpserver.RemoteTools) against this server's own
-// REST handlers, in process, with the caller's bearer token: authentication, roles, token scopes, team scope and
-// row-level security are the REST API's, not a second implementation. A read-only ("read" scope) token can read
-// and nothing else; request_run only ever creates runs awaiting a person's approval.
+// Tools run the REST handlers in process with the caller's bearer token, so auth, scopes and row-level security are the REST API's.
 
 const (
 	mcpRatePerMinute = 240     // JSON-RPC messages per token per minute

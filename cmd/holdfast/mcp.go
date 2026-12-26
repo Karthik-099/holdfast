@@ -58,7 +58,6 @@ func cmdGuard(ctx context.Context, args []string) (int, error) {
 	blockSecrets := fs.Bool("block-secrets", false, "refuse tool calls whose arguments carry a credential and withhold tool output that carries one")
 	var allowHosts multiFlag
 	fs.Var(&allowHosts, "allow-host", "run every tool call through the approval firewall; hosts (and subdomains) calls may send data to (repeatable)")
-	// remote MCP gateway
 	remote := fs.String("remote", "", "guard a remote MCP server at this URL (Streamable HTTP) instead of a local command")
 	legacy := fs.Bool("legacy-sse", false, "with --remote: the server speaks the 2024-11-05 HTTP+SSE transport (the URL is its SSE endpoint)")
 	listen := fs.String("listen", "127.0.0.1:8787", "with --remote: address the gateway listens on")

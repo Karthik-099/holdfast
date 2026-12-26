@@ -17,10 +17,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/netguard"
 )
 
-// Caller sends one request to the control-plane REST API as the MCP client's principal and returns the status
-// and body. The stdio server calls over HTTP with an API token (HTTPCaller); the control plane's own /mcp
-// dispatches in process to its REST handlers with the caller's bearer token, so roles, scopes, team scope and
-// row-level security apply exactly as they do to the REST API.
+// Caller sends one request to the control-plane REST API as the MCP client's principal, so roles, scopes,
+// team scope and row-level security apply exactly as they do to the REST API.
 type Caller func(ctx context.Context, method, path string, body any) (int, []byte, error)
 
 // HTTPCaller calls the control plane at base with token.

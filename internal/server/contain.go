@@ -15,11 +15,8 @@ import (
 	"github.com/Karthik-099/holdfast/internal/runnerapi"
 )
 
-// Containment stops a production agent found by discovery: scale its Kubernetes workload to zero or isolate it
-// with a deny-all NetworkPolicy, or deactivate its AWS access keys. Two actions revoke credentials it may already
-// hold (revoke.go): revoke_sessions (AWS role sessions) and rotate_sa_token (Kubernetes ServiceAccount tokens). The cluster's runner does it with its own
-// identity (an integration task), records the previous state and signs the result. Guards treat a contained
-// agent as deny-all. Restoring is four-eyes.
+// Containment stops a discovered production agent: scale to zero, deny-all NetworkPolicy, or deactivate or revoke its
+// credentials (revoke.go). The runner acts with its own identity and signs the result; restoring is four-eyes.
 
 type Containment struct {
 	ID                 string            `db:"id" json:"id"`

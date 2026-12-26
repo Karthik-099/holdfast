@@ -11,12 +11,18 @@ import { handleIdentity } from './identity'
 import { handleGovernance } from './governance'
 import { handleFixLoop } from './fixloop'
 import { handleAssurance } from './assurance'
+import { handleCoverage } from './coverage'
 import { handleFeatures } from './features'
 import { agentExposure } from './exposure'
 import { handleDrift } from './drift'
 import { handleExports } from './exports'
 import { withConditions } from './conditions'
+import { withLowCode } from './lowcode'
+import { withCodingAgent } from './codingagent'
+import { withAuthz } from './authz'
+import { withIndustryPacks } from './industry'
 import { handlePaths } from './paths'
+import { handleEval } from './eval'
 import { ApiError, type Agent, type BlastRadius, type Grant, type Remediation, type Run, type Schedule, type Tripwire } from '../api'
 
 type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -25,7 +31,11 @@ type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-expli
 const shift = Date.now() - Date.parse(captured.captured_at)
 const iso = /"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))"/g
 const db: Db = JSON.parse(JSON.stringify(captured.responses).replace(iso, (_, t) => JSON.stringify(new Date(Date.parse(t) + shift).toISOString())))
+withLowCode(db)
+withCodingAgent(db)
 withConditions(db)
+withAuthz(db)
+withIndustryPacks(db)
 
 const now = () => new Date().toISOString()
 const uid = () => crypto.randomUUID()
@@ -213,6 +223,7 @@ export async function handle(method: string, full: string, body: Db = {}): Promi
   const [path, qs = ''] = full.split('?')
   const q = new URLSearchParams(qs)
   const seg = path.split('/').filter(Boolean)
+  if (seg[0] === 'eval') return handleEval(method, seg, q, body)
   if (seg[0] === 'connectors') return handleConnectors(method, seg, body)
   if (seg[0] === 'features') return handleFeatures(method, seg, body)
   if (seg[0] === 'canaries') return handleCanaries(method, seg, body, db)
@@ -236,6 +247,8 @@ export async function handle(method: string, full: string, body: Db = {}): Promi
   if (fl !== undefined) return fl
   const asr = handleAssurance(method, path)
   if (asr !== undefined) return asr
+  const cov = handleCoverage(method, path, q, db)
+  if (cov !== undefined) return cov
   if (method === 'GET') {
     if (['/runs', '/intel', '/targets'].includes(path)) return filterList(path, q)
     if (path === '/findings') return findings(q)

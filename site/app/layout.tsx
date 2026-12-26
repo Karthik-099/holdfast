@@ -55,10 +55,7 @@ const ld = {
   ],
 }
 
-// Cloudflare Pages sends this policy (plus frame-ancestors) as a header from public/_headers; the <meta> copy keeps
-// it in force on hosts that cannot send headers. Next's static export inlines its
-// bootstrap scripts, hence 'unsafe-inline' for scripts; everything else (plugins, <base>, form targets, fetch/XHR
-// destinations, framing of other origins) is locked to this origin. Production only: the dev server needs eval.
+// CSP for hosts that cannot send public/_headers; 'unsafe-inline' is for Next's inlined bootstrap, and dev is skipped because it needs eval.
 const csp = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",

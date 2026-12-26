@@ -1,9 +1,7 @@
 # Run the compose stack behind a named Cloudflare Tunnel and Cloudflare Access, with no published ports.
-#
 #   docker compose -f deploy/compose/docker-compose.yml -f deploy/cloudflare/docker-compose.cloudflare.yml up --build
-#
-# Needs Docker Compose 2.24 or later (for !reset). Put the tunnel credentials JSON at
-# deploy/cloudflare/holdfast-tunnel.json (never commit it) and edit config.yml. See README.md in this directory.
+# Needs Docker Compose 2.24+ (!reset). Put the tunnel credentials at deploy/cloudflare/holdfast-tunnel.json (never
+# commit it) and edit config.yml. See README.md here.
 services:
   server:
     ports: !reset []                                   # nothing listens on the host: the tunnel is the only way in

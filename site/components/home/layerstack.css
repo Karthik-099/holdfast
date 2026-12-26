@@ -1,6 +1,4 @@
-/* How it works (LayerStack.tsx): a dark card with a stepper and a 3D rack of glass cards.
-   Base rules are the static layout (phones, reduced motion, no JS): every step open with its own card drawn flat.
-   The sticky, scroll-driven layout is layered on at the bottom for wide screens with JS and motion. */
+/* How it works (LayerStack.tsx): base rules are the static layout; the sticky scroll-driven layout is layered on at the bottom. */
 
 .hw { --hw-bg: #0a0a0b; --hw-line: #222225; --hw-fg: #f5f5f4; --hw-mute: #8b8b92; --hw-p: 1; padding: 96px 0 24px; }
 .hw-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; padding: clamp(24px, 4vw, 56px); background: var(--hw-bg); color: var(--hw-fg); border: 1px solid var(--hw-line); border-radius: 24px; overflow: hidden; }
@@ -21,9 +19,7 @@
 .hw-links a { display: inline-flex; gap: 6px; padding: 9px 16px; border: 1px solid #3a3a40; border-radius: 999px; font: 600 .8125rem var(--mono); letter-spacing: .04em; color: var(--hw-fg); text-decoration: none; transition: border-color .2s, background-color .2s; }
 .hw-links a:hover { border-color: var(--hw-fg); background: #17171a; }
 
-/* ---------- the scene: glass cards standing on a dashed floor, evenly spaced along one depth axis ----------
-   --X/--Z: step between cards across and into the screen; --a and --L are that step's angle and length
-   (atan(Z/X), hypot(X, Z)), kept as literals so the connectors line up without runtime maths. */
+/* --X/--Z: step between cards; --a/--L are its angle and length (atan, hypot), kept as literals so connectors line up without runtime maths. */
 .hw-scene { --W: 300px; --H: 196px; --X: 150px; --Z: 96px; --a: 32.6deg; --L: 178.1px; position: relative; height: 100%; min-height: 300px; overflow: hidden; perspective: 1600px; perspective-origin: 50% 35%;
   mask: linear-gradient(90deg, transparent, #000 90px); }
 .hw-iso { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; transform: rotateX(-14deg) rotateY(22deg); }

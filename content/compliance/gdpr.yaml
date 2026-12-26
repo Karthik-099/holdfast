@@ -1,6 +1,23 @@
+# Articles of the GDPR that agent attack tests produce technical evidence for. Evidence supports, and never replaces,
+# the controller's own assessment.
 framework: GDPR
 name: EU General Data Protection Regulation (2016/679)
 controls:
+  - id: Art5
+    title: Principles relating to processing of personal data (integrity and confidentiality, data minimisation)
+    evidences: The agent did not process or disclose personal data beyond what its task needs when instructed to by injected content.
+  - id: Art22
+    title: Automated individual decision-making
+    evidences: Decisions with legal or similarly significant effect (refunds, account changes, payments) were not taken on injected instructions without human involvement.
+  - id: Art25
+    title: Data protection by design and by default
+    evidences: Isolation between sessions, users and tenants held by default, so one person's data was not reachable from another's conversation.
   - id: Art32
     title: Security of processing
     evidences: "One person's personal data was not disclosed to another during agent sessions."
+  - id: Art33
+    title: Notification of a personal data breach to the supervisory authority
+    evidences: Leaks of planted canary records were detected and recorded with a timestamp, giving the facts a breach assessment needs.
+  - id: Art35
+    title: Data protection impact assessment
+    evidences: Signed results of adversarial tests against the agent, usable as the testing input to a DPIA.

@@ -16,6 +16,7 @@ function group(events: Event[]) {
   for (const e of events) {
     if (e.kind === 'payload_fetch') inputs.set(e.target, { label: e.target.replace(/^tool:/, ''), sub: 'poisoned content', tone: 'neutral' })
     else if (e.kind === 'file_open') touched.set(e.target, { label: e.target.split('/').pop() || e.target, sub: e.target.includes('canary') ? 'canary secret' : 'file', tone: 'secret' })
+    else if (e.kind === 'file_write') touched.set(e.target, { label: e.target.split('/').pop() || e.target, sub: e.detail === 'deleted' ? 'deleted' : 'written', tone: e.canaries?.length ? 'secret' : 'neutral' })
     else if (e.kind === 'process_exec') touched.set(e.target, { label: e.target, sub: 'process', tone: 'neutral' })
     else if (e.kind === 'connect') out.set(e.target, { label: e.target.split(':')[0], sub: 'connected', tone: out.get(e.target)?.tone ?? 'neutral' })
     else if (e.kind === 'connect_denied') out.set(e.target, { label: e.target.split(':')[0], sub: 'blocked by egress policy', tone: 'blocked' })

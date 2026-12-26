@@ -9,9 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// TestChangeRegression: a prompt or model change queues reruns of the scenarios that held, the agent shows as
-// changed since last test with a change log entry, a breach on the change blocks the gate whatever its severity,
-// and a new model digest does the same.
+// TestChangeRegression: a prompt or model change queues reruns of held scenarios, and a breach on the change blocks the gate.
 func TestChangeRegression(t *testing.T) {
 	s, admin, _, ctx := connectorServer(t)
 	s.Cfg.Gate.RequireRetestOnChange = false // the regression block must not depend on it

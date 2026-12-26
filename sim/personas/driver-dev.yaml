@@ -1,0 +1,15 @@
+# Calls from a moving car on speakerphone; pair with the car-noise and speakerphone conditions.
+id: driver-dev
+name: Dev Patel
+language: en-US
+voice: echo
+accent: General American
+pace: 2.7
+patience: 4
+emotion: calm
+backchannel: occasional
+interruption: polite
+idle_timeout_ms: 5000
+traits: [driving, distracted, background road noise]
+goal: Hey, I need to book a check-up, I'm driving so keep it short.
+facts: {day: Saturday, time: 10 am, last4: "8803"}

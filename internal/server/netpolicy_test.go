@@ -107,7 +107,6 @@ func TestNetworkControl(t *testing.T) {
 		t.Fatal("profile policy not active")
 	}
 
-	// limits
 	admin.must("PUT", "/api/v1/agents/"+staging.ID+"/limits", map[string]any{"max_rps": 2.5, "max_concurrent": 1, "max_tokens": 50000}, nil)
 	if code := admin.do("PUT", "/api/v1/agents/"+staging.ID+"/limits", map[string]any{"max_rps": -1}, nil); code != http.StatusBadRequest {
 		t.Fatalf("negative cap accepted: %d", code)

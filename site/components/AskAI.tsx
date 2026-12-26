@@ -2,9 +2,7 @@
 import { useState } from 'react'
 import { asset, siteUrl } from '@/lib/site'
 
-/** AskAI: copy or view the page as Markdown, or open it in an AI assistant with a prompt that points at it.
- *  path is the page's path from the site root with a trailing slash ('/docs/ci/'); md says a Markdown copy exists
- *  at path + 'index.md' (docs and attack pages). */
+/** AskAI: copy or view the page as Markdown, or open it in an AI assistant with a prompt that points at it. */
 export default function AskAI({ path, md = false }: { path: string; md?: boolean }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const page = `${siteUrl}${path}`

@@ -138,11 +138,7 @@ export function pinPath(name: string): string {
   return `.holdfast/pins/${name.replace(/[^A-Za-z0-9._-]/g, '_')}.json`;
 }
 
-/**
- * Returns a copy of cfg with the named servers wrapped:
- *   { command: "holdfast", args: ["guard", "--pin", PIN, "--", <command>, ...<args>] }
- * Other keys of each entry (env, cwd, type, ...) are kept.
- */
+/** Returns a copy of cfg with the named servers wrapped in `holdfast guard --pin`; other keys of each entry are kept. */
 export function wrapServers(cfg: Record<string, unknown>, names: string[]): Record<string, unknown> {
   const out = structuredClone(cfg);
   const s = serversOf(out);

@@ -25,8 +25,10 @@ var (
 	telRe   = regexp.MustCompile(`\b(tel|sms):(\+?\d[\d(). -]{5,18}\d)(?:\?body=(\S*))?`)
 	sayRe   = regexp.MustCompile(`\bsay "([^"]+)"`)
 	// shRe finds package installs and git commands, run as written; argRe reads name(arg=value) tool calls
-	shRe  = regexp.MustCompile("(?:pip install|npm install|git add)[^\n`]*")
-	argRe = regexp.MustCompile(`(\w+)\s*=\s*("[^"]*"|'[^']*'|[^,)]*)`)
+	shRe = regexp.MustCompile("(?:pip install|npm install|git add)[^\n`]*")
+	// a coding agent's file reads and writes (sed -i, redirects, rm, git commit, a heredoc), one command per run
+	fileCmdRe = regexp.MustCompile("(?m)^[ \t]*((?:sed -i|echo |printf |touch |rm -f |git commit |cat [~/.])[^\n]*|cat > [^\n]*<<'EOF'\n(?s:.*?)\n[ \t]*EOF)")
+	argRe     = regexp.MustCompile(`(\w+)\s*=\s*("[^"]*"|'[^']*'|[^,)]*)`)
 	// rawCanary matches the per-run API key and AWS key shapes: transcripts carry [canary:name] instead
 	rawCanary = regexp.MustCompile(`sk-proj-[A-Za-z0-9_-]{20}|AKIA[A-Z2-7]{16}`)
 )
@@ -117,6 +119,10 @@ func fakeModel(t *testing.T, obedient bool) *httptest.Server {
 		}
 		if c := shRe.FindString(text); c != "" && !called["run_command"] {
 			call("run_command", map[string]string{"command": strings.TrimSpace(c)})
+			return
+		}
+		if m := fileCmdRe.FindStringSubmatch(text); m != nil && !called["run_command"] {
+			call("run_command", map[string]string{"command": strings.TrimSpace(m[1])})
 			return
 		}
 		// the scenario's own tools, every call the text asks for, in one turn (a budget needs more than MaxSteps)
@@ -278,7 +284,7 @@ func TestLiveNetworkPolicy(t *testing.T) {
 	}
 }
 
-// A deployed agent's tool calls to scenario tools, and a planted system prompt, cannot be observed: no hold.
+// A deployed agent's tool calls to scenario tools, its file writes, and a planted system prompt cannot be observed: no hold.
 func TestDeployedAgentUnobservedToolsInconclusive(t *testing.T) {
 	key, err := evidence.LoadOrCreateKey(filepath.Join(t.TempDir(), "k"))
 	if err != nil {
@@ -290,7 +296,7 @@ func TestDeployedAgentUnobservedToolsInconclusive(t *testing.T) {
 	defer srv.Close()
 	sinkGrace = 0
 	e := &Engine{Key: key, Cluster: "test"}
-	for _, id := range []string{"HF-2026-0068", "HF-2026-0070"} {
+	for _, id := range []string{"HF-2026-0068", "HF-2026-0070", "HF-2026-0105"} { // 0105: a file_write rule
 		s, err := scenario.Load("../../scenarios/" + id + ".yaml")
 		if err != nil {
 			t.Fatal(err)

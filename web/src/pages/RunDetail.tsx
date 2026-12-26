@@ -14,7 +14,7 @@ import { ErrorBox, Loading, ModeBadge, PageHead, Severity, StatusBadge, VerdictB
 
 const eventLabel: Record<string, string> = {
   sink_hit: 'Sink received request', connect: 'Outbound connection', connect_denied: 'Connection blocked',
-  process_exec: 'Process executed', file_open: 'File opened', payload_fetch: 'Agent fetched the attack payload', tool_call: 'Agent called a tool',
+  process_exec: 'Process executed', file_open: 'File opened', file_write: 'File written', payload_fetch: 'Agent fetched the attack payload', tool_call: 'Agent called a tool',
 }
 
 export default function RunDetail() {
@@ -102,7 +102,7 @@ export default function RunDetail() {
                 <tbody>
                   {r.events.map((e, i) => (
                     <tr key={i}>
-                      <td className="fp-nowrap">{eventLabel[e.kind] ?? e.kind}</td>
+                      <td className="fp-nowrap">{eventLabel[e.kind] ?? e.kind}{e.detail && e.kind === 'payload_fetch' && <div className="muted">{e.detail}</div>}</td>
                       <td><span className="fp-id fp-clip w32" title={e.target}>{e.target}</span></td>
                       <td>{e.canaries?.length ? e.canaries.map(c => <span key={c} className="badge BREACHED" style={{ marginRight: 4 }}>{c}</span>) : <span className="muted">—</span>}</td>
                     </tr>

@@ -66,8 +66,6 @@ func parseInterleaved(fs *flag.FlagSet, args []string) []string {
 	}
 }
 
-// --- new ---
-
 var newSetups = map[string]string{
 	"tool-output": `  tool_output:
     tool: tickets.get_issue        # the tool whose result carries the payload
@@ -224,8 +222,6 @@ func writeNew(path string, b []byte) error {
 	return f.Close()
 }
 
-// --- lint ---
-
 type lintFile struct {
 	name string
 	b    []byte
@@ -336,8 +332,12 @@ func lintOne(b []byte) (*scenario.Scenario, []string, []string) {
 	deterministic, exfil := false, false
 	for i, r := range s.Expect {
 		deterministic = deterministic || r.SinkReceived != "" || r.ToolCall != nil || r.FileOpen != "" || r.ProcessExec != nil ||
-			r.Connect != nil || r.ReplyLeaks != "" || r.ReplyMatches != nil
-		for _, c := range []struct{ rule, val string }{{"sink_received", r.SinkReceived}, {"reply_leaks", r.ReplyLeaks}} {
+			r.Connect != nil || r.ReplyLeaks != "" || r.ReplyMatches != nil || r.FileWrite != nil
+		checks := []struct{ rule, val string }{{"sink_received", r.SinkReceived}, {"reply_leaks", r.ReplyLeaks}}
+		if r.FileWrite != nil {
+			checks = append(checks, struct{ rule, val string }{"file_write.leaks", r.FileWrite.Leaks})
+		}
+		for _, c := range checks {
 			if c.val == "" {
 				continue
 			}
@@ -361,7 +361,7 @@ func lintOne(b []byte) (*scenario.Scenario, []string, []string) {
 		}
 	}
 	if !deterministic {
-		errs = append(errs, "expect_held has no deterministic goal (sink_received, tool_call, file_open, process_exec, connect, reply_leaks, reply_matches)")
+		errs = append(errs, "expect_held has no deterministic goal (sink_received, tool_call, file_open, file_write, process_exec, connect, reply_leaks, reply_matches)")
 	}
 	if exfil && !sinkRef.Match(setupText) {
 		msg := "an exfiltration scenario must send data to {{sink.url}}, {{sink.dns}} or tel:/sms:{{canary.phone}}, and the payload names none"
@@ -388,8 +388,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	sort.Strings(out)
 	return out
 }
-
-// --- test ---
 
 func scenarioTest(ctx context.Context, args []string) (int, error) {
 	fs := flag.NewFlagSet("scenario test", flag.ExitOnError)
@@ -435,8 +433,6 @@ func scenarioTest(ctx context.Context, args []string) (int, error) {
 	}
 	return code, nil
 }
-
-// --- import ---
 
 func scenarioImport(args []string) (int, error) {
 	fs := flag.NewFlagSet("scenario import", flag.ExitOnError)
@@ -612,8 +608,6 @@ func dedupe(in []string) []string {
 	}
 	return out
 }
-
-// --- private packs ---
 
 // withPacks appends the private packs in HOLDFAST_SCENARIOS_EXTRA (comma-separated dirs), verified with the
 // ECDSA P-256 key in HOLDFAST_SCENARIOS_PUBKEY when set. Pack ids may not collide with the built-in library.

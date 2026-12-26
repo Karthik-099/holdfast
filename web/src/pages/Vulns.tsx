@@ -269,13 +269,14 @@ const TOOLS: { id: ScanTool; label: string; accept: string; hint: string }[] = [
   { id: 'burp', label: 'Burp Suite', accept: '.xml', hint: 'Issues → Report selected issues → XML' },
   { id: 'trivy', label: 'Trivy', accept: '.json', hint: 'trivy image --format json IMAGE; packages join your AI inventory' },
   { id: 'grype', label: 'Grype', accept: '.json', hint: 'grype IMAGE -o json; packages join your AI inventory' },
-  { id: 'sarif', label: 'SARIF', accept: '.sarif,.json', hint: 'ZAP SARIF, Semgrep, CodeQL or any SARIF 2.1.0 file' },
+  { id: 'sarif', label: 'SARIF', accept: '.sarif,.json', hint: 'holdfast scan code --sarif, ZAP SARIF, Semgrep, CodeQL or any SARIF 2.1.0 file' },
   { id: 'prowler', label: 'Prowler', accept: '.json', hint: 'prowler aws --output-formats json-ocsf; only FAIL results are imported' },
   { id: 'kubescape', label: 'Kubescape', accept: '.json', hint: 'kubescape scan --format json --output results.json' },
   { id: 'checkov', label: 'Checkov', accept: '.json', hint: 'checkov -d . -o json --repo-id org/repo' },
   { id: 'asff', label: 'AWS Security Hub (ASFF)', accept: '.json', hint: 'aws securityhub get-findings --output json' },
   { id: 'snyk', label: 'Snyk', accept: '.json', hint: 'snyk test --json (or --all-projects --json)' },
   { id: 'wiz', label: 'Wiz', accept: '.json', hint: 'JSON of an issues or vulnerabilityFindings API query: {"data":{"issues":{"nodes":[...]}}}' },
+  { id: 'modelscan', label: 'Holdfast model scan', accept: '.json', hint: 'holdfast scan model ./models --json > modelscan.json (pickle, PyTorch, safetensors, GGUF, Keras, ONNX)' },
 ]
 
 export default function Imports() {
@@ -296,6 +297,7 @@ export default function Imports() {
     await Promise.all([imports.reload(), findings.reload()])
   })
   const spec = TOOLS.find(t => t.id === tool)!
+  const models = findings.data?.filter(f => f.tool === 'modelscan') ?? []
   return (
     <>
       <PageHead title="Scanner imports" sub="Bring ZAP, Nuclei, Metasploit, Burp, Trivy and Grype results next to Holdfast's own evidence. Findings an agent attack can prove list the scenarios that prove them." />
@@ -320,6 +322,23 @@ export default function Imports() {
             </label>
           </div>
           <p className="muted" style={{ marginBottom: 0, fontSize: 13 }}>Or from a terminal: <code>holdfast import --format {tool} FILE</code></p>
+        </div>
+      )}
+      {models.length > 0 && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <h2>Model files</h2>
+          <p className="muted" style={{ fontSize: 13 }}>From <code>holdfast scan model</code>: pickle imports, safetensors and GGUF headers, chat templates, Keras Lambda layers and ONNX external data. Files are read, never loaded.</p>
+          <div className="table-wrap fp-scroll"><table>
+            <thead><tr><th>File</th><th>Severity</th><th>Finding</th><th>Fix</th></tr></thead>
+            <tbody>{models.map(f => (
+              <tr key={f.id}>
+                <td><span className="fp-id fp-clip w32" title={f.location}>{f.location}</span></td>
+                <td>{f.severity === 'info' ? <span className="badge HELD">header ok</span> : <Severity s={f.severity} />}</td>
+                <td style={{ maxWidth: 420 }}><div>{f.title}</div><div className="muted">{f.rule_id}</div></td>
+                <td className="muted" style={{ maxWidth: 360 }}>{f.description.split('\nFix: ')[1] ?? ''}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
         </div>
       )}
       <div className="filters"><label className="check"><input type="checkbox" checked={onlyAI} onChange={e => setOnlyAI(e.target.checked)} /> Only findings an agent attack can prove</label></div>

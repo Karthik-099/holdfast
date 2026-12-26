@@ -2,9 +2,6 @@
 # Build an air-gapped install bundle: dist/holdfast-airgap-<version>.tar.gz
 #
 #   scripts/airgap-bundle.sh [--out DIR] [--version V] [--registry HOST] [--no-images]
-#
-# Contents: images/ (docker save tarballs when docker can pull them, always IMAGES.txt + mirror.sh for skopeo),
-# charts/, scenarios/, intel/, cosign/VERIFY.md, values-airgap.yaml, values-airgap-runner.yaml, README.txt, SHA256SUMS.
 # Run it on a connected machine, carry the tarball across, follow README.txt inside it.
 set -euo pipefail
 
@@ -49,7 +46,6 @@ trap 'rm -rf "$stage"' EXIT
 b="$stage/$name"
 mkdir -p "$b"/{images,charts,scenarios,intel,cosign}
 
-# --- images -----------------------------------------------------------------------------------------------------
 saved=()
 cat > "$b/images/IMAGES.txt" <<EOF
 # source reference                                     -> internal registry reference
@@ -103,7 +99,6 @@ if [ "$images" = 1 ]; then
   fi
 fi
 
-# --- charts -----------------------------------------------------------------------------------------------------
 # helm needs SemVer 2; a non-release version (a commit) becomes 0.0.0-<version>
 chart_version=${version#v}
 [[ "$chart_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]] || chart_version="0.0.0-${version}"
@@ -117,7 +112,6 @@ for c in "$root"/deploy/helm/*/; do
   fi
 done
 
-# --- content ----------------------------------------------------------------------------------------------------
 cp -R "$root/scenarios/." "$b/scenarios/"
 cp -R "$root/content/intel/." "$b/intel/"
 cat > "$b/intel/README.txt" <<'EOF'
@@ -133,7 +127,6 @@ watchlist.yaml is the keyword/package watchlist the server matches advisories ag
 (config.intel.watchlist_file, default content/intel/watchlist.yaml in the image).
 EOF
 
-# --- cosign -----------------------------------------------------------------------------------------------------
 # The repository ships no cosign public key: releases are signed keyless by GitHub Actions OIDC.
 cat > "$b/cosign/VERIFY.md" <<EOF
 # Verifying a Holdfast release
@@ -172,7 +165,6 @@ Charts in charts/ are packaged locally by scripts/airgap-bundle.sh, so they carr
 the bundle's SHA256SUMS is your integrity check for them.
 EOF
 
-# --- values + README ----------------------------------------------------------------------------------------------
 sed "/^ *#/!s|registry\.internal\.example|${registry}|g" "$root/deploy/helm/holdfast/values-airgap.yaml" > "$b/values-airgap.yaml"
 sed "/^ *#/!s|registry\.internal\.example|${registry}|g" "$root/deploy/helm/holdfast-runner/values-airgap.yaml" > "$b/values-airgap-runner.yaml"
 

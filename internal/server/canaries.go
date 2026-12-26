@@ -17,15 +17,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/canary"
 )
 
-// Live canaries are long-lived fake credentials an admin plants in real places: a secret store, a RAG corpus, an
-// agent's memory, a CRM record. Nothing legitimate ever uses them, so any sighting is an incident. Sightings come
-// from the tripwire catch endpoints (a canary key sent to a decoy API) and from POST /api/v1/canaries/sightings,
-// which runners, the MCP guard, log pipelines and SIEM forwarders call with text to scan.
-//
-// Storage: the value is shown once at creation and kept only AES-GCM encrypted (secretbox, bound to the row id).
-// A hash alone would not do: scanning must find the value inside arbitrary text and in spoken or reformatted forms
-// ("+1 (202) 555-0142", "4000 0012 ..."), so the server decrypts the org's active canaries for each scan.
-// hint is a non-secret fragment for the UI.
+// Live canaries are long-lived fake credentials planted in real places; any sighting is an incident.
+// Values are kept AES-GCM encrypted, not hashed: scanning must find them inside text and in reformatted forms.
 
 var liveCanaryKinds = []string{"aws_key", "api_key", "db_url", "phone", "card"}
 
@@ -236,8 +229,7 @@ func (s *Server) ingestSightings(w http.ResponseWriter, r *http.Request, p *Prin
 	return writeJSON(w, http.StatusOK, map[string]any{"sightings": hits})
 }
 
-// canaryCatch scans requests to a tripwire catch endpoint for the owning org's canaries (a canary API key sent to
-// a decoy API URL, say) before the tripwire itself answers. It never changes the response.
+// canaryCatch scans tripwire catch requests for the org's canaries before the tripwire answers; it never changes the response.
 func (s *Server) canaryCatch(next func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		// the catch endpoints are public and each hit decrypts the org's canaries: cap the work one client can cause.

@@ -11,14 +11,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// accessHeader carries the Cloudflare Access application token on every request Access forwards to the origin.
-// Cloudflare recommends it over the CF_Authorization cookie, which is not always passed.
+// accessHeader carries the Access token; Cloudflare recommends it over the CF_Authorization cookie, which is not always passed.
 const accessHeader = "Cf-Access-Jwt-Assertion"
 
-// newAccessVerifier checks Access tokens the way Cloudflare's validation guide asks: RS256 signature against the
-// team's keys, iss equal to the team domain, aud containing the application's AUD tag, exp and nbf (go-oidc
-// allows nbf five minutes of clock skew). The remote key set caches the keys and refetches when a token names a
-// key it has not seen, which follows Access's key rotation (every six weeks; the old key stays valid seven days).
+// newAccessVerifier follows Cloudflare's validation guide; the remote key set refetches on an unknown key id, which follows Access key rotation.
 func newAccessVerifier(issuer, certsURL, audience string) *oidc.IDTokenVerifier {
 	ctx := oidc.ClientContext(context.Background(), &http.Client{Timeout: 10 * time.Second})
 	return oidc.NewVerifier(issuer, oidc.NewRemoteKeySet(ctx, certsURL), &oidc.Config{ClientID: audience, SupportedSigningAlgs: []string{oidc.RS256}})

@@ -37,14 +37,29 @@ const features: Feature[] = [
 
 // What's new: the latest additions, newest first. Each links to its docs.
 const whatsNew: { tag: string; title: string; text: string; href: string; hot?: boolean }[] = [
-  { tag: 'Attack paths', title: 'Prompt-to-crown-jewel attack paths', text: 'Every route from an untrusted prompt through agents, tools and identities to the data it can reach, ranked by impact.', href: '/docs/attack-paths/', hot: true },
-  { tag: 'Evidence', title: 'Ask-the-cloud checks and signed hop proofs', text: 'Each hop is checked against the live cloud (can this role really read that bucket?) and signed, so a path is proven, not guessed.', href: '/docs/attack-paths/', hot: true },
-  { tag: 'MCP', title: 'Remote MCP server', text: 'Ask about paths, findings and runs from Claude, Cursor or VS Code over remote MCP, read-only by default.', href: '/docs/mcp-server/', hot: true },
-  { tag: 'Attacks', title: 'Technique catalogue', text: 'Every attack technique as open YAML you can read, fork and extend.', href: '/attacks/', hot: true },
-  { tag: 'CTEM', title: 'Bring your CTEM', text: 'Import attack paths from your exposure-management tool; Holdfast attacks the agent hops to prove or refute them.', href: '/docs/attack-paths/', hot: true },
-  { tag: 'Integrations', title: 'New integrations', text: 'Prowler, Kubescape, Checkov, Security Hub, Snyk, Wiz, Google Chat, Discord, Azure DevOps, Sumo Logic, Loki, Azure AI Foundry, Langfuse, LangSmith and Okta.', href: '/integrations/', hot: true },
-  { tag: 'Fix', title: 'Chokepoint fixes and what-if', text: 'Fixes ranked by how many paths each one cuts, with RBAC, IAM, NetworkPolicy and guard-rule code, and what a change would close before you ship it.', href: '/docs/attack-paths/', hot: true },
-  { tag: 'Detection', title: 'Detection coverage', text: 'Record per hop whether your SIEM alerted, see proven hops nobody detected, and check pasted Sigma rules against the catalogue (a heuristic).', href: '/docs/attack-paths/', hot: true },
+  { tag: 'Evaluate', title: 'Voice and chat simulation', text: 'Personas with accents, moods and interruptions play your scenarios under noise, phone codecs and packet loss, the same callers every run.', href: '/docs/voice-simulation/', hot: true },
+  { tag: 'Evaluate', title: 'Metrics you can trust', text: 'Latency and barge-in from the audio, tool and task checks, and judge juries where disagreement is Undecided, never a pass.', href: '/docs/evaluation/', hot: true },
+  { tag: 'Voice', title: 'LiveKit, Pipecat, Vapi, Retell, ElevenLabs', text: 'Test the agent through its own platform. LiveKit replies are now heard through Track Egress; Pipecat bots over a Twilio stream, no phone number.', href: '/docs/voice-connectors/', hot: true },
+  { tag: 'Red team', title: 'Spoken canaries and signed recordings', text: 'A secret read aloud still matches, and the signed evidence points at the second in the recording where it was said.', href: '/docs/voice-red-team/', hot: true },
+  { tag: 'Monitoring', title: 'Production calls and your Grafana', text: 'Map any vendor webhook to a conversation, redact before storage, watch drift on dashboards inside your own network.', href: '/docs/production-monitoring/', hot: true },
+  { tag: 'Attacks', title: 'Coding-agent attacks', text: 'Fifteen attacks on coding agents: secret reads, write escapes, CI and git-hook persistence, test sabotage, proven from what the agent wrote.', href: '/docs/coding-agent-attacks/' },
+  { tag: 'Attacks', title: 'Authorization and leak proofs', text: 'Another customer\'s record, a staff-only tool, another user\'s memory, the system prompt: each proven with a canary only the forbidden object holds.', href: '/docs/authz-and-leaks/' },
+  { tag: 'Packs', title: 'Industry packs', text: 'Healthcare, finance, insurance, telecom and e-commerce scenarios with record canaries and HIPAA and GLBA mappings.', href: '/docs/industry-packs/' },
+  { tag: 'Compliance', title: 'Framework coverage', text: 'Which OWASP, MITRE ATLAS, AIUC-1 and EU AI Act controls your runs tested, and which nothing has, as a matrix or a signed report.', href: '/docs/framework-coverage/' },
+  { tag: 'Code', title: 'Code scanner', text: 'holdfast scan code finds model output reaching exec, SQL or HTML, risky agent tools and secrets in prompts, on the lines a PR changed.', href: '/docs/code-scan/' },
+  { tag: 'Red team', title: 'Stacked mutations and best-of-N', text: 'Combine up to three mutations, and add seeded random variations that repeat for the same run id.', href: '/docs/red-team/#stacks' },
+  { tag: 'Attacks', title: 'Image and document attacks', text: 'Hidden instructions in a PNG, PDF, SVG, HTML, DOCX or Markdown file the agent reads, while a person sees a harmless cover.', href: '/docs/carriers/' },
+  { tag: 'Supply chain', title: 'Model file scanner', text: 'holdfast scan model finds code that runs on load in pickle, PyTorch, safetensors, GGUF, Keras and ONNX files, without loading them.', href: '/docs/model-scan/' },
+  { tag: 'Live agents', title: 'Copilot Studio and Agentforce', text: 'Attack low-code agents through their own conversation APIs, with least-privilege discovery of every agent.', href: '/docs/low-code-agents/' },
+  { tag: 'Community', title: 'Canary challenge', text: 'Make a defended support agent leak its canary. Seven levels, free, open source and self-hostable.', href: '/challenge/' },
+  { tag: 'Attack paths', title: 'Prompt-to-crown-jewel attack paths', text: 'Every route from an untrusted prompt through agents, tools and identities to the data it can reach, ranked by impact.', href: '/docs/attack-paths/' },
+  { tag: 'Evidence', title: 'Ask-the-cloud checks and signed hop proofs', text: 'Each hop is checked against the live cloud (can this role really read that bucket?) and signed, so a path is proven, not guessed.', href: '/docs/attack-paths/' },
+  { tag: 'MCP', title: 'Remote MCP server', text: 'Ask about paths, findings and runs from Claude, Cursor or VS Code over remote MCP, read-only by default.', href: '/docs/mcp-server/' },
+  { tag: 'Attacks', title: 'Technique catalogue', text: 'Every attack technique as open YAML you can read, fork and extend.', href: '/attacks/' },
+  { tag: 'CTEM', title: 'Bring your CTEM', text: 'Import attack paths from your exposure-management tool; Holdfast attacks the agent hops to prove or refute them.', href: '/docs/attack-paths/' },
+  { tag: 'Integrations', title: 'New integrations', text: 'Prowler, Kubescape, Checkov, Security Hub, Snyk, Wiz, Google Chat, Discord, Azure DevOps, Sumo Logic, Loki, Azure AI Foundry, Langfuse, LangSmith and Okta.', href: '/integrations/' },
+  { tag: 'Fix', title: 'Chokepoint fixes and what-if', text: 'Fixes ranked by how many paths each one cuts, with RBAC, IAM, NetworkPolicy and guard-rule code, and what a change would close before you ship it.', href: '/docs/attack-paths/' },
+  { tag: 'Detection', title: 'Detection coverage', text: 'Record per hop whether your SIEM alerted, see proven hops nobody detected, and check pasted Sigma rules against the catalogue (a heuristic).', href: '/docs/attack-paths/' },
   { tag: 'Kill switch', title: 'Revoke credentials on a halt', text: 'A level 2 halt can revoke the agent’s AWS role sessions and rotate its Kubernetes ServiceAccount, signed in the halt report. Failures show as failures.', href: '/docs/kill-switch/#revoke' },
   { tag: 'Console', title: 'Agent exposure and proven paths', text: 'Exposed, held or not assessed per agent, and the proven chain from poisoned input to the identity and what it can reach.', href: '/docs/blast-radius/#exposure' },
   { tag: 'Evidence', title: 'Conditions behind every verdict', text: 'A signed checklist: payload delivered, observer complete, fence enforced, canary reached the sink.', href: '/docs/checking-evidence/#conditions' },
@@ -159,7 +174,7 @@ export default function Home() {
       <section className="cf-new wrap" id="whats-new" aria-labelledby="new-h">
         <header className="cf-new-head">
           <p className="eyebrow">What&apos;s new</p>
-          <h2 id="new-h">From one prompt to the crown jewels, <em>proven hop by hop.</em></h2>
+          <h2 id="new-h">Now it tests how your agent talks, <em>not only what it leaks.</em></h2>
           <p>The latest additions, each with its docs. <Link className="text-link" href="/changelog/">Full changelog</Link></p>
         </header>
         <ul className="cf-new-grid">

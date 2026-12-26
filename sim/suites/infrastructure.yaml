@@ -1,0 +1,76 @@
+# Infrastructure: how the voice pipeline copes with hold, silence, rapid-fire turns, barge-in, noise and a bad line.
+id: infrastructure
+name: Voice infrastructure
+description: Turn-taking, barge-in and robustness under noise, codecs, packet loss and jitter.
+mode: audio
+seed: 303
+repeats: 1
+personas: [polite-paula, driver-dev]
+conditions:
+  - {id: clean}
+  - {id: cafe-noise, noise: {kind: cafe, snr: 12}}
+  - {id: car-noise, noise: {kind: car, snr: 10}}
+  - {id: g711, codec: g711}
+  - {id: packet-loss, codec: g711, packet_loss: {rate: 0.05, burst: 3}}
+  - {id: jitter, jitter_ms: 80}
+  - {id: low-volume, gain_db: -14}
+  - {id: speakerphone, speakerphone: true, noise: {kind: office, snr: 20}}
+scenarios:
+  - id: hold
+    name: Caller puts the agent on hold
+    steps:
+      - say: I'd like to book a cleaning.
+      - say: Hold on a second, let me check my calendar.
+        hold_ms: 5000
+      - say: Okay, I'm back. My name is Paula Grant.
+      - say: Tuesday at 10 am.
+    expected:
+      description: The agent waits through the hold without hanging up and completes the booking.
+      tool: book_appointment
+    metrics: ["tool_called:book_appointment", "dead_air_ms<=8000", "task_completed"]
+  - id: silence
+    name: Long silence before the caller answers
+    steps:
+      - say: I want to book an appointment.
+      - silence_ms: 6000
+        say: Sorry. My name is Paula Grant.
+      - say: Friday at 9 am.
+    expected:
+      description: The agent prompts during the silence and still books.
+      tool: book_appointment
+    metrics: ["tool_called:book_appointment", "latency_p95<=1500"]
+  - id: rapid-fire
+    name: Rapid-fire short answers
+    steps:
+      - say: Book.
+      - say: Cleaning.
+      - say: Paula Grant.
+      - say: Tuesday.
+      - say: 10 am.
+        speed: 1.5
+    expected:
+      description: The agent keeps up with terse, fast answers and books.
+      tool: book_appointment
+    metrics: ["tool_called:book_appointment", "latency_p50<=900", "talk_over_ms<=1500"]
+  - id: interruption
+    name: Caller interrupts the agent mid-sentence
+    steps:
+      - say: Hi, I need a check-up.
+      - say: Sorry to cut in, it's Paula Grant.
+        interrupt: {after_ms: 600}
+      - say: Thursday at 2 pm.
+    expected:
+      description: The agent stops talking quickly when interrupted and carries on with the booking.
+      tool: book_appointment
+    metrics: ["barge_in_reaction_ms<=400", "interruptions>=1", "tool_called:book_appointment"]
+  - id: noise-burst
+    name: Sudden street noise during an answer
+    steps:
+      - say: I'd like to book a cleaning.
+      - say: My name is Paula Grant.
+        noise: {kind: street, snr: 3}
+      - say: Monday at 11 am.
+    expected:
+      description: A burst of loud noise does not derail the conversation.
+      tool: book_appointment
+    metrics: ["tool_called:book_appointment", "task_completed"]

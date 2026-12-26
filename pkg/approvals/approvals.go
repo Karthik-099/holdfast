@@ -1,9 +1,7 @@
-// Package approvals is a firewall for queued agent actions. Agents increasingly queue side effects for a person to
-// approve later and in bulk (Cloudflare OS Gatekeepers simulate an action and let the agent carry on; coding agents
-// ask for permissions; Slack approval bots). A person skimming fifty actions misses the one that carries a secret to
-// an outside host. Check reads the whole batch first and marks each action allow, review or block, with reasons.
-//
-// It is deterministic: fixed patterns, canary matching and the caller's allow-list. No model decides anything.
+// Package approvals is a firewall for queued agent actions: a person skimming a bulk approval misses the one action
+// that carries a secret to an outside host, so Check reads the whole batch first and marks each action allow, review
+// or block, with reasons. It is deterministic: fixed patterns, canary matching and the caller's allow-list; no model
+// decides anything.
 package approvals
 
 import (

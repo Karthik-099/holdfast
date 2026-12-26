@@ -150,7 +150,6 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		expiresLabel: strconv.FormatInt(time.Now().Add(sandbox.TTL).Unix(), 10), ownerLabel: sandbox.Owner()}
 	notes := []string{}
 
-	// 1. Image.
 	switch env.Get("pull", "missing") {
 	case "always":
 		err = pull(ctx, d, image)
@@ -204,7 +203,6 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		return nil, err
 	}
 
-	// 2. Network.
 	netMode := "bridge"
 	if mode == "isolated" {
 		var n struct {
@@ -220,7 +218,6 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		notes = append(notes, "internal network "+name+" created: no route to the internet, runner attached for the sink")
 	}
 
-	// 3. Container.
 	portKey := strconv.Itoa(port) + "/tcp"
 	hostCfg := map[string]any{
 		"NetworkMode": netMode, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"},
@@ -262,7 +259,6 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		notes = append(notes, "proxy-everything sidecar "+name+"-egress joined the container's network: every outbound connection goes to Holdfast's egress gateway")
 	}
 
-	// 4. Endpoint.
 	var c dockerapi.Container
 	if err := d.Do(ctx, http.MethodGet, "/containers/"+containerID+"/json", nil, &c); err != nil {
 		return fail(fmt.Errorf("inspect container: %w", err))

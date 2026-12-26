@@ -5,8 +5,18 @@ import { useEffect, useState } from 'react'
 import { Logo, useApi, useTheme } from './ui'
 import Tour from './components/Tour'
 import CommandPalette from './components/CommandPalette'
+import RowMenu from './components/RowMenu'
 import { useFeatures } from './components/Features'
 import Login from './pages/Login'
+import EvalOverview from './pages/eval/EvalOverview'
+import Simulations, { SuiteDetail } from './pages/eval/Simulations'
+import EvalRun from './pages/eval/EvalRun'
+import CallView from './pages/eval/CallView'
+import EvalCompare from './pages/eval/EvalCompare'
+import Production from './pages/eval/Production'
+import Metrics from './pages/eval/Metrics'
+import Improve from './pages/eval/Improve'
+import Benchmarks from './pages/eval/Benchmarks'
 import Overview from './pages/Overview'
 import Runs from './pages/Runs'
 import RunDetail from './pages/RunDetail'
@@ -102,6 +112,19 @@ export default function App() {
           <Route path="/teams/:id" element={<TeamDetailPage />} />
           <Route path="/orgs" element={<Orgs />} />
           <Route path="/policies" element={<Policies />} />
+          <Route path="/eval" element={<EvalOverview />} />
+          <Route path="/eval/simulations" element={<Simulations />} />
+          <Route path="/eval/simulations/:id" element={<SuiteDetail />} />
+          <Route path="/eval/personas" element={<Simulations tab="personas" />} />
+          <Route path="/eval/runs" element={<Navigate to="/eval/simulations" replace />} />
+          <Route path="/eval/calls" element={<Navigate to="/eval/production" replace />} />
+          <Route path="/eval/runs/:id" element={<EvalRun />} />
+          <Route path="/eval/calls/:id" element={<CallView />} />
+          <Route path="/eval/compare" element={<EvalCompare />} />
+          <Route path="/eval/production" element={<Production />} />
+          <Route path="/eval/metrics" element={<Metrics />} />
+          <Route path="/eval/improve" element={<Improve />} />
+          <Route path="/eval/benchmarks" element={<Benchmarks />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </div>
@@ -113,6 +136,16 @@ export default function App() {
 }
 
 const destinations = [
+  ['Simulations', '/eval/simulations', 'Evaluate: suites of scenarios x personas x conditions, run a suite'],
+  ['Personas', '/eval/personas', 'Evaluate: simulated callers with accent, pace, emotion and traits'],
+  ['Evaluation run', '/eval/runs', 'Evaluate: pass rate with confidence interval, pass@k, pass^k, flaky scenarios'],
+  ['Call', '/eval/calls', 'Evaluate: waveform, transcript, latency, barge-in and judge votes for one call'],
+  ['Compare evaluation runs', '/eval/compare', 'Evaluate: A/B metric deltas with p-values and scenario flips'],
+  ['Production monitor', '/eval/production', 'Evaluate: production calls, drift (PSI, KS) and alerts'],
+  ['Metrics and judges', '/eval/metrics', 'Evaluate: metric library and judge calibration (kappa)'],
+  ['Improve', '/eval/improve', 'Evaluate: proposed fixes with diffs, before/after runs and PR body'],
+  ['Benchmarks', '/eval/benchmarks', 'Evaluate: leaderboard of voice stacks on the same suite and seed'],
+  ['Evaluate overview', '/eval', 'Voice and chat agent quality: pass rate, latency, barge-in, drift'],
   ['Overview', '/', 'Dashboard and recent activity'],
   ['Get started', '/get-started', 'Connect an agent and run a first attack in three steps'],
   ['Executive summary', '/executive', 'Risk, top issues, deadlines and compliance coverage; download as PDF'],
@@ -153,13 +186,14 @@ const destinations = [
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
 function Topbar() {
-  const { me } = useAuth()
+  const { me, logout, can } = useAuth()
   const { theme, toggle } = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
   const [palette, setPalette] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const current = destinations.find(([, path]) => path === location.pathname || (path !== '/' && location.pathname.startsWith(path)))?.[0] ?? 'Holdfast'
+  const initials = me?.name?.split(/\s+/).map(s => s[0]).slice(0, 2).join('').toUpperCase() || 'HF'
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -175,12 +209,21 @@ function Topbar() {
   return <>
     <header className="topbar">
       <button className="mobile-menu" aria-label="Open navigation" aria-expanded={mobileNav} onClick={() => setMobileNav(!mobileNav)}><span /><span /><span /></button>
-      <div className="crumb"><span>Workspace</span><b>/</b><strong>{current}</strong></div>
+      <div className="crumb"><span>Workspace</span><b aria-hidden="true">/</b><strong>{current}</strong></div>
       <div className="topbar-actions">
-        <button className="command-trigger" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K"><span className="search-glyph">⌕</span><span>Search…</span><kbd>{isMac ? '⌘' : 'Ctrl'} K</kbd></button>
-        <button className="theme-toggle" onClick={toggle} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title="Toggle theme">{theme === 'dark' ? '☀' : '☾'}</button>
+        <button className="command-trigger" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K" aria-label="Search and jump to a page"><Glyph d="M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16z M21 21l-4.35-4.35" /><span>Search or jump to…</span><kbd>{isMac ? '⌘' : 'Ctrl'} K</kbd></button>
+        <button className="icon-btn theme-toggle" onClick={toggle} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title="Toggle theme">
+          <Glyph d={theme === 'dark' ? 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M12 1v2 M12 21v2 M4.22 4.22l1.42 1.42 M18.36 18.36l1.42 1.42 M1 12h2 M21 12h2 M4.22 19.78l1.42-1.42 M18.36 5.64l1.42-1.42' : 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'} />
+        </button>
         <span className="topbar-divider" />
-        <span className="user-chip"><span className="user-avatar">{me?.name?.split(/\s+/).map(s => s[0]).slice(0, 2).join('').toUpperCase() || 'HF'}</span><span className="user-short">{me?.name ?? 'Workspace'}</span></span>
+        <RowMenu label="Account menu" trigger={<span className="user-chip"><span className="user-avatar">{initials}</span><span className="user-short">{me?.name ?? 'Workspace'}</span><Glyph d="M6 9l6 6 6-6" size={14} /></span>}>
+          <div className="menu-head"><strong>{me?.name}</strong><span>{me?.email}</span><span className="badge">{me?.role}</span></div>
+          <hr />
+          {can('operator') && <button onClick={() => navigate('/settings')}>Settings</button>}
+          <button onClick={toggle}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button>
+          <hr />
+          <button className="danger-item" onClick={logout}>Sign out</button>
+        </RowMenu>
       </div>
     </header>
     {mobileNav && <button className="nav-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
@@ -188,8 +231,20 @@ function Topbar() {
   </>
 }
 
-type NavIconName = 'start' | 'executive' | 'findings' | 'overview' | 'assistant' | 'agents' | 'runs' | 'approvals' | 'monitoring' | 'scenarios' | 'paths' | 'exposure' | 'posture' | 'tripwires' | 'canaries' | 'intel' | 'inventory' | 'integrations' | 'clusters' | 'audit' | 'settings' | 'halt' | 'policy' | 'teams' | 'traces' | 'imports' | 'drafts' | 'orgs' | 'compare'
+function Glyph({ d, size = 16 }: { d: string; size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+}
+
+type NavIconName = 'evaluate' | 'sims' | 'persona' | 'wave' | 'drift' | 'judge' | 'improve' | 'bench' | 'start' | 'executive' | 'findings' | 'overview' | 'assistant' | 'agents' | 'runs' | 'approvals' | 'monitoring' | 'scenarios' | 'paths' | 'exposure' | 'posture' | 'tripwires' | 'canaries' | 'intel' | 'inventory' | 'integrations' | 'clusters' | 'audit' | 'settings' | 'halt' | 'policy' | 'teams' | 'traces' | 'imports' | 'drafts' | 'orgs' | 'compare'
 const navIconPaths: Record<NavIconName, string> = {
+  evaluate: 'M2 12h3l3-8 4 16 3-8h7',
+  sims: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z',
+  persona: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0',
+  wave: 'M3 12h2 M7 8v8 M11 5v14 M15 9v6 M19 11v2',
+  drift: 'M3 17l6-6 4 4 8-8 M15 7h6v6',
+  judge: 'M12 3v18 M5 7h14 M5 7l-3 7a4 4 0 0 0 6 0z M19 7l-3 7a4 4 0 0 0 6 0z',
+  improve: 'M12 20V4 M5 11l7-7 7 7',
+  bench: 'M6 20V10 M12 20V4 M18 20v-7',
   start: 'M5 12h14 M13 6l6 6-6 6',
   executive: 'M4 20V11 M10 20V5 M16 20v-7 M2 20h20',
   findings: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z M4 22v-7',
@@ -240,11 +295,14 @@ function Nav() {
       {import.meta.env.VITE_DEMO && <div className="demo-box"><strong>Live demo.</strong> Sample data for the fictional Acme Inc. Changes stay in this tab.<br /><a href="../"><span aria-hidden="true">←</span>&nbsp;Back to website</a></div>}
       <div className="nav-scroll">
         <div className="nav-group"><NavLink to="/" end><NavIcon name="overview" />Overview</NavLink><NavLink to="/get-started"><NavIcon name="start" />Get started</NavLink>{!off('assistant') && <NavLink to="/ask"><NavIcon name="assistant" />Ask Holdfast</NavLink>}</div>
+        <div className="nav-area">Prove</div>
         <div className="nav-group"><div className="section">Agents</div><NavLink to="/agents"><NavIcon name="agents" />Agents</NavLink><NavLink to="/agent-exposure"><NavIcon name="exposure" />Agent exposure</NavLink><NavLink to="/inventory"><NavIcon name="inventory" />Inventory</NavLink>{!off('fix.traces') && <NavLink to="/traces"><NavIcon name="traces" />Traces</NavLink>}</div>
         <div className="nav-group"><div className="section">Attack</div><NavLink to="/scenarios"><NavIcon name="scenarios" />Scenarios</NavLink>{!off('fix.generated_attacks') && <NavLink to="/scenario-drafts"><NavIcon name="drafts" />Scenario drafts</NavLink>}<NavLink to="/runs"><NavIcon name="runs" />Runs</NavLink><NavLink to="/attack-paths"><NavIcon name="paths" />Attack paths</NavLink><NavLink to="/approvals"><NavIcon name="approvals" />Approvals {pending > 0 && <span className="pill" aria-label={`${pending} pending`}>{pending}</span>}</NavLink><NavLink to="/schedules"><NavIcon name="monitoring" />Monitoring</NavLink></div>
         <div className="nav-group"><div className="section">Findings</div><NavLink to="/findings"><NavIcon name="findings" />Findings</NavLink>{!off('intel.vulns') && <NavLink to="/intel"><NavIcon name="intel" />Threat intel</NavLink>}{!off('intel.imports') && <NavLink to="/imports"><NavIcon name="imports" />Scanner imports</NavLink>}<NavLink to="/posture"><NavIcon name="posture" />Posture</NavLink><NavLink to="/mcp-drift"><NavIcon name="posture" />MCP drift</NavLink></div>
         <div className="nav-group"><div className="section">Fix</div><NavLink to="/killswitch"><NavIcon name="halt" />Kill switch</NavLink><NavLink to="/tripwires"><NavIcon name="tripwires" />Tripwires</NavLink><NavLink to="/canaries"><NavIcon name="canaries" />Canaries</NavLink></div>
         <div className="nav-group"><div className="section">Evidence</div><NavLink to="/executive"><NavIcon name="executive" />Executive summary</NavLink><NavLink to="/compare"><NavIcon name="compare" />Compare runs</NavLink><NavLink to="/audit"><NavIcon name="audit" />Audit log</NavLink></div>
+        <div className="nav-area">Evaluate</div>
+        <div className="nav-group"><NavLink to="/eval" end><NavIcon name="evaluate" />Overview</NavLink><NavLink to="/eval/simulations"><NavIcon name="sims" />Simulations</NavLink><NavLink to="/eval/personas"><NavIcon name="persona" />Personas</NavLink><NavLink to="/eval/production"><NavIcon name="wave" />Production</NavLink><NavLink to="/eval/compare"><NavIcon name="compare" />Compare</NavLink><NavLink to="/eval/metrics"><NavIcon name="judge" />Metrics and judges</NavLink><NavLink to="/eval/improve"><NavIcon name="improve" />Improve</NavLink><NavLink to="/eval/benchmarks"><NavIcon name="bench" />Benchmarks</NavLink></div>
         <div className="nav-group"><div className="section">Settings</div><NavLink to="/integrations"><NavIcon name="integrations" />Integrations</NavLink><NavLink to="/clusters"><NavIcon name="clusters" />Clusters</NavLink>{!off('governance.policy_as_code') && <NavLink to="/policies"><NavIcon name="policy" />Policies</NavLink>}{!off('identity.teams') && <NavLink to="/teams"><NavIcon name="teams" />Teams</NavLink>}{me?.superadmin && <NavLink to="/orgs"><NavIcon name="orgs" />Organisations</NavLink>}{can('operator') && <NavLink to="/settings"><NavIcon name="settings" />Settings</NavLink>}</div>
       </div>
       <div className="foot">

@@ -4,9 +4,7 @@ import { useEffect, useRef } from 'react'
 const WORD = 'HOLDFAST'
 const MAX_DOTS = 16000
 
-/** The footer wordmark: HOLDFAST sampled into a field of dots. Dots near the pointer are pushed away and spring
- *  back; a soft light sweeps across them while idle. Runs only while on screen and in a visible tab; with
- *  prefers-reduced-motion it draws one static frame. The box's height comes from CSS (aspect-ratio), so nothing shifts. */
+/** The footer wordmark: HOLDFAST sampled into a field of dots; with prefers-reduced-motion it draws one static frame. */
 export default function FooterParticles() {
   const box = useRef<HTMLDivElement>(null)
   const cv = useRef<HTMLCanvasElement>(null)

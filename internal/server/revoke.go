@@ -15,22 +15,11 @@ import (
 	"github.com/Karthik-099/holdfast/internal/runnerapi"
 )
 
-// Credential revocation on the kill switch. Halting an agent stops its process, but a cloud session or token it
-// already holds keeps working until it expires. With the org setting revoke_on_halt (off by default), a level 2+
-// halt queues a revocation containment for every discovered target linked to an agent in its scope (a target
-// resolved like blast radius: by full name, or the agent's sandbox.workload and namespace; for Kubernetes, on the
-// agent's cluster): revoke_sessions for an
-// AWS target running as a role, rotate_sa_token for a Kubernetes Deployment or StatefulSet. A drill queues the
-// same as dry runs, which change nothing and only check the runner's permissions. The halt lists each revocation
-// with its status and the runner's signature; one that fails or never runs shows as failed, never as done.
-//
-// Only two kinds of halt revoke: one an admin starts in the console, and an automatic (tripwire or canary) halt
-// of one agent. Break-glass, incident webhooks, Slack, API tokens and org-wide automatic halts never do; the halt
-// records why (revocation_skipped).
-//
-// A level 2 halt also revokes the runner token, yet the runner is what executes revocations. So the old token
-// of a cluster with revocations to run is kept for revokeGrace and accepted (runnerAuthRevoke) only to lease and
-// report those revocation tasks of an unresumed halt, and only with proof of the cluster's signing key.
+// Credential revocation on the kill switch: a halted agent's cloud sessions and tokens outlive its process. With
+// revoke_on_halt, a level 2+ halt queues revoke_sessions (AWS role) or rotate_sa_token (Kubernetes) for each target
+// linked to an agent in scope; a drill dry-runs them. Only console halts and single-agent automatic halts revoke.
+// The halt also revokes the runner token, so the old token is kept for revokeGrace, accepted only with proof of the
+// cluster signing key and only for those revocation tasks (runnerAuthRevoke).
 
 const (
 	revokeGrace = 15 * time.Minute
@@ -109,10 +98,8 @@ func insertRevocation(ctx context.Context, tx pgx.Tx, org, target, action string
 	return queueContainTask(ctx, tx, org, id, "contain", by)
 }
 
-// haltRevocations queues revocations for a new halt if the org opted in and the halt may revoke: a level 2+ halt
-// for real, a drill as a dry run. It returns how many it queued, or why it queued none (recorded on the halt).
-// Clusters whose runner token the halt is about to revoke keep it for revokeGrace, for these tasks only;
-// clusters is the halt's cluster filter ($1 org, $2 scope kind, $3 scope id).
+// haltRevocations queues revocations for a new halt if the org opted in (a drill as dry runs) and returns how many,
+// or why none (recorded on the halt).
 func haltRevocations(ctx context.Context, tx pgx.Tx, org, haltID string, in *haltIn, by, via string, drill bool, clusters string) (int, string, error) {
 	var on bool
 	if err := tx.QueryRow(ctx, `SELECT revoke_on_halt FROM orgs WHERE id::text=$1`, org).Scan(&on); err != nil || !on || (in.Level < 2 && !drill) {

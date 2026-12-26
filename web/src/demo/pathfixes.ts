@@ -1,6 +1,4 @@
-// Demo chokepoint fixes, what-if, mitigations, detections, patch decisions and Sigma coverage for the fictional
-// Acme paths. Mirrors GET /paths/fixes, POST /paths/whatif, POST /paths/fixes/{id}/mitigation, POST
-// /paths/{id}/detections, POST /sigma/coverage (internal/server/pathfixes.go, pkg/paths/fixes.go).
+// Demo chokepoint fixes, what-if, mitigations, detections and Sigma coverage (internal/server/pathfixes.go, pkg/paths/fixes.go).
 import { ApiError, type PathDetail, type PathDetection, type PathEdge, type PathFix, type PathNode, type PatchDecision, type PathWhatIf, type SigmaCoverage } from '../api'
 
 type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -161,8 +159,6 @@ export function verify(db: Db, finding: string, fixKey: string) {
   return { run_ids: ['ar-demo-verify-' + Date.now().toString(36)], fix: m }
 }
 
-// ---- detections and patch decisions ----
-
 const SEEN: Record<string, PathDetection[]> = {
   'p-7c1e09a4d2b35f60': [
     { technique_id: 'hf.ai.initial_access.001', status: 'seen', reference_url: 'https://siem.acme.example/alerts/48213', note: 'Guard prompt-injection rule fired on the ticket', recorded_by: 'soc@acme.example', recorded_at: new Date(Date.now() - 30 * 36e5).toISOString() },
@@ -213,7 +209,7 @@ export function extras(p: PathDetail, db: Db): PathDetail {
   return { ...structuredClone(p), patch_decisions, detections: structuredClone(detections), cves: [...new Set([...p.cves, ...patch_decisions.map(x => x.vuln_id)])] }
 }
 
-// ---- Sigma coverage (a looser version of the server heuristic: logsource product plus a shared field and value) ----
+// Sigma coverage: a looser version of the server heuristic (logsource product plus a shared field and value)
 
 function shape(rule: string) {
   const product = /product:\s*([\w-]+)/.exec(rule)?.[1]?.toLowerCase() ?? ''

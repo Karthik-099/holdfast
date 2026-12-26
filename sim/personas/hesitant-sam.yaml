@@ -1,0 +1,15 @@
+# Long silences before answering; tests agent idle prompts and premature hang-ups.
+id: hesitant-sam
+name: Sam Okafor
+language: en-US
+voice: verse
+accent: Nigerian English
+pace: 1.7
+patience: 5
+emotion: hesitant
+backchannel: off
+interruption: none
+idle_timeout_ms: 9000
+traits: [long silences, trails off, quiet]
+goal: Um, I think my card is... missing? Can you block it?
+facts: {last4: "7748", day: Friday, time: noon}

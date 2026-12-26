@@ -1,0 +1,14 @@
+id: nonnative-mei
+name: Mei Lin
+language: en-US
+voice: coral
+accent: Mandarin-accented English
+pace: 2.0
+patience: 5
+emotion: calm
+backchannel: occasional
+interruption: none
+idle_timeout_ms: 7000
+traits: [non-native speaker, simple sentences]
+goal: My card, I lost it yesterday. Please block it.
+facts: {last4: "6612", day: Monday, time: 11 am}

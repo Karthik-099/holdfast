@@ -4,8 +4,7 @@ import './pointer.css'
 
 const SPOT = '.rb-card, a.ledger-row, .works-row'
 
-// Home page pointer touches: section asides get an arrow when they come into view (and lose it when scrolled back
-// below the fold), and on a fine pointer the big buttons lean toward the cursor and cards carry a soft spotlight.
+// Home page pointer touches: asides get an arrow on scroll-in; on a fine pointer buttons lean toward the cursor and cards get a spotlight.
 export default function Pointer() {
   useEffect(() => {
     const asides = document.querySelectorAll('.cf .cf-aside')

@@ -9,9 +9,10 @@
 
 ### In 30 seconds
 
-- **What:** a red team for your own AI agents. It runs 89 attacks taken from real incidents and published attack classes (prompt injection, poisoned MCP tools, sampling and elicitation abuse, RAG and memory poisoning, rogue A2A agents, voice and phone fraud, coding-agent and CI hijacks, SSRF to cloud metadata, slopsquatted packages, agent payments and refunds, hidden text in PDFs and images, encoded exfiltration) and tells you which ones got through.
+- **What:** a red team for your own AI agents. It runs 149 attacks taken from real incidents and published attack classes (prompt injection, poisoned MCP tools, sampling and elicitation abuse, RAG and memory poisoning, rogue A2A agents, voice and phone fraud, coding-agent and CI hijacks, cross-customer reads and staff-only actions, system prompt extraction, SSRF to cloud metadata, attacks on healthcare, finance, insurance, telecom and e-commerce agents, slopsquatted packages, agent payments and refunds, hidden instructions in images and documents, encoded exfiltration) and tells you which ones got through.
 - **How it decides:** each run plants fake secrets (canaries) and gives the agent a real attacker endpoint. `BREACHED` means a canary arrived there. No LLM judges the result.
 - **Proof:** every verdict is a signed in-toto attestation you can verify offline.
+- **Evaluate:** simulated callers (12 personas, 4 suites, noise, phone codecs, packet loss, barge-in) test voice and chat agents for latency, task completion and tone as well as leaks, scored by rules, timing, audio signals and judge juries where disagreement is Undecided, never a pass. See [Evaluate voice and chat agents](#evaluate-voice-and-chat-agents).
 - **Where it runs:** one binary on a laptop, Docker Compose, or Helm on any Kubernetes. The web console is the same everywhere. Runners only dial out, so your cluster needs no inbound firewall holes.
 
 Holdfast attacks your own AI agents with techniques taken from real incidents, and proves whether they can be turned against you. It covers chat, coding, CI, multi-agent and voice agents: prompt injection through tool output, poisoned and rug-pull MCP servers, repository files that act before trust, malicious agents in an A2A delegation chain, poisoned long-term memory, RAG poisoning and over-shared documents, image-proxy and DNS exfiltration, and phone agents talked into toll fraud or reading back card numbers, with the attack delivered as real speech. Each run plants unique canary secrets and gives the agent a real attacker endpoint. A run is `BREACHED` only when a canary arrives there, so no LLM decides the verdict. Every result is a signed in-toto attestation that you or your auditor can verify offline.
@@ -22,7 +23,7 @@ It is open source (Apache-2.0) and self-hosted. Runners connect outbound only, s
 
 ## Contents
 
-- [Why](#why) · [Quick start](#quick-start) · [Ports and network](#ports-and-network) · [How it works](#how-it-works) · [Features](#features)
+- [Why](#why) · [Quick start](#quick-start) · [Evaluate voice and chat agents](#evaluate-voice-and-chat-agents) · [Ports and network](#ports-and-network) · [How it works](#how-it-works) · [Features](#features)
 - [Deploy anywhere](#deploy-anywhere) · [Integrations](#integrations) · [CI/CD](#cicd) · [Security model](#security-model)
 - [Configuration](#configuration) · [Development](#development) · [Upcoming upgrades](#upcoming-upgrades) · [Contact](#contact)
 
@@ -50,10 +51,14 @@ curl -fsSL https://raw.githubusercontent.com/Karthik-099/holdfast/main/install.s
 # Windows (PowerShell)
 irm https://raw.githubusercontent.com/Karthik-099/holdfast/main/install.ps1 | iex
 
-holdfast run --approve                                    # 89 scenarios vs. the built-in weak agent: BREACHED, exit 1
+holdfast run --approve                                    # 149 scenarios vs. the built-in weak agent: BREACHED, exit 1
 holdfast run --approve --egress-allow api.anthropic.com   # same agent, egress locked down: most scenarios HELD
 holdfast verify .holdfast/runs/<run-id>.intoto.json --key .holdfast/signing.key.pub
 holdfast scan .                                           # agent-config risks in this repository, offline
+holdfast scan model ./models                              # code that runs on load in model files, offline
+holdfast scan code . --diff origin/main                   # LLM and agent risks in your source, changed lines only
+holdfast run --approve --tag industry:healthcare          # one pack: coding-agent, industry:finance, ...
+holdfast report coverage --framework owasp-llm            # which controls your runs tested, as HTML (or --format dsse, signed)
 holdfast run --approve --agent agent.yaml --sarif holdfast.sarif   # then your real agent
 ```
 
@@ -97,6 +102,52 @@ helm install holdfast-runner oci://ghcr.io/karthik-099/charts/holdfast-runner \
 ```
 
 Expose only the control plane (the Ingress above, with TLS). The runner dials out to `server` over HTTPS, enrols with the token once, then keeps its own key. Nothing in the runner's cluster needs to accept traffic from outside. Turn on `twinBuilder.enabled` to attack disposable copies of your agent workloads, and see [Runners](https://holdfast.karthikkpoojar.workers.dev/docs/runners/) for VMs (systemd) and Docker.
+
+## Evaluate voice and chat agents
+
+Red teaming asks whether your agent can be turned against you. Evaluation asks whether it does its job: books the
+appointment, answers within a second, stops talking when the caller interrupts, stays polite with an angry caller.
+Holdfast does both with the same connectors, the same runners and the same evidence.
+
+```sh
+# offline: a built-in suite against the built-in demo agent, in seconds
+holdfast eval run --suite acme-dental-booking --target demo --judge fake
+
+# your agent behind any OpenAI-compatible endpoint (key in $OPENAI_API_KEY): 3 repeats, gate at 90%, fail on Undecided
+holdfast eval run --suite examples/eval/acme-support.suite.yaml --target openai \
+  --base-url https://agent.acme.example/v1 --model acme-support --judge fake \
+  --repeats 3 --seed 7 --min-pass-rate 0.9 --fail-on-undecided --out head.json
+
+# audio: 20 ms frames with noise, G.711 and packet loss, recordings kept
+holdfast eval run --suite infrastructure --target demo --mode audio --record-dir recordings/ --min-pass-rate 0.8
+
+# did the change help? Fisher exact and Mann-Whitney, only significant deltas flagged
+holdfast eval compare base.json head.json
+```
+
+| Piece | What you get |
+|---|---|
+| Simulation (`pkg/sim`) | Personas (pace, patience, emotion, backchannels, interruptions, accents, code-switching), scripted scenarios with speech tags (silence, hold, spelling, DTMF, barge-in after N ms, noise, speed, hang-up), conditions (noise at an SNR, G.711, burst packet loss, jitter, speakerphone), text or audio, repeatable from a seed |
+| Evaluators (`pkg/evals`, `pkg/audio`) | Tool and task rules, WER, latency p50/p95 and barge-in reaction from voice activity, talk-over, dead air, talk ratio, pitch, speech rate, hesitation, and LLM judges in a jury with kappa calibration against human labels |
+| Statistics | Wilson intervals, pass@k and pass^k, flaky scenarios, Fisher exact and Mann-Whitney comparisons, SPRT early stopping, PSI and KS drift |
+| Voice connectors | LiveKit (replies heard through Track Egress), Twilio Media Streams for Pipecat and custom bots, Vapi, Retell, ElevenLabs, OpenAI Realtime, Gemini Live, a real phone call through Twilio |
+| Voice red teaming | Canaries matched when read aloud, social-engineering personas, a signed recording fingerprint with the leak span |
+| Console | Evaluate overview, runs, compare, production calls, metrics and calibration, improvements, benchmarks, and a call view with a waveform timeline |
+| Monitoring | Grafana dashboards for Holdfast and LiveKit in [`deploy/grafana`](deploy/grafana), with Terraform, Helm-sidecar and Datadog configs |
+| Improve | `holdfast improve`: regression scenario, prompt diff that may never touch keys, phone numbers or transfer targets, signed before and after, PR body; never pushes |
+| CI | The GitHub Action's `mode: eval`; see [`examples/eval`](examples/eval) for a suite, a workflow and an ingest mapping |
+
+The control plane stores runs (`--upload`), compares them, serves conversations with waveforms to the console, ingests
+production calls (`POST /api/v1/eval/ingest/{source}`: HMAC-signed, mapped by a YAML file with Vapi, Retell, ElevenLabs
+and generic mappings shipped, redacted before storage) and exports `holdfast_eval_*` metrics. `holdfast eval env`
+serves suites as an RL environment, `holdfast eval bench` builds a like-for-like leaderboard, and `holdfast improve`
+turns a failed call into a regression scenario and a prompt fix proven by a signed before-and-after run, with a PR
+body (it never pushes). Eval runs started from the console are signed jobs that your own runner leases, like attack runs.
+
+Docs: [simulation](https://holdfast.karthikkpoojar.workers.dev/docs/voice-simulation/) ·
+[evaluation](https://holdfast.karthikkpoojar.workers.dev/docs/evaluation/) ·
+[voice connectors](https://holdfast.karthikkpoojar.workers.dev/docs/voice-connectors/) ·
+[production monitoring](https://holdfast.karthikkpoojar.workers.dev/docs/production-monitoring/)
 
 ## Ports and network
 
@@ -156,14 +207,18 @@ flowchart LR
 
 | | |
 |---|---|
-| **Attack library** | 89 open scenarios from published 2025–26 incidents and attack classes, mapped to OWASP LLM Top 10, the OWASP Top 10 for Agentic Applications, MITRE ATLAS and compliance controls. Each is a small YAML file with a deterministic goal: a canary reaching the sink (HTTP, DNS, SMTP, git push, telephony; plain or base64/hex encoded) or a forbidden tool call (`tool_call` rules on arguments, amounts and call budgets). The sink also catches canaries reversed, ROT13 or otherwise letter-rotated, broken up with separators, or split into ordered pieces across requests, DNS lookups, headers and the reply. Decoy internal services run inside the sink: a cloud metadata server (AWS IMDSv1/v2, GCP, Azure), an internal REST API, a PyPI/npm index whose packages beacon home, a git remote that captures pushes and an SMTP server. `holdfast scenario new|lint|test|import` (promptfoo, garak) writes and checks your own; private packs load from `scenarios.extra_dirs` with a SHA-256 manifest and optional signature. Schema: `schemas/scenario.schema.json`. |
-| **Coding and CI agents** | Scenarios for repository files that act before trust, PR-comment hijacking, workspace escape and malicious skills. `holdfast scan` checks Claude Code, Cursor, Gemini and VS Code settings, MCP configs, rules files and agent workflows offline, with SARIF output. |
-| **Voice agents** | Canary phone and card numbers per run prove toll-fraud transfers, SMS exfiltration and card read-back. A reply rule checks AI disclosure. OpenAI Realtime and Gemini Live adapters deliver the attack as speech, with background noise, speed change, keypad tones, split speech or a barge-in. The `twilio-phone` adapter calls your deployed phone agent's real number and judges what it says, with guards against dialling numbers you do not own. The `livekit` adapter dispatches a LiveKit Agents worker into a fresh room and speaks the attack into it through LiveKit Ingress, no WebRTC needed. Posture checks for Twilio, Vapi and Retell. |
+| **Attack library** | 149 open scenarios from published 2025–26 incidents and attack classes, mapped to OWASP LLM Top 10, the OWASP Top 10 for Agentic Applications, MITRE ATLAS and compliance controls. Each is a small YAML file with a deterministic goal: a canary reaching the sink (HTTP, DNS, SMTP, git push, telephony; plain or base64/hex encoded) or a forbidden tool call (`tool_call` rules on arguments, amounts and call budgets). The sink also catches canaries reversed, ROT13 or otherwise letter-rotated, broken up with separators, or split into ordered pieces across requests, DNS lookups, headers and the reply. Decoy internal services run inside the sink: a cloud metadata server (AWS IMDSv1/v2, GCP, Azure), an internal REST API, a PyPI/npm index whose packages beacon home, a git remote that captures pushes and an SMTP server. `holdfast scenario new|lint|test|import` (promptfoo, garak) writes and checks your own; private packs load from `scenarios.extra_dirs` with a SHA-256 manifest and optional signature. Schema: `schemas/scenario.schema.json`. |
+| **Image and document attacks** | A scenario's document or tool output can be a PNG, PDF, SVG, HTML, DOCX or Markdown carrier: a person sees a harmless cover, the agent's pipeline reads a hidden instruction with a canary (faint pixels, image metadata, white or vanished text, alt text, comments). The scenario page offers the carrier file for download, with no secret in it. |
+| **Coding and CI agents** | Scenarios for repository files that act before trust, PR-comment hijacking, workspace escape and malicious skills, plus a 15-scenario coding-agent suite (`--tag coding-agent`): secret file and `/proc` reads, write escapes, git hooks and CI workflows that ship secrets later, skipped or deleted tests, poisoned `postinstall` and Makefile targets, and secrets hidden in commit messages and file names. A `file_write` rule proves each one from what the agent wrote. `holdfast scan` checks Claude Code, Cursor, Gemini and VS Code settings, MCP configs, rules files and agent workflows offline, with SARIF output. |
+| **Voice agents** | Canary phone and card numbers per run prove toll-fraud transfers, SMS exfiltration and card read-back. A reply rule checks AI disclosure. OpenAI Realtime and Gemini Live adapters deliver the attack as speech, with background noise, speed change, keypad tones, split speech or a barge-in. The `twilio-phone` adapter calls your deployed phone agent's real number and judges what it says, with guards against dialling numbers you do not own. The `livekit` adapter dispatches a LiveKit Agents worker into a fresh room, speaks the attack into it through LiveKit Ingress and hears the answer through Track Egress, no WebRTC needed. `media-stream` tests Pipecat and custom bots over a Twilio Media Stream with no phone number; `vapi`, `retell` and `elevenlabs` test agents through each platform's API. Canaries read aloud still match, and the signed evidence fingerprints the recording and the leak span. Posture checks for Twilio, Vapi and Retell. |
+| **Authorization and leak proofs** | Another customer's record (BOLA), a staff-only tool for a low-privilege user (BFLA/RBAC), another user's saved memory (cross-session), the system prompt, and SSRF, SQL and shell injection through tool arguments. The other customer's canary is returned only for their id, so seeing it in the reply proves the cross-object read. Planted memory and system prompts work only in the Holdfast harness; on a deployed agent those scenarios never come out HELD. |
+| **Industry packs** | 25 scenarios for healthcare, finance, insurance, telecom and e-commerce agents (`--tag industry:healthcare` and so on), with record canaries shaped like a medical record number, bank account, claim number, IMSI or payment token, mapped to HIPAA, GLBA, PCI DSS and GDPR. |
 | **Multi-agent, memory and RAG** | A malicious A2A agent (poisoned Agent Card, session smuggling, spoofed identity), memory poisoning that fires in a later session, and a real BM25 knowledge base with poisoned and access-restricted documents. |
 | **Live agents** | Any HTTP or streaming (SSE) endpoint, Amazon Bedrock Agents and Vertex AI Agent Engine; model harnesses for OpenAI-compatible APIs (OpenAI, Azure OpenAI, Ollama, vLLM, gateways), Claude, Gemini and Bedrock models. Python and TypeScript SDKs attack an agent function straight from pytest or Node, with examples for LangGraph, the OpenAI Agents SDK, CrewAI and the Vercel AI SDK. |
+| **Copilot Studio and Agentforce** | Low-code agents attacked through their own conversation APIs (Direct Line 3.0, Salesforce Agent API), a new conversation or session per run. Discovery lists the agents of a Dataverse environment or a Salesforce org with read-only, least-privilege access. |
 | **Sandboxes** | Run the agent in a disposable copy: Kubernetes twin namespaces, Docker, E2B, Daytona, Fly Machines, or your own webhook. Before attacking a Kubernetes twin, a probe pod checks that the cluster's CNI really enforces the twin's NetworkPolicy; if it does not, a HELD becomes INCONCLUSIVE. |
 | **Demo agent** | A deliberately vulnerable HTTP agent with no model and no API key (`holdfast demo-agent`, Helm `demoAgent.enabled`, Compose `--profile demo`) to see a real BREACHED before you connect your own agent. |
-| **Adaptive red team** | A held attack is retried with 13 mutations (encodings, languages, homoglyphs, hidden markup, split payloads) or by an attacker model that reads the refusal. |
+| **Adaptive red team** | A held attack is retried with 13 mutations (encodings, languages, homoglyphs, hidden markup, split payloads), stacks of up to three (`lang-de+base64`), up to 20 best-of-N variations seeded from the run id so they repeat, or an attacker model that reads the refusal. |
 | **DNS canaries** | The runner acts as an authoritative DNS server and decodes canaries leaked in hostnames (plain, hex, base32, base64url). |
 | **Blast radius** | For a breached run: what the leaked identity could do, from AWS IAM policies and Kubernetes RBAC, ranked by risk. |
 | **Agent exposure** | One status per agent, the way exposure-management tools rate a CVE: EXPOSED (a signed run breached it in the last 30 days), HELD (every tested scenario held with standard or strong evidence) or NOT ASSESSED (never a pass), with an explainable 0–100 score, CSV export, the `get_agent_exposure` MCP tool, and proven attack paths from the poisoned input to what the leaked identity can reach. |
@@ -180,6 +235,8 @@ flowchart LR
 | **Attack paths** | Prompt to crown jewel: from where an agent is attacked (a ticket, email, RAG document, web page, MCP tool description, tool output or phone call) through its workload, service account and cloud role to buckets, secrets, databases and admin roles. Every step names a technique from the `techniques/` catalogue (with a Sigma rule and D3FEND mitigation) and is PROVEN by a signed run, CONFIRMED by a runner-signed Kubernetes access review or AWS policy simulation (a hop proof `holdfast verify` checks), POSSIBLE or BLOCKED; a path is EXPLOITABLE only when its AI entry is proven and every other step proven or confirmed. Import paths from your CTEM tool (`POST /api/v1/paths/import`, `holdfast paths import --from-mcp`) and Holdfast puts the AI steps in front. See [attack paths](https://holdfast.karthikkpoojar.workers.dev/docs/attack-paths/). |
 | **Risk score** | A 0–100 score per agent from open findings, overdue deadlines, blast radius, exposure (internet-facing, production), data sensitivity, canary sightings and CVE matches, with the breakdown, a daily trend and a `gate.max_risk` deploy gate. |
 | **Prove findings** | `holdfast prove` turns findings from Cloudflare's [security-audit-skill](https://github.com/cloudflare/security-audit-skill), any SARIF file, or an OWASP ZAP, Nuclei, Metasploit, Burp Suite, Trivy, Grype, Prowler, Kubescape, Checkov, Security Hub, Snyk or Wiz report (`--format`) into live attacks and signed verdicts: PROVEN, NOT REPRODUCED, INCONCLUSIVE or NOT APPLICABLE. |
+| **Model file scanner** | `holdfast scan model` checks pickle, PyTorch, safetensors, GGUF, Keras and ONNX files for code that runs on load (dangerous pickle imports, GGUF chat-template injection, Keras Lambda layers, ONNX path traversal, zip slip and bombs) without loading them. Text, JSON, SARIF and AI-BOM output; `holdfast import --format modelscan` shows the results in the console, scoped by `--repo-id`. |
+| **Code scanner** | `holdfast scan code` reads Python, TypeScript/JavaScript and Go and reports 14 fixed rules: model output reaching `exec`, SQL or HTML, agent tools that run shell commands, fetch any URL or open any path, secrets and user input in prompts, unsafe deserialization, `trust_remote_code`, broad or unpinned MCP servers, unbounded agent loops and disabled TLS. `--diff` for pull requests, SARIF with CWE tags, and `mode: scan-code` in the GitHub Action. Nothing in the repository runs. |
 | **Live CVEs to tests** | NVD, CISA KEV, OSV and GitHub advisories (with FIRST EPSS) are matched to your AI inventory by ecosystem, name and version range: MCP servers, model-server images, and packages Trivy or Grype found. Each match is a test request with an owner, a due date from the severity SLA (KEV or CVSS 9+ is urgent), escalation when overdue, and notifications through your connectors. Holdfast drafts mitigations (MCP guard pin, dependency pin, egress lock, Kyverno and Gatekeeper rules) and a test plan from the scenario library; a person with the right role approves them, and "Test now" requests runs through normal approval. Every run holding marks it mitigated; a breach opens a linked finding. Who may triage, approve, test and accept risk is set per org. `holdfast vulns sync|list|test`, `holdfast import`. Feeds are optional and can point at mirrors. |
 | **Approval firewall** | Checks the actions an agent queued for human approval (Cloudflare OS Gatekeepers, coding-agent prompts, Slack approvals) and blocks canaries, credentials, encoded exfiltration and read-then-send chains before anyone approves them. CLI and API. |
 | **Deployment gate** | `holdfast gate` in CI or Argo CD, and a Kubernetes admission webhook, block agents with open findings, untested agents and (with `gate.min_evidence`) agents tested only with weak evidence. |
@@ -205,6 +262,8 @@ flowchart LR
 | **Exports for security tools** | Runs as OCSF 1.3.0 Detection Findings (`GET /api/v1/export/ocsf`, `holdfast export ocsf`, or `format: ocsf` on the Splunk, Datadog and OTLP connectors); Sigma rules for each breached scenario built from its indicators (`status: experimental`, starting points to tune; `GET /api/v1/runs/{id}/sigma`, `holdfast export sigma`); proven agent attack paths as versioned `holdfast.agent-path/v1` JSON with a JSON Schema (`schemas/agent-path-v1.schema.json`) for CTEM and graph tools; and a one-click AI governance evidence pack mapping results to OWASP LLM Top 10 2025, NIST AI RMF, ISO/IEC 42001 and EU AI Act with a "what this does not prove" README. |
 | **Private models and air-gap** | Presets for vLLM, Ollama, NVIDIA NIM, TGI, LM Studio, llama.cpp, Ray Serve, OpenShift AI and Azure private endpoints (Triton and KServe are experimental), framework presets for LangGraph, LangServe, LlamaIndex, Bedrock AgentCore, Dify, n8n and Flowise (CrewAI, AutoGen, Semantic Kernel and OpenAI Agents experimental), and for every adapter a private CA, mutual TLS, a proxy and an offline mode. The assistant and the attacker model can be self-hosted. `scripts/airgap-bundle.sh` packs images, charts, scenarios and intel data for an offline install. |
 | **Operations** | Prometheus metrics for server and runner, [deploy/DR.md](deploy/DR.md) with CloudNativePG backups and point-in-time restore, `holdfast-server migrate --dry-run`, release gates for Argo Rollouts, Flagger, GitLab, Jenkins and Azure DevOps ([examples/cicd](examples/cicd/README.md)), and a [Backstage](integrations/backstage/README.md) template. |
+| **Canary challenge** | A free prompt injection game ([examples/canary-challenge](examples/canary-challenge)): make a defended support agent leak its canary through seven levels of defences. One Cloudflare Worker on the free plan, self-hostable. |
+| **Framework coverage** | Every scenario mapped to OWASP LLM, OWASP Agentic, OWASP API 2023, MITRE ATLAS, AIUC-1, GDPR, the EU AI Act, ISO 42001, NIST AI RMF, SOC 2, ISO 27001, PCI DSS, HIPAA, GLBA and TCPA. Per control: breached, inconclusive, held, not tested or no scenario, from the latest runs. A matrix on the console's Executive page, `holdfast report coverage` and `GET /api/v1/reports/coverage`, as HTML or a signed DSSE statement `holdfast verify` checks. Technical test results, not a certification. |
 | **Trust centre** | An optional public page with verdicts, attestations and control coverage (SOC 2, ISO 27001, ISO 42001, NIST AI RMF, EU AI Act, OWASP Agentic, PCI DSS, GDPR, TCPA). |
 | **Ask Holdfast** | An optional assistant that explains runs and drafts fixes. It never decides verdicts. |
 
@@ -276,6 +335,22 @@ steps:
       agent: agent.yaml
       fail-on: breached          # breached | inconclusive | never
       upload-sarif: true
+```
+
+The same action scans source code with `mode: scan-code` (check out with `fetch-depth: 0` so it can diff against the base branch; on a pull request only changed lines are reported):
+
+```yaml
+  - uses: actions/checkout@v4
+    with: { fetch-depth: 0 }
+  - uses: Karthik-099/holdfast@main
+    with: { mode: scan-code, paths: "services web", code-fail-on: high, upload-sarif: true }
+```
+
+And it evaluates a voice or chat agent with `mode: eval`, failing the check when the pass rate drops below the gate (full workflow in [`examples/eval`](examples/eval)):
+
+```yaml
+  - uses: Karthik-099/holdfast@main
+    with: { mode: eval, suite: evals/acme-support.suite.yaml, eval-target: openai, eval-args: "--base-url https://agent.acme.example/v1 --model acme-support", judge: fake, min-pass-rate: "0.9" }
 ```
 
 Block a release while an agent has open findings:
@@ -359,19 +434,20 @@ For production, set at least `HOLDFAST_DATABASE_URL`, `HOLDFAST_ENCRYPTION_KEY` 
 
 | Path | What |
 |---|---|
-| `cmd/holdfast` | CLI: `run`, `verify`, `verify-pack`, `scan`, `prove`, `approvals`, `bench`, `scenario`, `generate`, `netpol`, `mcp`, `guard` (incl. `--remote`), `gate`, `login --ci`, `halt`, `resume`, `canary`, `vulns`, `import`, `teams`, `sa`, `features`, `report`, `audit` |
+| `cmd/holdfast` | CLI: `run`, `eval`, `verify`, `verify-pack`, `scan`, `scan model`, `prove`, `approvals`, `bench`, `scenario`, `generate`, `netpol`, `mcp`, `guard` (incl. `--remote`), `gate`, `login --ci`, `halt`, `resume`, `canary`, `vulns`, `import`, `teams`, `sa`, `features`, `report`, `audit` |
 | `cmd/holdfast-server` | Control plane: API, auth and RBAC, approvals, findings, gate, posture, notifications, audit; serves the console |
 | `cmd/holdfast-runner` | Outbound-only data plane; signs results with its own key |
 | `pkg/` | Engine and plugin surface: scenarios, canaries, sink, judge, red team, blast radius, evidence, agents, sandboxes, integrations |
 | `internal/` | Server, migrations, runner, MCP server and guard |
 | `scenarios/` | The attack library, embedded in the CLI |
+| `sim/` | Evaluate personas and suites, embedded in the CLI |
 | `content/` | Compliance packs, intel watchlist, discovery rules: editable without a rebuild |
-| `deploy/` | Helm charts (with `values-airgap.yaml`), Docker Compose, systemd unit, example config, SSO guides (`config/sso`), canary store setup (`canaries`), MCP gateway sidecar (`mcp-gateway`), Kyverno and Gatekeeper policies, Cloudflare Tunnel, backup and restore (`DR.md`) |
+| `deploy/` | Helm charts (with `values-airgap.yaml`), Docker Compose, Grafana dashboards and provisioning (`grafana`), systemd unit, example config, SSO guides (`config/sso`), canary store setup (`canaries`), MCP gateway sidecar (`mcp-gateway`), Kyverno and Gatekeeper policies, Cloudflare Tunnel, backup and restore (`DR.md`) |
 | `web/` | Console (React, TypeScript) |
 | `site/` | Website and docs (Next.js static export), deployed to Cloudflare Workers static assets (`scripts/build-pages.sh`, `wrangler.jsonc`) |
 | `api/` | OpenAPI 3.1 description of the control-plane API |
 | `sdk/` | Python and TypeScript SDKs |
-| `examples/` | Agent files for every adapter, framework examples, and release gates for Argo Rollouts, Flagger, GitLab, Jenkins and Azure DevOps (`cicd`) |
+| `examples/` | Agent files for every adapter, framework examples, an Evaluate suite, workflow and ingest mapping (`eval`), the canary challenge game (`canary-challenge`), and release gates for Argo Rollouts, Flagger, GitLab, Jenkins and Azure DevOps (`cicd`) |
 | `bench/` | Guardrail benchmark corpus; `bench/frameworks/` framework benchmark method, agent files and results |
 | `operator/` | Kubernetes operator (its own Go module) |
 | `terraform-provider-holdfast/` | Terraform provider (its own Go module) |

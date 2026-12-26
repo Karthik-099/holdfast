@@ -19,9 +19,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/kms"
 )
 
-// newEvidenceSigner loads the control plane's evidence key (signs evidence packs and audit checkpoints): a KMS key,
-// a configured PEM key, or one derived from secrets.encryption_key so every replica signs alike; with none of them,
-// a per-process key (dev only: signatures from before a restart no longer match the published key).
+// newEvidenceSigner loads the evidence key: KMS, PEM, or derived from secrets.encryption_key so replicas sign alike;
+// otherwise a per-process dev key whose signatures stop verifying after a restart.
 func newEvidenceSigner(ctx context.Context, cfg *config.Server, log *slog.Logger) (crypto.Signer, error) {
 	ev := cfg.Evidence
 	switch {

@@ -12,7 +12,7 @@ var cweForm = regexp.MustCompile(`^CWE-[1-9]\d{0,4}$`)
 
 // FuzzParse: scanner reports are uploaded by users and produced by tools that read attacker-controlled targets.
 func FuzzParse(f *testing.F) {
-	for i, name := range []string{"zap.json", "nuclei.jsonl", "metasploit.xml", "burp.xml", "trivy.json", "grype.json", "../../prove/testdata/review.sarif", "prowler.ocsf.json", "kubescape.json", "checkov.json", "asff.json", "snyk.json", "wiz.json"} {
+	for i, name := range []string{"zap.json", "nuclei.jsonl", "metasploit.xml", "burp.xml", "trivy.json", "grype.json", "../../prove/testdata/review.sarif", "prowler.ocsf.json", "kubescape.json", "checkov.json", "asff.json", "snyk.json", "wiz.json", "modelscan.json"} {
 		b, err := os.ReadFile("testdata/" + name)
 		if err != nil {
 			f.Fatal(err)

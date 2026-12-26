@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
-// Guided demo tour: a cursor walks the real console and clicks through the whole flow against the demo backend,
-// with a caption for every step. Demo build only.
+// Guided demo tour: a cursor clicks through the real console against the demo backend, with a caption per step. Demo build only.
 type Find = string | (() => Element | null | undefined)
 interface Step {
   id: string
@@ -132,9 +131,7 @@ export default function Tour() {
     return () => { removeEventListener('keydown', onKey); removeEventListener('scroll', follow, true); removeEventListener('resize', follow); document.documentElement.classList.remove('hf-touring') }
   }) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The visitor takes over: a real click on a link or control outside the tour card, or the browser's Back, ends the
-  // tour, so it never drags them off the page they chose and Back goes where they expect. The tour's own clicks are
-  // synthetic (isTrusted false), so they don't count.
+  // A real click outside the tour card, or Back, ends the tour; the tour's own clicks are synthetic (isTrusted false), so they don't count.
   useEffect(() => {
     if (!active) return
     const onDown = (e: PointerEvent) => {

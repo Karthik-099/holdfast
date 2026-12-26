@@ -4,9 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { asset, repo } from '@/lib/site'
 import './layerstack.css'
 
-// "How it works": a dark card with a stepper on the left and a 3D rack of glass cards on the right.
-// On wide screens the card is sticky and scroll position picks the step; everywhere else (phones, reduced motion,
-// no JS) every step is listed with its own small copy of the scene, so nothing depends on scrolling.
+// "How it works": sticky and scroll-driven on wide screens; elsewhere (phones, reduced motion, no JS) every step is listed statically.
 
 const steps = [
   { t: 'Your agent is cloned into a disposable twin', d: 'Same image, same config. Every real secret in the copy is swapped for a canary minted for this run.' },

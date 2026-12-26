@@ -18,8 +18,6 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/engine"
 )
 
-// --- governance settings (orgs.governance) ---
-
 type govSettings struct {
 	RequireChangeRefEnvs      []string `json:"require_change_ref_envs"`
 	ChangeValidatorConnector  string   `json:"change_validator_connector_id"`
@@ -98,8 +96,6 @@ func (s *Server) putGovernance(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	return writeJSON(w, http.StatusOK, in)
 }
-
-// --- policies ---
 
 type PolicyVersion struct {
 	Version    int        `db:"version" json:"version"`
@@ -387,8 +383,6 @@ func activePolicies(ctx context.Context, tx pgx.Tx, orgID string) ([]*policy.Pol
 	})
 	return out, err
 }
-
-// --- evaluation ---
 
 // runFacts are what the checkpoints need beyond the policy input.
 type runFacts struct {

@@ -131,9 +131,7 @@ func (e *ksEnv) graceCall(t *testing.T, path, proof string, in, out any, want in
 	}
 }
 
-// Credential revocation on the kill switch: off by default; with revoke_on_halt a drill dry-runs it and an admin's
-// level 2 halt queues it for the agent's AWS role and ServiceAccount (same cluster only), run by the runner whose
-// token the halt revoked (revocation tasks only, with proof of its key), each reported with its real status.
+// Credential revocation on halt: off by default, dry-run by drills, and run by the revoked runner only with proof of its key.
 func TestHaltRevokesCredentials(t *testing.T) {
 	e := killswitchServer(t)
 	ctx := context.Background()

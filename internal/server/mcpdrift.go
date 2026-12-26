@@ -16,12 +16,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/integration"
 )
 
-// MCP drift (rug-pull) alerts. Every MCP discovery (scheduled, or on demand through POST /api/v1/mcp-drift/check)
-// lists each server's tools with a hash of name, description and input schema (mcp.ToolHash). recordMCPDrift
-// compares them with the previous discovery before the inventory is replaced: a tool added, removed or redefined
-// is a drift event with a readable diff. An added or changed tool is denied in every guard polling the control
-// plane (a deny_tool guard rule) until approved, four-eyes when the org requires it; MCP scenarios are queued
-// for approval against agents whose configuration names the server; notifiers and connectors are alerted.
+// MCP drift (rug-pull) alerts: each discovery hashes every tool (mcp.ToolHash) and compares with the previous one.
+// An added or changed tool is denied in every guard (deny_tool rule) until approved, and MCP scenarios are re-queued.
 
 const evMCPDrift = "mcp.drift"
 
@@ -150,9 +146,7 @@ func toolDiff(c toolChange) string {
 	return truncate(b.String(), 16000)
 }
 
-// recordMCPDrift runs before the inventory of an integration is replaced. It records drift for every MCP server
-// whose tools changed, blocks added and changed tools in the guard, queues re-runs, alerts, and adds a finding
-// per unresolved drift to the fresh targets so posture shows it until someone decides.
+// recordMCPDrift runs before the inventory of an integration is replaced, while the previous tool list still exists.
 func (s *Server) recordMCPDrift(ctx context.Context, tx pgx.Tx, org, integrationID string, fresh []integration.Target) error {
 	if !slices.ContainsFunc(fresh, func(t integration.Target) bool { return t.Kind == "mcp-server" }) {
 		return nil
@@ -322,8 +316,6 @@ func (s *Server) driftReruns(ctx context.Context, tx pgx.Tx, org string, t *inte
 	_, err = tx.Exec(ctx, `UPDATE mcp_drift SET reruns=$2 WHERE id::text = ANY($1)`, driftIDs, queued)
 	return err
 }
-
-// --- API ---
 
 type MCPDrift struct {
 	ID            string     `db:"id" json:"id"`

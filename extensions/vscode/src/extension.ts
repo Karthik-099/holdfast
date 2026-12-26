@@ -121,10 +121,7 @@ class RuleDocsActions implements vscode.CodeActionProvider {
   }
 }
 
-/**
- * Wraps chosen stdio servers of the open MCP config in `holdfast guard --pin`, after a diff preview. The CLI has no
- * standalone pin command: pins are recorded by guard itself on the first session (trust on first use).
- */
+/** Wraps chosen stdio servers of the open MCP config in `holdfast guard --pin`, after a diff preview; guard records pins on first use. */
 async function pinMcp(): Promise<void> {
   let doc = vscode.window.activeTextEditor?.document;
   if (!doc || !/\.json$/i.test(doc.fileName)) {

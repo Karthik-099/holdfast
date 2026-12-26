@@ -20,12 +20,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/scenario"
 )
 
-// Breach -> proven fix. For a breached finding Holdfast proposes fixes by class (pkg/fixplan), applies the ones it
-// can (guard rules, a network policy version, the simulated egress list; DLP and prompt fixes are applied by their
-// owner and marked external), and verifies a fix by re-running exactly the breaching scenario through the normal
-// approval flow. When that rerun HOLDS the fix is verified and the finding closes as fixed_verified, with the
-// signed attestation of the breach (before) and of the hold (after). A fix for a production agent waits for a
-// second person (four eyes) before it takes effect.
+// Breach -> proven fix: propose fixes by class, apply what Holdfast can, verify by re-running the breaching scenario;
+// a HOLD closes the finding as fixed_verified. Production fixes need four eyes.
 
 // Fix is an applied fix and its verification state.
 type Fix struct {
@@ -478,10 +474,8 @@ func queueVerify(ctx context.Context, tx pgx.Tx, p *Principal, c *fixContext, fi
 	return ids, &fixes[0], audit(ctx, tx, p.OrgID, p.Email, "finding.fix.verify", "finding/"+c.finding.ID, map[string]any{"fix": key, "runs": ids})
 }
 
-// settleFixes records the outcome of a verification rerun, inside the run's completion transaction. HELD with
-// standard or strong evidence verifies the fix; BREACHED fails it (ineffective) and the finding stays open, but the
-// guard rules it added are never retired automatically: a person decides; INCONCLUSIVE, or HELD with weak or
-// unknown evidence, proves nothing: not_verified, never verified.
+// settleFixes records a verification rerun: HELD with standard+ evidence verifies; BREACHED marks the fix ineffective
+// but never retires its guard rules; INCONCLUSIVE or a weak HELD is not_verified, never verified.
 func settleFixes(ctx context.Context, tx pgx.Tx, orgID, runID, verdict, strength string) error {
 	next := fixOutcome(verdict, strength)
 	rows, err := tx.Query(ctx, `UPDATE finding_fixes SET status = $2,
@@ -519,8 +513,6 @@ func fixOutcome(verdict, strength string) string {
 	}
 	return "not_verified"
 }
-
-// --- guard rules ---
 
 // GuardRule is a control-plane rule served to holdfast guard or applied to approval checks.
 type GuardRule struct {
@@ -636,8 +628,6 @@ func approvalRules(ctx context.Context, tx pgx.Tx) (denyHosts []string, patterns
 	})
 	return denyHosts, patterns, err
 }
-
-// --- vulnerability policy drafts ---
 
 // applyVulnPolicy applies an approved vulnerability policy draft where Holdfast can: an egress draft becomes a new
 // network policy version of the matched agent (catch-all allow rules removed), a guard draft denies the tools of the

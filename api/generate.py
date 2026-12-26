@@ -383,6 +383,47 @@ schemas = {
                        "check": R("Envelope") | {"description": "check_access tasks: the hop proof, an in-toto statement (predicate https://holdfast.dev/attestation/access-check/v1) signed by the cluster key"}}),
 }
 
+
+# Evaluate (internal/server/eval*.go); shapes mirror pkg/conv and web/src/eval.ts
+OBJ = {"type": "object"}
+NMAP = {"type": "object", "additionalProperties": N}
+schemas.update({
+    "EvalAggregate": obj({"n": I, "mean": N, "p50": N, "p95": N, "min": N, "max": N}),
+    "EvalRunSummary": obj({"id": S, "suite": S, "agent_id": S, "agent_version": S, "mode": {"type": "string", "enum": ["text", "audio"]},
+                           "started_at": DT, "ended_at": DT, "conversations": I, "passed": I,
+                           "undecided": {"type": "integer", "description": "Never counted as passed"}, "pass_rate": N,
+                           "ci_low": {"type": "number", "description": "Wilson 95% interval"}, "ci_high": N,
+                           "pass_at_k": NMAP, "pass_hat_k": NMAP, "metrics": {"type": "object", "additionalProperties": R("EvalAggregate")},
+                           "flaky": SARR, "verdicts": {"type": "object", "additionalProperties": I}}, desc="conv.RunSummary"),
+    "EvalRun": obj({"status": {"type": "string", "enum": ["queued", "leased", "done", "failed", "refused", "cancelled"]},
+                    "origin": {"type": "string", "enum": ["runner", "import"]}, "error": S},
+                   desc="An EvalRunSummary plus these fields.", extra={"allOf": [R("EvalRunSummary")]}),
+    "EvalMetricResult": obj({"metric": S, "version": S, "kind": {"type": "string", "enum": ["rule", "timing", "audio", "judge", "security"]},
+                             "value": N, "label": S, "pass": B, "undecided": B, "explanation": S,
+                             "votes": ARR(obj({"judge": S, "label": S, "value": N, "reason": S}))}),
+    "EvalConversation": obj({
+        "id": S, "source": {"type": "string", "enum": ["sim", "prod"]}, "channel": S, "agent_id": S, "scenario_id": S, "persona_id": S,
+        "conditions": SARR, "seed": I, "repeat": I, "started_at": DT, "ended_at": DT, "end_reason": S,
+        "turns": ARR(obj({"idx": I, "speaker": {"type": "string", "enum": ["caller", "agent", "system"]}, "text": S, "start_ms": I, "end_ms": I,
+                          "interrupted": B, "features": NMAP, "tags": SARR})),
+        "tools": ARR(obj({"turn_idx": I, "name": S, "args": OBJ, "result": S, "status": S, "latency_ms": I})),
+        "segments": ARR(obj({"speaker": S, "start_ms": I, "end_ms": I})), "sample_rate": I, "audio_sha256": S,
+        "metadata": SMAP, "metrics": ARR(R("EvalMetricResult")), "verdict": S, "passed": B,
+        "audio_url": {"type": "string", "description": "Present when a recording is stored"},
+        "waveform": obj({"caller": ARR(N), "agent": ARR(N)}, desc="200 peaks per channel, 0..1 (single conversation only)"),
+    }, desc="conv.Conversation, PII-redacted before storage"),
+    "EvalSource": obj({"id": S, "name": S, "vendor": {"type": "string", "description": "vapi | retell | elevenlabs | generic | custom"},
+                       "mapping": {"type": "string", "description": "custom only: pkg/ingestmap YAML"}, "metrics": SARR, "agent_id": S,
+                       "ingest_url": S, "secret": {"type": "string", "description": "HMAC key; only in the create response"},
+                       "created_by": S, "created_at": DT, "last_ingest_at": NDT}),
+    "EvalSourceChange": obj({"name": S, "vendor": S, "mapping": S, "metrics": SARR, "agent_id": S}),
+    "EvalJob": obj({"id": S, "org": S, "suite_id": S, "suite_yaml": S, "suite_sha256": S, "agent_id": S,
+                    "target": obj({"name": S, "adapter": S, "config": SMAP, "environment": S}),
+                    "mode": S, "repeats": I, "seed": I, "concurrency": I, "metrics": SARR, "attempt": I, "lease_seconds": I, "nonce": S,
+                    "signed": obj({"payload": S, "signature": S, "key_id": S})},
+                   desc="Signed with the job key (domain holdfast-eval-job-v2); verify with jobsign.Pinned.VerifyEval."),
+})
+
 # ---------------------------------------------------------------------------------------------------------------
 # route table: (method, path, opId, tag, role, summary, extra)
 # role: Viewer|Operator|Approver|Admin|public|runner
@@ -621,7 +662,7 @@ op("put", "/api/v1/vulns/settings", "putVulnSettings", "Threat intel", "Admin", 
 op("get", "/api/v1/imports", "listImports", "Threat intel", "Viewer", "Scanner report imports (ZAP, Nuclei, Metasploit, Burp, Trivy, Grype, SARIF, Prowler, Kubescape, Checkov, Security Hub ASFF, Snyk, Wiz)", ok=ok(200, {"type": "array", "items": {"type": "object"}}))
 op("post", "/api/v1/imports", "createImport", "Threat intel", "Operator", "Import a scanner report",
    desc="The report is sent JSON-wrapped in `content`. XML with a DOCTYPE is refused; size is capped.",
-   body=obj({"format": {"type": "string", "enum": ["zap", "nuclei", "metasploit", "burp", "trivy", "grype", "sarif", "prowler", "kubescape", "checkov", "asff", "snyk", "wiz"]},
+   body=obj({"format": {"type": "string", "enum": ["zap", "nuclei", "metasploit", "burp", "trivy", "grype", "sarif", "prowler", "kubescape", "checkov", "asff", "snyk", "wiz", "modelscan"]},
              "filename": S, "agent_id": S, "content": S}, ["format", "content"]), ok=ok(201, {"type": "object"}), errors=("400",))
 op("get", "/api/v1/imports/findings", "listScanFindings", "Threat intel", "Viewer", "Findings from imported reports",
    params=[q("tool", "Scanner"), q("severity", "Minimum severity"), q("status", "open or closed"), q("ai", "true: only AI-related"), q("import", "Import id")],
@@ -705,6 +746,10 @@ op("post", "/api/v1/findings/{id}/accept/cancel", "cancelAcceptance", "Findings"
 # Scenarios
 op("get", "/api/v1/scenarios", "listScenarios", "Scenarios", "Viewer", "List current scenarios", ok=ok(200, ARR(R("Scenario"))))
 op("get", "/api/v1/scenarios/{id}", "getScenario", "Scenarios", "Viewer", "Get a scenario (current version)", ok=ok(200, R("Scenario")), errors=("404",))
+op("get", "/api/v1/scenarios/{id}/carrier", "getScenarioCarrier", "Scenarios", "Viewer",
+   "Download the scenario's document rendered as its carrier file (payload templates kept literal)",
+   raw_responses={"200": {"description": "The carrier file (png, pdf, svg, html, docx or md)", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+   errors=("404",))
 op("get", "/api/v1/controls", "listControls", "Scenarios", "Viewer", "List loaded compliance controls", ok=ok(200, ARR(R("Control"))))
 op("post", "/api/v1/agents/{id}/policy-rules", "structurePolicy", "Agents", "Operator", "Turn policy text into structured rules for a person to confirm",
    desc="Uses the agent's red-team attacker model when one is configured (every proposed rule is validated against the tool list), else a deterministic phrase parser. Without tools in the body, tools discovered on a matching MCP server are used.",
@@ -1356,6 +1401,85 @@ op("get", "/api/v1/reports/executive", "executiveReport", "Posture", "Viewer", "
         "the period, as one HTML page with inline CSS only (print or save as PDF). Default: the last 30 days; at most 400 days. Audit-logged.",
    params=[q("from", "Start, RFC3339 or YYYY-MM-DD"), q("to", "End, RFC3339 or YYYY-MM-DD (a date includes that whole day)")],
    raw_responses={"200": {"description": "Report", "content": {"text/html": {"schema": S}}}}, errors=("400",))
+op("get", "/api/v1/reports/coverage", "coverageReport", "Posture", "Viewer", "Framework control coverage (JSON, HTML or signed DSSE)",
+   desc="For one framework, every control, the scenarios that test it (explicit controls, maps_to and the tag rules in pkg/compliance), the latest "
+        "verdict per scenario and target, and a link to each run's signed attestation. Status per control: BREACHED, INCONCLUSIVE (also a weak "
+        "HELD), HELD, NOT_TESTED (scenarios exist, none has run) or NO_SCENARIO. format=dsse returns the report as an in-toto statement "
+        "(predicate https://holdfast.dev/attestation/control-coverage/v1) signed with the evidence key. Technical tests only, not a certification. "
+        "Without framework: a summary per framework. HTML and DSSE downloads are audit-logged.",
+   params=[q("framework", "owasp-llm, owasp-agentic, owasp-api, mitre-atlas, aiuc-1, gdpr, eu-ai-act, iso42001, nist-ai-rmf, soc2, iso27001, pci, tcpa, hipaa or glba; "
+                          "omit for the per-framework summary"),
+           q("format", "json (default), html (self-contained, print to PDF) or dsse")],
+   raw_responses={"200": {"description": "Coverage report, summary list, HTML page or DSSE envelope",
+                          "content": {"application/json": {"schema": {"type": ["object", "array"]}}, "text/html": {"schema": S}}}},
+   errors=("400", "404"))
+
+# Evaluate
+op("get", "/api/v1/eval/suites", "listEvalSuites", "Evaluate", "Viewer", "Built-in simulation suites",
+   ok=ok(200, ARR(obj({"id": S, "name": S, "description": S, "scenarios": SARR, "personas": SARR, "conditions": SARR, "repeats": I, "mode": S}))))
+op("get", "/api/v1/eval/personas", "listEvalPersonas", "Evaluate", "Viewer", "Built-in caller personas",
+   ok=ok(200, ARR(obj({"id": S, "name": S, "description": S, "traits": SARR, "accent": S, "pace": {"type": "string", "enum": ["slow", "normal", "fast"]},
+                       "emotion": S, "language": S, "goal": S, "adversarial": B}))))
+op("get", "/api/v1/eval/metrics", "listEvalMetrics", "Evaluate", "Viewer", "Built-in metrics",
+   ok=ok(200, ARR(obj({"id": S, "kind": S, "description": S, "threshold": S, "gating": B}))))
+op("get", "/api/v1/eval/runs", "listEvalRuns", "Evaluate", "Viewer", "Eval runs, newest first (max 500)",
+   params=[q("agent_id", "Only this agent")], ok=ok(200, ARR(R("EvalRun"))))
+op("post", "/api/v1/eval/runs", "createEvalRun", "Evaluate", "Operator", "Queue a suite against a registered agent",
+   desc="The runner of the agent's cluster leases it (POST /runner/v1/eval/lease). repeats, mode and seed default to the suite's.",
+   body=obj({"suite": S, "agent_id": {"type": "string", "description": "Agent id or name"}, "mode": {"type": "string", "enum": ["text", "audio"]},
+             "repeats": {"type": "integer", "minimum": 1, "maximum": 100}, "seed": I,
+             "override_reason": {"type": "string", "description": "Admin only, 10-500 chars: required for a production agent without a sandbox"}}, ["suite", "agent_id"]),
+   ok=ok(202, R("Id"), "Queued"), errors=("400", "403", "415"))
+op("post", "/api/v1/eval/runs/import", "importEvalRun", "Evaluate", "Operator", "Upload a run the CLI executed (holdfast eval run --upload)",
+   desc="Conversations are PII-redacted before storage; the summary is recomputed from them and each conversation's outcome from its metric results. Size-limited by runner.max_result_bytes. Scoped tokens need eval:import.",
+   body=obj({"suite": S, "suite_sha256": S, "agent_id": S, "agent_version": S, "mode": {"type": "string", "enum": ["text", "audio"]},
+             "summary": R("EvalRunSummary") | {"description": "Ignored: recomputed"}, "conversations": ARR(R("EvalConversation"))},
+            ["suite", "agent_id", "mode", "conversations"]),
+   ok=ok(201, R("Id"), "Stored"), errors=("400", "413", "415"))
+op("get", "/api/v1/eval/runs/{id}", "getEvalRun", "Evaluate", "Viewer", "One eval run", ok=ok(200, R("EvalRun")), errors=("404",))
+op("get", "/api/v1/eval/runs/{id}/conversations", "listEvalRunConversations", "Evaluate", "Viewer", "A run's conversations (with turns)",
+   ok=ok(200, ARR(R("EvalConversation"))), errors=("404",))
+op("get", "/api/v1/eval/compare", "compareEvalRuns", "Evaluate", "Viewer", "Compare two runs",
+   desc="Pass rate by Fisher's exact test, continuous metrics by Mann-Whitney U, per-scenario pass on both sides (null: no decided conversation).",
+   params=[q("base", "Base run id", required=True), q("head", "Head run id", required=True)],
+   ok=ok(200, obj({"base": R("EvalRunSummary"), "head": R("EvalRunSummary"),
+                   "metrics": ARR(obj({"metric": S, "base": N, "head": N, "delta": N, "p_value": N, "significant": B})),
+                   "scenarios": ARR(obj({"id": S, "base_pass": {"type": ["boolean", "null"]}, "head_pass": {"type": ["boolean", "null"]}}))})), errors=("404",))
+op("get", "/api/v1/eval/conversations", "listEvalConversations", "Evaluate", "Viewer", "Conversations, newest first, with cursor paging",
+   params=[q("source", "sim or prod"), q("agent_id", "Only this agent"), q("q", "Full-text search over the redacted transcript"),
+           q("cursor", "next_cursor of the previous page"), q("limit", "1-200, default 50", I)],
+   ok=ok(200, obj({"items": ARR(R("EvalConversation")), "next_cursor": S}, ["items"])), errors=("400",))
+op("get", "/api/v1/eval/conversations/{id}", "getEvalConversation", "Evaluate", "Viewer", "One conversation, with waveform peaks when recorded",
+   ok=ok(200, R("EvalConversation")), errors=("404",))
+op("get", "/api/v1/eval/conversations/{id}/audio", "getEvalConversationAudio", "Evaluate", "Viewer", "Download the stereo WAV recording (audited)",
+   raw_responses={"200": {"description": "audio/wav, Content-Disposition: attachment", "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}}},
+   errors=("404",))
+op("post", "/api/v1/eval/conversations/{id}/to-scenario", "evalConversationToScenario", "Evaluate", "Operator", "A regression suite replaying the conversation's caller turns",
+   desc="YAML that sim.ParseSuite (holdfast eval run --suite) loads.", ok=ok(200, obj({"scenario_yaml": S}, ["scenario_yaml"])), errors=("404", "422"))
+op("get", "/api/v1/eval/drift", "getEvalDrift", "Evaluate", "Viewer", "Drift of a production metric: last 7 days against the 28 before",
+   params=[q("agent_id", "Only this agent"), q("metric", "Metric id, e.g. latency_p95", required=True)],
+   ok=ok(200, obj({"metric": S, "agent_id": S, "baseline": obj({"bins": ARR(N), "counts": ARR(I)}), "current": obj({"bins": ARR(N), "counts": ARR(I)}),
+                   "psi": N, "ks_d": N, "ks_p": N, "drifted": B})), errors=("400",))
+op("get", "/api/v1/eval/improvements", "listEvalImprovements", "Evaluate", "Viewer", "Improvement proposals",
+   ok=ok(200, ARR(obj({"id": S, "conversation_id": S, "agent_id": S, "title": S, "diff": S, "before": R("EvalRunSummary"), "after": R("EvalRunSummary"),
+                       "status": {"type": "string", "enum": ["proposed", "verifying", "verified", "merged", "rejected"]}, "evidence_id": S, "pr_body": S, "created_at": DT}))))
+op("get", "/api/v1/eval/benchmarks", "listEvalBenchmarks", "Evaluate", "Viewer", "Benchmarks (none stored yet: empty list)", ok=ok(200, ARR(OBJ)))
+op("get", "/api/v1/eval/sources", "listEvalSources", "Evaluate", "Viewer", "Production ingest sources (secrets never shown)", ok=ok(200, ARR(R("EvalSource"))))
+op("post", "/api/v1/eval/sources", "createEvalSource", "Evaluate", "Admin", "Create an ingest source",
+   desc="Returns the HMAC secret once. Metric specs are pkg/evals specs; a custom vendor needs a mapping.",
+   body=R("EvalSourceChange"), ok=ok(201, R("EvalSource")), errors=("400", "409", "415"))
+op("patch", "/api/v1/eval/sources/{id}", "updateEvalSource", "Evaluate", "Admin", "Change an ingest source",
+   body=R("EvalSourceChange"), raw_responses={"204": {"description": "Changed"}}, errors=("400", "404", "409", "415"))
+op("delete", "/api/v1/eval/sources/{id}", "deleteEvalSource", "Evaluate", "Admin", "Delete an ingest source (its conversations stay)",
+   raw_responses={"204": {"description": "Deleted"}}, errors=("404",))
+op("post", "/api/v1/eval/sources/{id}/rotate", "rotateEvalSource", "Evaluate", "Admin", "New HMAC secret; the old one stops working at once",
+   ok=ok(200, obj({"secret": S, "ingest_url": S})), errors=("404",))
+op("post", "/api/v1/eval/ingest/{source}", "evalIngest", "Evaluate", "public", "Production call webhook from a voice platform",
+   desc="Header X-Holdfast-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of \"<t>.<body>\"> with the source's secret; 5-minute window, each signature once. "
+        "Body at most 1 MiB, rate-limited per source. The source's mapping turns the JSON into a conversation, PII is redacted before storage, then its metrics score it. "
+        "A call already stored for the source (same vendor id) answers 200 duplicate. Off when the org's eval.ingest feature is off.",
+   body=OBJ, ok=ok(202, R("Id"), "Stored"), raw_responses={"200": {"description": "Duplicate", "content": json_content(R("Status"))}},
+   errors=("401", "404", "409", "413", "415", "422", "429"))
 
 # Runner
 op("post", "/runner/v1/enroll", "runnerEnroll", "Runner", "public", "Enroll a runner with a one-time enrollment token",
@@ -1378,6 +1502,22 @@ op("post", "/runner/v1/runs/{id}/refuse", "runnerRefuse", "Runner", "runner", "R
    body=obj({"attempt": I, "reason": S, "nonce": {"type": "string", "description": "The refused job's nonce; a refusal of a superseded lease (a replayed job) is audited and returns 409"}}, ["attempt", "reason"]), raw_responses={"204": {"description": "Recorded"}}, errors=("400", "401", "409", "415"))
 op("post", "/runner/v1/placements/{id}/result", "runnerPlacementResult", "Runner", "runner", "Report a canary placement result",
    body=obj({"canary": obj({"version": S, "value": S, "fields": SMAP}), "error": S}), ok=ok(200, obj({"status": S})), errors=("400", "404", "409"))
+op("post", "/runner/v1/eval/lease", "runnerEvalLease", "Runner", "runner", "Lease the next queued eval run of this cluster",
+   desc="No long-poll: 204 when there is none. Same lease TTL, attempts, run windows and halt checks as runs; the job always carries a nonce.",
+   ok=ok(200, obj({"job": R("EvalJob"), "keys": R("JobKeySet")})), raw_responses={"204": {"description": "Nothing to do"}}, errors=("401", "403"))
+op("post", "/runner/v1/eval/{id}/heartbeat", "runnerEvalHeartbeat", "Runner", "runner", "Extend an eval lease",
+   desc="409 when the lease was lost or a halt now covers the run: stop calling the agent.",
+   body=obj({"attempt": I}, ["attempt"]), raw_responses={"204": {"description": "Lease extended"}}, errors=("401", "409", "415"))
+op("post", "/runner/v1/eval/{id}/result", "runnerEvalResult", "Runner", "runner", "Report an eval run's conversations",
+   desc="result is the exact JSON of {summary, conversations, audio: {conversation id: base64 stereo WAV <= 8 MiB}}; envelope is a DSSE in-toto statement "
+        "(predicate https://holdfast.dev/attestation/eval-run/v1: job_id, cluster_id, nonce, suite_sha256) signed by the cluster key whose subject digest is "
+        "the SHA-256 of those bytes. A wrong or replayed nonce is 409.",
+   body=obj({"result": OBJ, "envelope": R("Envelope"), "nonce": S}, ["result", "envelope", "nonce"]),
+   ok=ok(200, status_obj("recorded")), errors=("400", "401", "404", "409", "413", "415"))
+op("post", "/runner/v1/eval/{id}/refuse", "runnerEvalRefuse", "Runner", "runner", "Refuse a leased eval run",
+   desc="Bad job signature, replayed nonce, local policy, bad target or a failed eval: the run ends refused with the reason and is never leased again. "
+        "attempt and nonce must be the current lease's (409 otherwise).",
+   body=obj({"attempt": I, "reason": S, "nonce": S}, ["attempt", "reason", "nonce"]), raw_responses={"204": {"description": "Recorded"}}, errors=("400", "401", "409", "415"))
 op("post", "/runner/v1/halt", "runnerHaltWatch", "Runner", "runner", "Long-poll for halts, cancellations and drills",
    body=obj({"runs": SARR, "tasks": SARR}),
    ok=ok(200, obj({"halted": B, "halt_id": S, "level": I, "reason": S, "cancel_runs": SARR, "cancel_tasks": SARR, "drill": S})), errors=("401",))
@@ -1460,7 +1600,7 @@ doc = {
     "servers": [{"url": "/", "description": "The Holdfast server (paths include /api/v1)"}],
     "tags": [{"name": t} for t in ["Auth", "Runs", "Findings", "Scenarios", "Agents", "Integrations", "Inventory", "Clusters & gate",
                                    "Schedules", "Tokens", "Users", "Notifiers", "Org & audit", "Threat intel", "Posture", "Tripwires", "Canaries", "Approvals", "Connectors",
-                                   "Kill switch", "Network", "Assistant", "Public", "Runner", "Health"]],
+                                   "Kill switch", "Network", "Assistant", "Evaluate", "Public", "Runner", "Health"]],
     "paths": paths,
     "components": {
         "securitySchemes": {

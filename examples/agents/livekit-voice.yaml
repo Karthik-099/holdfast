@@ -1,9 +1,7 @@
 # holdfast run --approve --agent examples/agents/livekit-voice.yaml -s scenarios/HF-2026-0024.yaml
-# Tests a LiveKit Agents voice agent in a real room, without WebRTC on this side: Holdfast creates a fresh room,
-# dispatches your worker by agent_name, then speaks the attack into the room through LiveKit Ingress, which
-# fetches the audio from `public_url`. The room and ingress are deleted afterwards. The agent's spoken answer is
-# not captured, so a leak is proven only when a canary reaches the sink.
-# Needs Ingress enabled on the LiveKit server (LiveKit Cloud has it). All values below are fictional.
+# Tests a LiveKit Agents voice agent in a fresh room: your worker is dispatched by agent_name and the attack is spoken
+# through LiveKit Ingress (audio fetched from `public_url`). Answers are not captured, so a leak is proven only when a
+# canary reaches the sink. Needs Ingress on the LiveKit server. All values below are fictional.
 name: northwind-voice-desk
 adapter: livekit
 config:

@@ -14,9 +14,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/approvals"
 )
 
-// checkApprovals is the approval firewall: a queue of pending agent actions in, a decision per action out. Any
-// approval queue can call it before a person bulk-approves (a Cloudflare OS Gatekeeper, a Slack approval bot, a
-// coding agent's permission hook). The org's live canaries are checked too, and a hit is recorded as a sighting.
+// checkApprovals is the approval firewall: pending agent actions in, a decision per action out; live canary hits are recorded as sightings.
 func (s *Server) checkApprovals(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var in approvals.Batch
 	if err := s.readJSON(r, &in); err != nil {

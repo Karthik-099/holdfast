@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Builds the whole public website into site/out: the marketing site (site/, with the attack pages from scenarios/
-# and the API reference from api/openapi.yaml, both read at build time) plus the console demo (web/) at /demo/.
+# Builds the public website into site/out: the marketing site (site/) plus the console demo (web/) at /demo/.
 # Cloudflare Pages: build command `bash scripts/build-pages.sh`, output directory `site/out`, NODE_VERSION=22.
 set -euo pipefail
 cd "$(dirname "$0")/.."

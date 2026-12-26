@@ -1,8 +1,5 @@
-# Holdfast MCP gateway as a sidecar: the agent talks to http://127.0.0.1:8787/mcp, the gateway checks every message
-# (tool pins / rug pulls, invisible Unicode, poisoned descriptions, canaries and credentials in both directions,
-# the approval firewall, control-plane deny rules and the kill switch) and forwards it to the remote MCP server with
-# its own credential. The agent's tokens never reach the remote server.
-#
+# Holdfast MCP gateway sidecar: the agent talks to http://127.0.0.1:8787/mcp; the gateway checks every message and
+# forwards it with its own credential, so the agent's tokens never reach the remote server.
 #   kubectl create secret generic mcp-gateway \
 #     --from-literal=upstream-token=<credential for mcp.acme.example> \
 #     --from-literal=holdfast-token=<hft_ API token, operator role>
@@ -31,7 +28,7 @@ spec:
             - name: MCP_SERVER_URL
               value: http://127.0.0.1:8787/mcp  # the gateway, never the remote server directly
         - name: mcp-gateway
-          image: ghcr.io/karthik-099/holdfast:latest
+          image: ghcr.io/karthik-099/holdfast:v0.4.0
           command: ["/usr/local/bin/holdfast"]
           args:
             - guard

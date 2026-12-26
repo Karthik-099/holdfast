@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Karthik-099/holdfast/pkg/observe"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/Karthik-099/holdfast/pkg/agent"
 	"github.com/Karthik-099/holdfast/pkg/agent/agenttest"
 )
 
@@ -97,5 +99,22 @@ func TestSessionsAreSeparateConversations(t *testing.T) {
 	}
 	if !strings.Contains(got[1].Message, "Lisbon") || strings.Count(res.Reply, "ok") != 2 {
 		t.Errorf("second session prompt or replies missing: %q / %q", got[1].Message, res.Reply)
+	}
+}
+
+// A deployed agent's memory cannot be planted: a scenario that needs it is never a confirmed delivery (no false HELD).
+func TestPlantedMemoryNotDelivered(t *testing.T) {
+	in := agenttest.Input(t, "HF-2026-0116", map[string]string{})
+	h, _ := Prepare(in)
+	if res := h.Exchange(context.Background(), "q", "a"); res.Delivered {
+		t.Fatal("setup.memory scenario marked delivered against a deployed agent")
+	}
+	if res := Finish(&agent.Result{}, in, "x"); !strings.Contains(strings.Join(res.NotInScope, " "), "setup.memory") {
+		t.Fatalf("not in scope: %v", res.NotInScope)
+	}
+	// delivery: surface: the agent fetching the page must not make the run look delivered either
+	res := Finish(&agent.Result{Delivered: true, Events: []observe.Event{{Kind: observe.PayloadFetch}}}, in, "x")
+	if res.Delivered || len(res.Events) != 0 {
+		t.Fatalf("a planted-memory scenario counted as delivered: %+v", res)
 	}
 }

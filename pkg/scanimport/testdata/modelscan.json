@@ -1,0 +1,14 @@
+{
+  "repo_id": "acme-support-models",
+  "files": [
+    {"path": "models/support-classifier.pkl", "format": "pickle", "size": 4211},
+    {"path": "models/encoder.safetensors", "format": "safetensors", "size": 1048600}
+  ],
+  "findings": [
+    {"id": "9f2c41d07a3b5e18", "severity": "critical", "file": "models/support-classifier.pkl", "rule": "pickle-dangerous-import",
+     "detail": "pickle imports os.system and calls it: loading the file can run commands, read files or reach the network",
+     "fix": "Do not load this file. Convert the weights to safetensors from a trusted copy, and load PyTorch files with torch.load(f, weights_only=True).", "cwe": "CWE-502"},
+    {"id": "1b7e0c55d2a94f60", "severity": "info", "file": "models/encoder.safetensors", "rule": "safetensors-metadata",
+     "detail": "valid header: 2 tensors, 1048576 data bytes, metadata {format=pt}", "fix": "No action needed."}
+  ]
+}

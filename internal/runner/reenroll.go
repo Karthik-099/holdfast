@@ -24,11 +24,9 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/version"
 )
 
-// Re-enrolment after a level 2 kill-switch halt revoked the runner token. The control plane only accepts a NEW
-// one-time enrollment token an admin minted after the resume (the halt cleared any unused one, and minting is
-// refused while a level 2+ halt covers the cluster), so a revoked runner cannot bring itself back. When that token
-// appears in enroll_token_file (a mounted Secret, re-read on every attempt) or HOLDFAST_ENROLL_TOKEN, the runner
-// re-enrols with a NEW signing key, keeping the old one as signing.key.prev to verify earlier evidence.
+// Re-enrolment after a level 2 halt revoked the runner token: only a NEW enrollment token an admin minted after
+// the resume is accepted, so a revoked runner cannot bring itself back. It re-enrols with a NEW signing key and
+// keeps the old one as signing.key.prev to verify earlier evidence.
 
 // revokedPoll is how often a revoked runner re-reads its token file: a Kubernetes Secret update reaches the
 // mounted file within about a minute, so this adds little.
@@ -119,8 +117,8 @@ func (r *Runner) saveCreds() error {
 	return os.Rename(tmp, p)
 }
 
-// reenroll is called after the control plane rejected the runner token rejected (401). It reports whether the
-// runner now holds a different token: re-enrolled here, or by another goroutine meanwhile.
+// reenroll is called after the control plane rejected the runner token (401). It reports whether the runner
+// now holds a different token: re-enrolled here, or by another goroutine meanwhile.
 func (r *Runner) reenroll(ctx context.Context, rejected string) bool {
 	r.reenrollMu.Lock()
 	defer r.reenrollMu.Unlock()

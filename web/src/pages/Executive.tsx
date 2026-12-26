@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Agent, type AttackPath, type Control, type Org, type Overview, type PostureData, type Remediation, type Scenario } from '../api'
+import { api, type Agent, type AttackPath, type Org, type Overview, type PostureData, type Remediation } from '../api'
+import { FrameworkCoverage } from './Coverage'
 import { Term } from '../components/Term'
 import { Loading, PageHead, Severity, ago, useApi } from '../ui'
 import { Spark } from './Overview'
@@ -28,8 +29,6 @@ export default function Executive() {
   const ov = useApi(() => api.get<Overview>('/overview'))
   const agents = useApi(() => api.get<Agent[]>('/agents'))
   const findings = useApi(() => api.get<Remediation[]>('/findings?status=open'))
-  const controls = useApi(() => api.get<Control[]>('/controls'))
-  const scenarios = useApi(() => api.get<Scenario[]>('/scenarios'))
   const paths = useApi(() => api.get<AttackPath[]>('/attack-paths'))
   const org = useApi(() => api.get<Org>('/org'))
   if (!posture.data || !ov.data || !agents.data || !findings.data) return <Loading error={posture.error ?? ov.error ?? agents.error ?? findings.error} />
@@ -50,19 +49,6 @@ export default function Executive() {
   const risks = [...byScenario.values()].sort((x, y) => SEV.indexOf(x[0].severity) - SEV.indexOf(y[0].severity) || y.length - x.length).slice(0, 5)
   const untested = (paths.data ?? []).filter(x => x.complete && !x.agent_id)
   const urgent = open.filter(f => f.severity === 'critical' || f.severity === 'high').sort((x, y) => (x.due_at ?? '').localeCompare(y.due_at ?? ''))
-
-  // compliance: a control is evidenced when a scenario mapped to it has a latest verdict; failing if any of those breached
-  const latest = new Map<string, string[]>()
-  for (const v of verdicts) latest.set(v.scenario_id, [...(latest.get(v.scenario_id) ?? []), v.verdict])
-  const fw = new Map<string, { name: string; pass: number; fail: number; none: number }>()
-  for (const c of controls.data ?? []) {
-    const vs = (scenarios.data ?? []).filter(s => s.spec.controls?.includes(c.id)).flatMap(s => latest.get(s.id) ?? [])
-    const row = fw.get(c.framework) ?? { name: c.framework_name, pass: 0, fail: 0, none: 0 }
-    if (!vs.length) row.none++
-    else if (vs.includes('BREACHED')) row.fail++
-    else row.pass++
-    fw.set(c.framework, row)
-  }
 
   return (
     <div className="exec-page">
@@ -125,23 +111,7 @@ export default function Executive() {
         {urgent.length > 10 && <p className="muted" style={{ marginBottom: 0 }}>And {urgent.length - 10} more on the <Link to="/findings">findings page</Link>.</p>}
       </div>
 
-      <div className="card">
-        <div className="spread"><h2 style={{ margin: 0 }}>Compliance coverage</h2><div className="legend"><span><i style={{ background: 'var(--held)' }} />Evidenced, passing</span><span><i style={{ background: 'var(--breached)' }} />Evidenced, failing</span><span><i style={{ background: 'var(--neutral-bg)' }} />No evidence yet</span></div></div>
-        <p className="muted" style={{ margin: '6px 0 8px', fontSize: 13 }}>Each attack scenario is mapped to the controls it tests. A control counts as evidenced once a signed run covers it.</p>
-        {fw.size === 0 ? <p className="muted">No frameworks loaded.</p> : [...fw.entries()].map(([k, r]) => {
-          const n = r.pass + r.fail + r.none
-          return (
-            <div key={k} className="fw-row">
-              <div><strong>{r.name.split(' (')[0]}</strong><div className="muted" style={{ fontSize: 12 }}>{n} control{n > 1 ? 's' : ''}</div></div>
-              <div className="bar" role="img" aria-label={`${r.pass} passing, ${r.fail} failing, ${r.none} without evidence`}>
-                <span style={{ width: (r.pass / n) * 100 + '%', background: 'var(--held)' }} />
-                <span style={{ width: (r.fail / n) * 100 + '%', background: 'var(--breached)' }} />
-              </div>
-              <div className="num" style={{ textAlign: 'right' }}>{Math.round(((r.pass + r.fail) / n) * 100)}% covered</div>
-            </div>
-          )
-        })}
-      </div>
+      <FrameworkCoverage />
       <p className="muted" style={{ fontSize: 12, marginTop: 16 }}>Verdicts come from a deterministic judge watching fake <Term k="canary">canary</Term> secrets during approved attacks; each result is a signed <Term k="attestation" /> an auditor can verify independently.</p>
     </div>
   )

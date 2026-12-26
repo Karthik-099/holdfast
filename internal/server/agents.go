@@ -83,9 +83,7 @@ func splitConfig(cfg map[string]string) (adapter, sb, rt map[string]string) {
 	return adapter, sb, rt
 }
 
-// testedConfig is the behaviour-relevant configuration of an agent: what the deployment gate considers tested.
-// plain is the stored non-secret config, so secrets (API keys) are never part of it; red-team settings change how
-// Holdfast attacks, not how the agent behaves, so they are left out too.
+// testedConfig is what the gate considers tested: non-secret config without red-team settings, which change the attack, not the agent.
 type testedConfig struct {
 	Adapter     string            `json:"adapter"`
 	Sandbox     string            `json:"sandbox"`
@@ -177,8 +175,7 @@ type Agent struct {
 	ConfigFingerprint *string    `db:"config_fingerprint" json:"config_fingerprint"`
 	ConfigChangedAt   *time.Time `db:"config_changed_at" json:"config_changed_at"`
 	PublicBadge       bool       `db:"public_badge" json:"public_badge"` // opted in to the public badge (org public_badges must be on too)
-	// Retest lists the scenarios that must hold again on the changed configuration (agentchange.go): non-empty
-	// means changed since last test
+	// Retest lists the scenarios that must hold again on the changed configuration (agentchange.go).
 	Retest []string `db:"-" json:"retest"`
 }
 
@@ -445,9 +442,7 @@ func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request, p *Principa
 	return nil
 }
 
-// liveJob loads and decrypts the agent a leased run targets, and stamps the run with the configuration it is about
-// to test. Credentials travel only to the runner that owns the agent, over its authenticated channel, exactly like
-// integration tasks.
+// liveJob decrypts the leased run's agent; its credentials go only to the owning runner over its authenticated channel.
 func (s *Server) liveJob(ctx context.Context, tx pgx.Tx, agentID, runID string) (*engine.Live, error) {
 	var name, adapter, sb, environment, override string
 	var cfg map[string]string

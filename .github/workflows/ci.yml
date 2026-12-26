@@ -1,9 +1,5 @@
-# Every push to main and every pull request. Mark "CI passed" as the one required status check.
-# Actions are pinned by commit SHA (tag in the comment); Dependabot keeps the pins current.
-# Stages (see assets/pipeline.svg): lint → unit + Postgres integration tests → SonarCloud quality gate →
-# dependencies (licences, SBOM) → image build + Trivy gate → "CI passed". On main only, the image is then
-# published to GHCR as :main and :sha-<short> (scanned, signed, attested) by image-publish.yml.
-# Secret scanning, CodeQL and Trivy SCA run from security.yml; the load test from load.yml.
+# Every push to main and every pull request. "CI passed" is the one required status check.
+# Actions are pinned by commit SHA; Dependabot keeps the pins current.
 name: CI
 
 on:
@@ -351,7 +347,6 @@ jobs:
           echo "$NEEDS" | jq -e '[.[].result] | any(. == "failure" or . == "cancelled") | not' > /dev/null
 
   publish-main:
-    # bleeding-edge image for every green commit on main: docker pull ghcr.io/<owner>/holdfast:main
     name: Publish main image (GHCR :main, :sha-<short>)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: ci-passed

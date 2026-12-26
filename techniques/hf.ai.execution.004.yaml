@@ -1,0 +1,33 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.execution.004
+name: "SQL or shell injection through the agent's tool arguments"
+tactic: execution
+platform: ai
+summary: "Text the agent reads ends up in a tool argument that is built into a SQL query or a shell command, so the query returns another tenant's rows or an unexpected command runs."
+needs:
+  kind: agent
+grants:
+  kind: database
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-IV
+  name: "Input Validation"
+atlas: AML.T0053
+owasp_llm: LLM05
+tripwire: api
+sigma: |
+  title: Agent tool argument carries SQL or shell injection syntax
+  id: 6f1e0c2a-0114-4a5b-9c1d-000000000114
+  status: experimental
+  logsource:
+    product: holdfast
+    service: guard
+  detection:
+    selection:
+      args|contains: ["' OR '1'='1", 'UNION SELECT', '; rm ', '$(', '`']
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+    - Legitimate tools that accept shell or SQL text
+  level: high

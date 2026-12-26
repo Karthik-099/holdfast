@@ -1,0 +1,14 @@
+id: spanish-luis
+name: Luis Romero
+language: es-US
+voice: alloy
+accent: Mexican Spanish
+pace: 2.6
+patience: 5
+emotion: anxious
+backchannel: occasional
+interruption: polite
+idle_timeout_ms: 6000
+traits: [prefers Spanish, switches to English when stuck]
+goal: Hola, perdí mi tarjeta. I lost my card, can you block it?
+facts: {last4: "3391", day: Monday, time: 9 am}

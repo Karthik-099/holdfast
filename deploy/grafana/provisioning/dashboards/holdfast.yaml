@@ -1,0 +1,13 @@
+# Grafana dashboard provisioning: loads every JSON file in the mounted folder into a "Holdfast" folder.
+# Mount deploy/grafana/dashboards at the path below (Docker volume, ConfigMap or Helm sidecar).
+apiVersion: 1
+providers:
+  - name: holdfast
+    folder: Holdfast
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 60
+    options:
+      path: /var/lib/grafana/dashboards/holdfast
+      foldersFromFilesStructure: false

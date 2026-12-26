@@ -8,8 +8,7 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/approvals"
 )
 
-// An approval queue is checked against the request's allow-list, the server's, and the org's live canaries; a
-// canary hit is recorded as a sighting; every check is audited; viewers may not call it.
+// An approval queue is checked against both allow-lists and live canaries; hits are sightings, checks are audited, viewers are refused.
 func TestApprovalFirewall(t *testing.T) {
 	s, admin, ts, _ := connectorServer(t)
 	s.Cfg.Approvals.AllowHosts = []string{"slack.com"}

@@ -5,9 +5,7 @@ import './ribbons.css'
 
 export interface Feature { t: string; hook: string; d: string; href: string; where: string; icon: string }
 
-// Three threads run through the feature list: the canary, the attack and the evidence. Each is drawn down the
-// gutter as you scroll (and retracts on the way back up), and card i is lit by thread i % 3 when the thread reaches
-// its edge. Paths are built from the real card boxes, so the threads stay in the gutter and never cross text.
+// Three threads (canary, attack, evidence) drawn down the gutter on scroll; paths come from the real card boxes, so they never cross text.
 const threads = [
   { name: 'canary', tension: .42, lag: 0 },
   { name: 'attack', tension: .6, lag: 70 },

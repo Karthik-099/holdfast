@@ -14,8 +14,7 @@ import (
 	"time"
 )
 
-// Google Chat and Discord (notify, through incoming webhooks), Azure DevOps work items (ticketing), and Sumo Logic
-// and Grafana Loki (SIEM). Every call goes through vendorDo and so through the SSRF-guarded connector client.
+// Google Chat, Discord, Azure DevOps, Sumo Logic and Loki; every call goes through the SSRF-guarded vendorDo.
 
 func init() {
 	audit := connField{Key: "audit", Label: "Include audit log", Options: []string{"true", "false"}}
@@ -75,8 +74,6 @@ func (s *Server) sendChat(ctx context.Context, c *loadedConnector, ev *Event) er
 	text = strings.NewReplacer("<", "(", ">", ")").Replace(text)
 	return s.vendorDo(ctx, "Google Chat", http.MethodPost, c.Cfg["url"], nil, map[string]string{"text": truncate(text, 4000)}, nil)
 }
-
-// --- Azure DevOps ---
 
 type azureDevOps struct {
 	s   *Server
@@ -150,8 +147,6 @@ func (a *azureDevOps) setOpen(ctx context.Context, id string, open bool) error {
 	return a.do(ctx, http.MethodPatch, "/workitems/"+url.PathEscape(id)+"?api-version=7.1", true,
 		[]map[string]any{{"op": "add", "path": "/fields/System.State", "value": state}}, nil)
 }
-
-// --- SIEM ---
 
 func (s *Server) sendSumo(ctx context.Context, c *loadedConnector, evs []Event) error {
 	var buf bytes.Buffer

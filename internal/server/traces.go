@@ -20,17 +20,16 @@ import (
 const maxTraceBytes = 16 << 20
 
 type TraceImport struct {
-	ID        string              `json:"id"`
-	Name      string              `json:"name"`
-	Source    string              `json:"source"`
-	AgentID   *string             `json:"agent_id"`
-	Spans     int                 `json:"spans"`
-	Sessions  []otelgenai.Session `json:"sessions,omitempty"`
-	Flags     []otelgenai.Flag    `json:"flags"`
-	CreatedBy string              `json:"created_by"`
-	CreatedAt time.Time           `json:"created_at"`
-	// summaries only
-	SessionCount *int `json:"session_count,omitempty"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Source       string              `json:"source"`
+	AgentID      *string             `json:"agent_id"`
+	Spans        int                 `json:"spans"`
+	Sessions     []otelgenai.Session `json:"sessions,omitempty"`
+	Flags        []otelgenai.Flag    `json:"flags"`
+	CreatedBy    string              `json:"created_by"`
+	CreatedAt    time.Time           `json:"created_at"`
+	SessionCount *int                `json:"session_count,omitempty"`
 }
 
 // tracePolicy gathers what a trace is checked against: the org's live canaries and tripwires, the agent's allowed

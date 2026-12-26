@@ -497,8 +497,6 @@ func (rp *Remote) pipeSSE(ctx context.Context, w http.ResponseWriter, body io.Re
 	}
 }
 
-// --- legacy HTTP+SSE (2024-11-05) ---
-
 type legacyStream struct {
 	post   atomic.Pointer[string] // the upstream message URL from the endpoint event
 	inject chan []byte            // refusals for the client, delivered on its stream

@@ -100,7 +100,6 @@ func (s *Server) workers(ctx context.Context) {
 	}
 }
 
-// RunSchedules creates pre-approved runs for every due schedule and advances its next run time.
 const outboxKeep = 30 * 24 * time.Hour
 
 // pruneLimits drops expired rate-limit windows and Slack replay entries; checks ignore them anyway, this bounds size.
@@ -128,6 +127,7 @@ func (s *Server) pruneLimits(ctx context.Context) error {
 	})
 }
 
+// RunSchedules creates pre-approved runs for every due schedule and advances its next run time.
 func (s *Server) RunSchedules(ctx context.Context) (int, error) {
 	n := 0
 	err := s.DB.AsSystem(ctx, func(tx pgx.Tx) error {

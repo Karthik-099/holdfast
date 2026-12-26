@@ -175,6 +175,7 @@ func (r *Runner) Run(ctx context.Context) {
 	}()
 	go r.watchHalts(ctx)
 	go r.watchLocal(ctx)
+	go r.evalWorker(ctx) // simulated-caller evaluations (eval.go)
 	if r.cfg.Metrics.Addr != "" {
 		go r.serveMetrics(ctx)
 	}

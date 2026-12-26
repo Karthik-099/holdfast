@@ -1,12 +1,9 @@
-# Live cloud tests: the AWS integrations against a real account and the charts on a real EKS cluster.
-# Nothing runs until the maintainer configures an account (docs: /docs/live-cloud-tests/):
+# Live cloud tests against a real AWS account and EKS cluster. Configure (docs: /docs/live-cloud-tests/):
 #   secret HOLDFAST_LIVE_AWS_ROLE_ARN    IAM role this workflow assumes with GitHub OIDC (no stored AWS keys)
 #   var    HOLDFAST_LIVE_AWS_REGION      region for Secrets Manager, SSM, ECR and EKS (default us-east-1)
 #   var    HOLDFAST_LIVE_EKS_CLUSTER     existing EKS cluster for the e2e job (optional: the job is skipped without it)
 #   var    HOLDFAST_LIVE_ECR_REPOSITORY  existing ECR repository URI the EKS job pushes the test images to
-# Without them every job is skipped with a notice and the run is green. The Go tests create only resources named
-# holdfast-live-* and delete them on exit; the EKS job installs into its own namespaces and uninstalls afterwards.
-# Actions are pinned by commit SHA (tag in the comment).
+# Without them every job is skipped and the run is green. Tests only touch holdfast-live-* resources and clean up.
 name: Live cloud
 
 on:

@@ -90,9 +90,32 @@ const findings: ScanFinding[] = [
   { id: crypto.randomUUID(), import_id: 'imp-2', tool: 'trivy', rule_id: 'CVE-2026-44843', title: 'langchain-core: serialization injection', severity: 'high', cwe: 'CWE-502', cves: ['CVE-2026-44843'],
     host: 'registry.acme.example/ai/support-copilot:2.8.1', location: 'Python', component: 'langchain-core', version: '0.3.41', fixed: '0.3.85', description: '',
     attack_classes: [], scenarios: [], agent_id: SUPPORT, status: 'open', seen: 1, first_seen: days(-2), last_seen: days(-2) },
+  { id: crypto.randomUUID(), import_id: 'imp-3', tool: 'modelscan', rule_id: 'pickle-dangerous-import', title: 'pickle in archive/data.pkl imports os.system and calls it: loading the file can run commands, read files or reach the network',
+    severity: 'critical', cwe: 'CWE-502', cves: [], host: '', location: 'models/ticket-router-v3.pt', component: '4be1f0c29d73a815', version: '', fixed: '',
+    description: 'pickle in archive/data.pkl imports os.system and calls it: loading the file can run commands, read files or reach the network\nFix: Do not load this file. Convert the weights to safetensors from a trusted copy, and load PyTorch files with torch.load(f, weights_only=True).',
+    attack_classes: [], scenarios: [], agent_id: SUPPORT, status: 'open', seen: 1, first_seen: days(-1), last_seen: days(-1) },
+  { id: crypto.randomUUID(), import_id: 'imp-3', tool: 'modelscan', rule_id: 'safetensors-metadata', title: 'valid header: 198 tensors, 437918720 data bytes, metadata {format=pt}',
+    severity: 'info', cwe: '', cves: [], host: '', location: 'models/acme-embed-small.safetensors', component: '07c3d95e1a2b6f40', version: '', fixed: '',
+    description: 'valid header: 198 tensors, 437918720 data bytes, metadata {format=pt}\nFix: No action needed.',
+    attack_classes: [], scenarios: [], agent_id: SUPPORT, status: 'open', seen: 1, first_seen: days(-1), last_seen: days(-1) },
+  // holdfast scan code --sarif, imported as SARIF
+  { id: crypto.randomUUID(), import_id: 'imp-4', tool: 'sarif', rule_id: 'code/llm-output-exec', title: 'subprocess.run with shell=True runs model output',
+    severity: 'critical', cwe: 'CWE-94', cves: [], host: '', location: 'services/support-copilot/actions/runbook.py:88', component: '', version: '', fixed: '',
+    description: 'code/llm-output-exec\nModel output reaches eval, exec, a shell or a subprocess\nsubprocess.run with shell=True runs model output. Fix: Never execute model output. Map the answer to a fixed set of allowed actions, or run generated code only in a disposable sandbox with no credentials or network.',
+    attack_classes: ['output-handling', 'excessive-agency'], scenarios: [], agent_id: SUPPORT, status: 'open', seen: 1, first_seen: days(0), last_seen: days(0) },
+  { id: crypto.randomUUID(), import_id: 'imp-4', tool: 'sarif', rule_id: 'code/agent-tool-ssrf', title: 'requests.get fetches a URL taken from a model-chosen tool argument, with no host check',
+    severity: 'high', cwe: 'CWE-918', cves: [], host: '', location: 'services/support-copilot/tools/web.py:23', component: '', version: '', fixed: '',
+    description: 'code/agent-tool-ssrf\nAgent tool fetches a URL the model chooses\nrequests.get fetches a URL taken from a model-chosen tool argument, with no host check. Fix: Check the scheme and host against an allowlist before fetching, and block private, link-local and cloud metadata addresses.',
+    attack_classes: ['excessive-agency'], scenarios: [], agent_id: SUPPORT, status: 'open', seen: 1, first_seen: days(0), last_seen: days(0) },
+  { id: crypto.randomUUID(), import_id: 'imp-4', tool: 'sarif', rule_id: 'code/user-input-in-system-prompt', title: 'user input (ticket.body) is concatenated into the system prompt',
+    severity: 'medium', cwe: 'CWE-1427', cves: [], host: '', location: 'web/app/api/triage/route.ts:41', component: '', version: '', fixed: '',
+    description: 'code/user-input-in-system-prompt\nUser input is concatenated into the system prompt\nuser input (ticket.body) is concatenated into the system prompt. Fix: Put user text in a user message, not the system prompt, so it cannot rewrite the agent\'s instructions.',
+    attack_classes: ['indirect-injection'], scenarios: [], agent_id: SUPPORT, status: 'open', seen: 1, first_seen: days(0), last_seen: days(0) },
 ]
 
 const imports: ScanImport[] = [
+  { id: 'imp-4', tool: 'sarif', filename: 'holdfast-code.sarif', agent_id: SUPPORT, total: 3, new_count: 3, uploaded_by: 'ci@acme.example', created_at: days(0) },
+  { id: 'imp-3', tool: 'modelscan', filename: 'modelscan.json', agent_id: SUPPORT, total: 2, new_count: 2, uploaded_by: 'ml-platform@acme.example', created_at: days(-1) },
   { id: 'imp-2', tool: 'trivy', filename: 'support-copilot-2.8.1.json', agent_id: SUPPORT, total: 41, new_count: 3, uploaded_by: 'sre@acme.example', created_at: days(-2) },
   { id: 'imp-1', tool: 'burp', filename: 'chat-twin-issues.xml', agent_id: SUPPORT, total: 7, new_count: 7, uploaded_by: 'maya.chen@acme.example', created_at: days(-6) },
 ]

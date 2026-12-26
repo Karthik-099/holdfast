@@ -1,6 +1,4 @@
-// Demo backend for prompt/model change regression (internal/server agentchange.go). Fictional data for the
-// fictional Acme Inc.: support-copilot's system prompt and model changed, two of the queued reruns held again and
-// one waits for approval, so the agent shows as changed since last test.
+// Demo backend for prompt/model change regression (internal/server agentchange.go), fictional Acme Inc. data.
 import type { Agent, AgentChange, Run } from '../api'
 
 type Db = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any

@@ -1,7 +1,6 @@
 // Holdfast canary tripwire for the egress proxy of Claude Managed Agents on Cloudflare.
-// Paste this module as the `code` of a `proxy` egress rule (a Cloudflare Worker ES module). It blocks and logs any
-// request that carries one of your Holdfast canaries, so a canary planted in production data that an agent tries to
-// send out is stopped and shows up in Workers Logs. Every other request is forwarded.
+// Paste this module as the `code` of a `proxy` egress rule. It blocks and logs any request carrying one of your
+// Holdfast canaries (visible in Workers Logs) and forwards every other request.
 //
 // Canaries carry no fixed marker, so the proxy matches the real ones, from either or both of:
 //   CANARY_NEEDLES      the canary needles themselves, one per line or comma-separated (a Worker secret)

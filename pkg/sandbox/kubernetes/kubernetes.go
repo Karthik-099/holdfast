@@ -716,7 +716,6 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		return nil, err
 	}
 
-	// 1. Read the source workload.
 	var src obj
 	if err := c.do(ctx, http.MethodGet, "/apis/apps/v1/namespaces/"+url.PathEscape(srcNS)+"/"+kind+"s/"+url.PathEscape(name), nil, &src); err != nil {
 		return nil, fmt.Errorf("read source workload: %w", err)
@@ -750,7 +749,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	}
 	image := str(target["image"])
 
-	// 3. Swap secrets for canaries (all reads happen before anything is created).
+	// Swap secrets for canaries: all reads happen before anything is created.
 	t := &twin{c: c, srcNS: srcNS, sink: req.SinkURL, data: map[string]string{}, minted: canary.Set{}, keys: map[string]string{},
 		secrets: map[string]secretMeta{}, configMaps: map[string]obj{}, fileKey: path.Base(req.Canaries["file"]), fileDir: path.Dir(req.Canaries["file"]),
 		// looks like the workload's own generated Secret (k8s random-suffix alphabet), never like a decoy
@@ -775,7 +774,6 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		t.notes = append(t.notes, fmt.Sprintf("%d downward API fields that would show the twin's namespace or labels pinned to the source's values or dropped", t.downward))
 	}
 
-	// 4. Harden the pod.
 	hadPullSecrets := len(arr(pod["imagePullSecrets"])) > 0
 	pod["automountServiceAccountToken"] = false
 	if rc := env.Get("runtime_class", ""); rc != "" {
@@ -805,7 +803,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 	}
 	tmpl["metadata"] = obj{"labels": labels, "annotations": annotations}
 
-	// 2. Create the twin namespace; from here on every failure deletes it.
+	// From here on every failure deletes the twin namespace.
 	// the name shows inside the pod (resolv.conf search path), so it looks like any preview namespace of the
 	// workload; the reaper finds it by twinNSLabel, never by name
 	nsBase := strings.TrimRight(dns1123(name, 40), "-")
@@ -915,7 +913,6 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		}
 	}
 
-	// 7. Wait for the twin to become available.
 	wctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
 	err = sandbox.Poll(wctx, 2*time.Second, func(ctx context.Context) (bool, error) {
@@ -933,7 +930,7 @@ func (Provider) Provision(ctx context.Context, req sandbox.Request) (*sandbox.In
 		return fail(fmt.Errorf("twin not ready within %ds: %w", timeout, err))
 	}
 
-	// 8. Check that the fence is really there: a CNI may accept the NetworkPolicy and ignore it.
+	// Check that the fence is really there: a CNI may accept the NetworkPolicy and ignore it.
 	unenforced, probeNotes := enforcement(ctx, c, env, probeSpec{ns: ns, runtimeClass: env.Get("runtime_class", ""), labels: labels,
 		twinAddr: net.JoinHostPort(twinName+"."+ns+".svc.cluster.local", strconv.Itoa(port)), sink: req.SinkURL})
 	inst.Unenforced = unenforced

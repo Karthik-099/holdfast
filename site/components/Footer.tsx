@@ -17,7 +17,7 @@ export default function Footer() {
             <Link prefetch={false} href="/integrations/" className="foot-cf"><img src={asset('/logos/cloudflare.svg')} alt="" width={44} height={20} loading="lazy" /> Live integration with Cloudflare <span aria-hidden="true">→</span></Link>
           </div>
           <div><h4>Product</h4><ul>
-            <li><a href={asset('/demo/')}>Live demo</a></li><li><Link prefetch={false} href="/use-cases/">Use cases</Link></li><li><Link prefetch={false} href="/compare/">Compare</Link></li><li><Link prefetch={false} href="/integrations/">Integrations</Link></li>
+            <li><a href={asset('/demo/')}>Live demo</a></li><li><Link prefetch={false} href="/challenge/">Canary challenge</Link></li><li><Link prefetch={false} href="/use-cases/">Use cases</Link></li><li><Link prefetch={false} href="/compare/">Compare</Link></li><li><Link prefetch={false} href="/integrations/">Integrations</Link></li>
             <li><Link prefetch={false} href="/attacks/">Attack library</Link></li><li><Link prefetch={false} href="/research/">Research</Link></li><li><Link prefetch={false} href="/changelog/">Changelog</Link></li>
           </ul></div>
           <div><h4>Developers</h4><ul>

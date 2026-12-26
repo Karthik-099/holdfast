@@ -93,7 +93,6 @@ func TestAssuranceReportBadgeSecurityTxt(t *testing.T) {
 		return resp.StatusCode, resp.Header, string(b)
 	}
 
-	// executive report
 	if code, _, _ := get(admin.http, "/api/v1/reports/executive?from=2026-01-01&to=2025-01-01"); code != http.StatusBadRequest {
 		t.Fatalf("inverted range: %d", code)
 	}
@@ -187,7 +186,6 @@ func TestAssuranceReportBadgeSecurityTxt(t *testing.T) {
 		t.Fatalf("badge json weak: %s", body)
 	}
 
-	// security.txt
 	code, h, body = get(anon, "/.well-known/security.txt")
 	if code != http.StatusOK || h.Get("Content-Type") != "text/plain; charset=utf-8" || !strings.Contains(body, "Contact: https://github.com/") ||
 		!strings.Contains(body, "Canonical: https://holdfast.example.test/.well-known/security.txt") || !strings.Contains(body, "Expires: ") {

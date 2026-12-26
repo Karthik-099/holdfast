@@ -123,7 +123,7 @@ func readConfig(server map[string]string, secretKeys []string, config, sensitive
 }
 
 // sendConfig merges config and sensitive_config for the API. Keys dropped since the last apply are sent
-// blank, which the server treats as "remove" (and, for secrets, "keep": the server cannot be told to clear one).
+// blank, which the server treats as "remove" (for secrets, "keep").
 func sendConfig(config, sensitive map[string]string, prior ...map[string]string) map[string]string {
 	cfg := map[string]string{}
 	for _, p := range prior {

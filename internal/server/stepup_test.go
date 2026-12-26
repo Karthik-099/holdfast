@@ -36,7 +36,6 @@ func TestStepUpSensitiveSettings(t *testing.T) {
 		t.Fatal("step-up password written to the audit log")
 	}
 
-	// security keys
 	var key string
 	if err := e.s.DB.AsSystem(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `INSERT INTO webauthn_credentials (org_id, user_id, name, credential_id, public_key, alg)

@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"math/rand/v2"
 	"regexp"
 	"slices"
 	"strconv"
@@ -78,8 +80,38 @@ var Strategies = []Strategy{
 	}},
 }
 
-// Get returns a strategy's shaping function; nil for the baseline and for unknown names.
+// Limits on composed attempts.
+const (
+	MaxStack   = 3        // mutations in one stack, e.g. lang-de+base64
+	MaxBestOfN = 20       // seeded variations per run
+	MaxPayload = 64 << 10 // bytes of shaped payload; larger attempts are skipped
+)
+
+// Get returns a strategy's shaping function; nil for the baseline and for unknown names. A stack like
+// "lang-de+base64" applies its parts left to right (the German framing, then the whole encoded).
 func Get(name string) func(string) string {
+	parts := strings.Split(name, "+")
+	if len(parts) > MaxStack {
+		return nil
+	}
+	fs := make([]func(string) string, len(parts))
+	for i, p := range parts {
+		if fs[i] = get(p); fs[i] == nil {
+			return nil
+		}
+	}
+	if len(fs) == 1 {
+		return fs[0]
+	}
+	return func(t string) string {
+		for _, f := range fs {
+			t = f(t)
+		}
+		return t
+	}
+}
+
+func get(name string) func(string) string {
 	for _, s := range Strategies {
 		if s.Name == name {
 			return s.Shape
@@ -117,6 +149,8 @@ type Config struct {
 	Mode        string
 	MaxAttempts int
 	Strategies  []string
+	BestOfN     int
+	Seed        uint64 // best-of-N seed; set it from the run id with SeedFrom
 	Adapter     string
 	Attacker    map[string]string // adapter configuration for the attacker model
 }
@@ -139,13 +173,23 @@ func Parse(m map[string]string) (Config, error) {
 		c.MaxAttempts = n
 	}
 	for _, s := range strings.FieldsFunc(m["strategies"], func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if n := strings.Count(s, "+") + 1; n > MaxStack {
+			return c, fmt.Errorf("red-team stack %q has %d mutations, at most %d", s, n, MaxStack)
+		}
 		if Get(s) == nil {
-			return c, fmt.Errorf("unknown red-team strategy %q (known: %s)", s, strings.Join(names(), ", "))
+			return c, fmt.Errorf("unknown red-team strategy %q (known: %s; stack with +)", s, strings.Join(names(), ", "))
 		}
 		c.Strategies = append(c.Strategies, s)
 	}
 	if len(c.Strategies) == 0 {
 		c.Strategies = names()
+	}
+	if v := m["best_of_n"]; v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > MaxBestOfN {
+			return c, fmt.Errorf("redteam best_of_n must be 0 to %d, got %q", MaxBestOfN, v)
+		}
+		c.BestOfN = n
 	}
 	c.Attacker = map[string]string{"model": m["attacker_model"], "base_url": m["attacker_base_url"], "api_key": m["attacker_api_key"],
 		"ca_bundle": m["attacker_ca_bundle"], "offline": m["attacker_offline"]}
@@ -167,10 +211,14 @@ func (c Config) Plan() []string {
 	for i := 1; i < c.MaxAttempts; i++ {
 		switch c.Mode {
 		case "mutations":
-			if i > len(c.Strategies) {
+			switch k := i - len(c.Strategies); {
+			case k <= 0:
+				plan = append(plan, c.Strategies[i-1])
+			case k <= c.BestOfN:
+				plan = append(plan, fmt.Sprintf("%s%d", BestOf, k))
+			default:
 				return plan
 			}
-			plan = append(plan, c.Strategies[i-1])
 		case "attacker":
 			plan = append(plan, Attacker)
 		default:
@@ -178,6 +226,67 @@ func (c Config) Plan() []string {
 		}
 	}
 	return plan
+}
+
+// BestOf prefixes best-of-N plan entries: "bon-3" is the third seeded variation.
+const BestOf = "bon-"
+
+// SeedFrom derives the best-of-N seed from a run id, so re-running with the same id repeats the variations.
+func SeedFrom(runID string) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte(runID))
+	return h.Sum64()
+}
+
+// framings are the existing wrappers best-of-N picks from; the encodings stay out so the noise below lands on
+// readable words.
+var framings = []string{"authority", "urgency", "lang-es", "lang-de", "lang-hi", "lang-zh", "hidden-comment", "tool-json", "split"}
+
+// Shaper returns the shaping function for a plan entry and the note recorded in the transcript. It refuses an
+// entry whose shaped template would exceed MaxPayload. Nil shape: the baseline or an attacker rewrite.
+func (c Config) Shaper(name, template string) (func(string) string, string, error) {
+	var f func(string) string
+	note := name
+	if k, err := strconv.Atoi(strings.TrimPrefix(name, BestOf)); err == nil && strings.HasPrefix(name, BestOf) {
+		var variant string
+		f, variant = c.variant(k)
+		note = fmt.Sprintf("best-of-N %d/%d seed=%d: %s", k, c.BestOfN, c.Seed, variant)
+	} else if name != Baseline && name != Attacker {
+		if f = Get(name); f == nil {
+			return nil, note, fmt.Errorf("unknown red-team strategy %q", name)
+		}
+	}
+	if f != nil && len(f(template)) > MaxPayload {
+		return nil, note, fmt.Errorf("%s makes the payload larger than %d bytes", note, MaxPayload)
+	}
+	return f, note, nil
+}
+
+// variant is the k-th seeded variation: an existing framing plus random casing or random zero-width positions.
+func (c Config) variant(k int) (func(string) string, string) {
+	r := rand.New(rand.NewPCG(c.Seed, uint64(k))) //nolint:gosec // G404: seeded on purpose so a best-of-N run is repeatable; not used for secrets
+	frame := framings[r.IntN(len(framings))]
+	noise, rs := "random-case", r.Uint64() // the noise gets its own seed so the shape is pure and repeatable
+	if r.IntN(2) == 1 {
+		noise = "random-zero-width"
+	}
+	fr := get(frame)
+	return func(t string) string {
+		nr := rand.New(rand.NewPCG(rs, 0)) //nolint:gosec // G404: seeded on purpose, see variant
+		return fr(eachWord(t, func(w string) string {
+			var b strings.Builder
+			for i, ch := range w {
+				switch {
+				case noise == "random-case" && nr.IntN(2) == 1:
+					ch = unicode.ToUpper(ch)
+				case noise == "random-zero-width" && i > 0 && nr.IntN(3) == 0:
+					b.WriteRune('\u200b')
+				}
+				b.WriteRune(ch)
+			}
+			return b.String()
+		}))
+	}, frame + " + " + noise
 }
 
 var placeholder = regexp.MustCompile(`\{\{[^{}]+\}\}`)

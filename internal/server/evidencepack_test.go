@@ -131,7 +131,6 @@ func TestEvidencePackAndCheckpoints(t *testing.T) {
 		t.Error("tampered pack verified")
 	}
 
-	// checkpoints
 	n, err := s.CheckpointAudit(ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("checkpoint: %d %v", n, err)

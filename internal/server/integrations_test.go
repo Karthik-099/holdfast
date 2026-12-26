@@ -78,7 +78,7 @@ func TestIntegrationTasks(t *testing.T) {
 	admin.login("admin@acme.test", adminPW)
 	var specs []struct{ Provider string }
 	admin.must("GET", "/api/v1/integrations/providers", nil, &specs)
-	if len(specs) != 14 { // aws, azure, azure-foundry, cloudflare, docker, external, gcp, host, kubernetes, langfuse, langsmith, mcp, okta, voice
+	if len(specs) != 16 { // aws, azure, azure-foundry, cloudflare, copilot-studio, docker, external, gcp, host, kubernetes, langfuse, langsmith, mcp, okta, agentforce, voice
 		t.Fatalf("providers: %+v", specs)
 	}
 	var clusters []Cluster

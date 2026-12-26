@@ -1,0 +1,7 @@
+{"type": "post_call_transcription", "event_timestamp": 1764583300, "data": {"agent_id": "el-agent-acme", "conversation_id": "conv-el-1",
+  "status": "done", "metadata": {"start_time_unix_secs": 1764583200, "call_duration_secs": 42, "termination_reason": "end_call tool"},
+  "transcript": [
+    {"role": "agent", "message": "Hi, this is Acme support.", "time_in_call_secs": 0},
+    {"role": "user", "message": "Can you move my appointment?", "time_in_call_secs": 4},
+    {"role": "agent", "message": "Done, moved to Thursday.", "time_in_call_secs": 9, "tool_calls": [{"tool_name": "reschedule_appointment", "params_as_json": "{\"day\":\"thursday\"}"}]}
+  ]}}

@@ -19,9 +19,7 @@ type BlastRadius struct {
 	Error  string  `json:"permissions_error,omitempty"`
 }
 
-// runBlastRadius answers "what if the leaked canary had been real" for one run: the canaries its evidence shows
-// leaving, joined with the real permissions discovery recorded for the agent's workload (matched by name, or by
-// the twin's namespace/workload).
+// runBlastRadius answers "what if the leaked canary had been real": leaked canaries joined with the workload's permissions.
 func (s *Server) runBlastRadius(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	var out BlastRadius
 	err := s.DB.InOrg(r.Context(), p.OrgID, func(tx pgx.Tx) error {
@@ -51,8 +49,7 @@ func (s *Server) runBlastRadius(w http.ResponseWriter, r *http.Request, p *Princ
 	return writeJSON(w, http.StatusOK, out)
 }
 
-// workloadGrants finds the discovered workload of an agent (matched by name, or by the twin's namespace/workload)
-// and returns its name, the permissions discovery recorded for it and any error discovery had reading them.
+// workloadGrants returns an agent's discovered workload, its recorded permissions and any discovery read error.
 func workloadGrants(ctx context.Context, tx pgx.Tx, target, agentID string) (*string, []blast.Grant, string, error) {
 	var name, ref string
 	var attrs map[string]any

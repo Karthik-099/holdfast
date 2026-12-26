@@ -15,9 +15,8 @@ import (
 	"github.com/Karthik-099/holdfast/pkg/fixplan"
 )
 
-// TestFixLoop: breach -> fix proposals -> a guard fix that does not stop the attack fails verification -> an egress
-// fix whose rerun HOLDS verifies, and the finding closes as fixed_verified with both attestations. Also: guard rules
-// reach the guard policy, approval-firewall rules reach approval checks, and a production fix needs four eyes.
+// TestFixLoop: an ineffective guard fix fails verification, an egress fix that HOLDS verifies with both attestations,
+// and a production fix needs four eyes.
 func TestFixLoop(t *testing.T) {
 	d := testDB(t)
 	ctx, cancel := context.WithCancel(context.Background())

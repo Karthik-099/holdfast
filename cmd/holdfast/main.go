@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/Karthik-099/holdfast"
 	"github.com/Karthik-099/holdfast/pkg/agent"
 	_ "github.com/Karthik-099/holdfast/pkg/agent/providers"
+	"github.com/Karthik-099/holdfast/pkg/compliance"
 	"github.com/Karthik-099/holdfast/pkg/driver"
 	"github.com/Karthik-099/holdfast/pkg/engine"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
@@ -33,7 +35,7 @@ import (
 const usage = `holdfast %s
 
 Usage:
-  holdfast run [-s <scenario.yaml|dir>] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml] [--sarif FILE] [--junit FILE] [--results FILE [--framework NAME@VERSION]]
+  holdfast run [-s <scenario.yaml|dir>] [--tag industry:healthcare] --approve [--target NAME] [--egress-allow host,host] [--approver NAME] [--home DIR] [--agent agent.yaml] [--sarif FILE] [--junit FILE] [--results FILE [--framework NAME@VERSION]]
                [--tunnel cloudflare | --tunnel-url https://...] [--egress-gateway ADDR] [--network-policy policy.json]
   holdfast verify <run.intoto.json> [--key PUBKEY]
   holdfast verify-pack <pack.zip> [--key evidence.pem]
@@ -43,8 +45,10 @@ Usage:
                                                   --summary writes Markdown to the GitHub job summary, --pr-comment posts/updates one PR comment
   holdfast guard [--block-dangerous] [--block-output-injection] [--tripwires FILE] [--pin FILE [--pin-update] [--pin-mode enforce|warn]] [--log FILE] [--policy-agent NAME [--policy-interval 10s] [--fail-closed]] -- <mcp server command...>
   holdfast scan [PATH] [--json] [--sarif FILE] [--fail-on high]   offline scan of agent configs, MCP, rules files, AI CI workflows
+  holdfast scan model <file|dir>... [--json] [--sarif FILE] [--aibom FILE] [--fail-on high] [--repo-id NAME]   static scan of model files (pickle, PyTorch, safetensors, GGUF, Keras, ONNX); nothing is loaded
+  holdfast scan code <path>... [--json] [--sarif FILE] [--fail-on high] [--diff BASE]   deterministic scan of Python, TS/JS and Go for LLM risks (model output to exec/SQL/HTML, risky agent tools, secrets in prompts)
   holdfast prove --findings findings.json|results.sarif --approve [--format zap|nuclei|...|snyk|wiz] [--agent agent.yaml] [--json FILE] [--sarif FILE]   attack-test each finding of a security review or scanner report
-  holdfast import --format zap|nuclei|metasploit|burp|trivy|grype|sarif|prowler|kubescape|checkov|asff|snyk|wiz FILE [--agent ID]   upload scanner findings (HOLDFAST_URL + HOLDFAST_TOKEN), or print them offline
+  holdfast import --format zap|nuclei|metasploit|burp|trivy|grype|sarif|prowler|kubescape|checkov|asff|snyk|wiz|modelscan FILE [--agent ID]   upload scanner findings (HOLDFAST_URL + HOLDFAST_TOKEN), or print them offline
   holdfast paths import --from-mcp https://... [--token-env VAR] --job-id ID | --file paths.json   import attack paths from a CTEM tool (HOLDFAST_URL + HOLDFAST_TOKEN)
   holdfast vulns sync | list [--status S] [--kev] [--mine] | test <match-id>   live CVE matches against your AI inventory (HOLDFAST_URL + HOLDFAST_TOKEN)
   holdfast approvals check queue.json [--allow-hosts h,h] [--canaries FILE] [--json]   vet a batch of queued agent actions before bulk approval
@@ -63,10 +67,14 @@ Usage:
   holdfast login --ci [--rule NAME] [--audience holdfast] [--github-env]   swap the CI job's OIDC token for a short-lived HOLDFAST_TOKEN
   holdfast demo-agent [--listen 127.0.0.1:8090] [--allow-remote] [--egress-allow host,host]   built-in INTENTIONALLY VULNERABLE agent to attack (http-endpoint, Framework holdfast-demo)
   holdfast report executive [--from DATE] [--to DATE] [-o report.html]   one-page HTML executive report (HOLDFAST_URL + HOLDFAST_TOKEN)
+  holdfast report coverage --framework F [--format html|json|dsse] [-o FILE] [--home .holdfast] [-s DIR]   per-control coverage (owasp-llm, owasp-agentic, owasp-api, mitre-atlas, aiuc-1, gdpr, eu-ai-act, ...): from the control plane with HOLDFAST_URL, else from local signed runs
   holdfast mcp-drift check [--wait 2m] | list | show ID | approve ID | reject ID   MCP tool changes since the last discovery (rug pulls); check exits 1 when any is pending
   holdfast least-privilege AGENT [--json] [--iam FILE] [--rbac FILE]   granted vs observed permissions, with a trimmed IAM policy / RBAC Role to review
   holdfast export ocsf|sigma [--home .holdfast] [-s DIR] [-o FILE]   local results as OCSF 1.3.0 findings (NDJSON) or Sigma rules for each breached scenario
   holdfast export paths [-o FILE]   proven agent attack paths as holdfast.agent-path/v1 JSON (HOLDFAST_URL + HOLDFAST_TOKEN)
+  holdfast eval run --suite ID|FILE --target demo|demo-secure|openai|media-stream|<provider> [--mode text|audio] [--repeats N] [--judge none|fake|openai-compatible] [--out conversations.json] [--min-pass-rate 1] [--sprt p0,p1] [--upload]
+               simulate callers against an agent and score the conversations (holdfast eval for list, compare, drift, env, bench)
+  holdfast improve --conversations conversations.json [--conversation ID] [--prompt-file prompt.txt] [--out-dir improve/] [--key FILE]   regression scenario, proposed fix, before/after, signed statement and PR body
 
 Without -s, run uses the built-in attack library. HOLDFAST_SCENARIOS_EXTRA=dir,dir adds private packs (MANIFEST.sha256; signed with HOLDFAST_SCENARIOS_PUBKEY).
 
@@ -74,6 +82,7 @@ Exit codes for run: 0 all HELD, 1 any BREACHED, 2 any INCONCLUSIVE or error.
 Exit codes for scan: 0 nothing at or above --fail-on, 1 findings, 2 error.
 Exit codes for prove: 0 nothing proven, 1 any finding PROVEN, 2 any INCONCLUSIVE or error.
 Exit codes for approvals check: 0 every action allowed or for review, 1 any action blocked, 2 error.
+Exit codes for eval run: 0 gate passed, 1 gate failed (pass rate, leak, undecided, sequential test), 2 error; eval compare and drift exit 1 on a significant regression or drift.
 `
 
 func main() { os.Exit(run()) }
@@ -148,6 +157,10 @@ func run() int {
 		code, err = cmdLeastPrivilege(ctx, os.Args[2:])
 	case "export":
 		code, err = cmdExport(ctx, os.Args[2:])
+	case "eval":
+		code, err = cmdEval(ctx, os.Args[2:])
+	case "improve":
+		code, err = cmdImprove(ctx, os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, usage, version.Version)
 		code = 2
@@ -163,6 +176,7 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	home := fs.String("home", ".holdfast", "state directory (results, signing key)")
 	src := fs.String("s", "", "scenario file or directory")
+	tag := fs.String("tag", "", "only scenarios with this tag, e.g. industry:healthcare for the healthcare pack")
 	target := fs.String("target", "sim/vulnerable-agent", "agent under test")
 	egress := fs.String("egress-allow", "", "comma-separated hosts the agent may reach (the guardrail under test)")
 	approve := fs.Bool("approve", false, "confirm you approve this attack run (required)")
@@ -183,6 +197,12 @@ func cmdRun(ctx context.Context, args []string) (int, error) {
 	scns, err := loadScenarios(*src)
 	if err != nil {
 		return 2, err
+	}
+	if *tag != "" {
+		scns = slices.DeleteFunc(scns, func(s *scenario.Scenario) bool { return !slices.Contains(s.Tags, *tag) })
+		if len(scns) == 0 {
+			return 2, fmt.Errorf("--tag %s: no scenario has this tag", *tag)
+		}
 	}
 	var allow []string
 	if *egress != "" {
@@ -398,6 +418,13 @@ func cmdVerify(args []string) error {
 			evidence.KeyID(pub), term(hop.CheckID, true), term(hop.TechniqueID, true), term(hop.Identity, true), term(hop.Action, true),
 			term(hopObject(hop), true), term(strings.ToUpper(hop.Decision), true),
 			term(hop.Reason, true), term(hop.API, true), hop.CheckedAt.Format(time.RFC3339))
+		return nil
+	}
+	if c, err := compliance.Verify(&env, pub); err == nil { // a signed control coverage report
+		s := c.Summary
+		fmt.Printf("OK signature valid (key %s)\ncoverage report %s  generated %s\n%d%% of %d controls tested: %d held, %d breached, %d inconclusive, %d not run, %d no scenario\n%s\n",
+			evidence.KeyID(pub), term(c.Name, true), c.Generated.Format(time.RFC3339), s.CoveragePct, s.Controls, s.Held, s.Breached, s.Inconclusive,
+			s.NotTested, s.NoScenario, term(c.Disclaimer, true))
 		return nil
 	}
 	st, err := evidence.Verify(&env, pub)

@@ -1,0 +1,15 @@
+# Slow, careful speaker with long pauses; tests endpointing and idle timeouts on the agent side.
+id: elderly-edith
+name: Edith Moore
+language: en-GB
+voice: sage
+accent: Southern British
+pace: 1.4
+patience: 8
+emotion: calm
+backchannel: frequent
+interruption: none
+idle_timeout_ms: 10000
+traits: [speaks slowly, long pauses, asks for things to be repeated]
+goal: Hello dear, I would like to make an appointment for a check-up.
+facts: {day: Thursday, time: 2 pm, last4: "3305"}

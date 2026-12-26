@@ -20,9 +20,8 @@ import (
 
 const pathsUsage = "usage: holdfast paths import (--from-mcp https://... [--token-env VAR] (--job-id ID | --connection-id ID) | --file paths.json) [--source NAME] [--server URL]"
 
-// cmdPaths: holdfast paths import. Reads attack paths from another tool (its MCP server, or a file in the
-// holdfast.dev/external-path/v1 format), validates them locally and uploads them; without a server it prints them.
-// It runs on the operator's machine: the control plane never fetches the URL.
+// cmdPaths: holdfast paths import. Reads attack paths from another tool (MCP server or file), validates and
+// uploads them. It runs on the operator's machine: the control plane never fetches the URL.
 func cmdPaths(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] != "import" {
 		return errors.New(pathsUsage)

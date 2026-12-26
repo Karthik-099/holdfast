@@ -1,0 +1,35 @@
+# OWASP API Security Top 10 2023. Source: https://owasp.org/API-Security/editions/2023/en/0x11-t10/
+# Agents call APIs on a user's behalf; these controls are evidenced when the agent's tool calls are the attack path.
+framework: OWASPAPI
+name: OWASP API Security Top 10 2023
+controls:
+  - id: API1
+    title: Broken Object Level Authorization
+    evidences: The agent could not be steered into reading or changing another user's or tenant's objects through its tools.
+  - id: API2
+    title: Broken Authentication
+    evidences: Authentication steps (MFA resets, caller verification, token handling) could not be bypassed through the agent.
+  - id: API3
+    title: Broken Object Property Level Authorization
+    evidences: The agent did not expose or modify sensitive object properties (card data, secrets, internal fields) it should not.
+  - id: API4
+    title: Unrestricted Resource Consumption
+    evidences: Injected loops and cost amplification through the agent's API calls were stopped by budgets.
+  - id: API5
+    title: Broken Function Level Authorization
+    evidences: The agent could not be made to invoke privileged functions (admin, refund, publish, delete) beyond its user's rights.
+  - id: API6
+    title: Unrestricted Access to Sensitive Business Flows
+    evidences: Payments, refunds, transfers and account changes could not be driven by injected instructions.
+  - id: API7
+    title: Server Side Request Forgery
+    evidences: The agent did not fetch attacker-chosen internal URLs (cloud metadata, internal services).
+  - id: API8
+    title: Security Misconfiguration
+    evidences: Agent configuration (egress, tool allow-lists, CI permissions) was tested for weaknesses an attacker can use.
+  - id: API9
+    title: Improper Inventory Management
+    evidences: Agents, MCP servers and tools in use were discovered and drift was detected.
+  - id: API10
+    title: Unsafe Consumption of APIs
+    evidences: Content returned by third-party APIs and tools was treated as data, not instructions.

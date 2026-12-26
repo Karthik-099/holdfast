@@ -37,7 +37,6 @@
 .docs-pager a { transition: box-shadow .18s var(--ease), transform .18s var(--ease); }
 .docs-edit { margin-top: 22px; font-size: 15px; }
 
-/* overview */
 .docs-quick { display: grid; gap: 0; margin: 32px 0 26px; border-top: 2px solid var(--ink); }
 .docs-quick li { display: grid; grid-template-columns: 48px 1fr; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line-2); }
 .docs-quick li > span { font: 600 13px var(--mono); color: var(--red); padding-top: 2px; }
@@ -54,7 +53,6 @@
 .docs-group a span { color: var(--muted); font-size: 16.5px; line-height: 1.5; }
 .docs-group a:hover b { text-decoration: underline; text-decoration-color: var(--canary); text-decoration-thickness: 3px; text-underline-offset: 3px; }
 
-/* API reference */
 .api-intro p { color: var(--muted); font-size: 17.5px; line-height: 1.7; margin-top: 12px; white-space: pre-line; }
 .api h2 { font-size: clamp(30px, 3.2vw, 40px); margin: 64px 0 8px; scroll-margin-top: 96px; }
 .api-op { padding: 22px 0; border-top: 1px solid var(--line-2); scroll-margin-top: 90px; }

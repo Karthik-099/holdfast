@@ -1,9 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import '../pages/feature.css'
 
-// RowMenu tucks a row's secondary actions behind one "More" button. It closes on an outside click, on Escape and
-// after an item is chosen. The list is position: fixed so a table's scroll frame never clips it. Children are plain <button>s (add className="danger-item" for destructive ones).
-export default function RowMenu({ label, children }: { label: string; children: ReactNode }) {
+// RowMenu tucks a row's secondary actions behind one "More" button; the list is position: fixed so a table's scroll frame never clips it.
+export default function RowMenu({ label, children, trigger }: { label: string; children: ReactNode; trigger?: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
     const close = (e: Event) => {
@@ -31,7 +30,7 @@ export default function RowMenu({ label, children }: { label: string; children: 
   }
   return (
     <details className="fp-menu" ref={ref} onToggle={place}>
-      <summary aria-label={label} title={label}>More ▾</summary>
+      <summary aria-label={label} title={label}>{trigger ?? 'More ▾'}</summary>
       <div className="fp-menu-list" onClick={e => { if ((e.target as HTMLElement).closest('button, a') && ref.current) ref.current.open = false }}>{children}</div>
     </details>
   )

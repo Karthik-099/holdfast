@@ -154,7 +154,12 @@ func TestPostureFormats(t *testing.T) {
 		wz[1].Title != "CVE-2099-0007 in vllm" || wz[1].Component != "vllm" || wz[1].Host != "000000000000" {
 		t.Fatalf("wiz: %+v", wz)
 	}
-	for _, f := range []string{"prowler", "kubescape", "checkov", "asff", "snyk", "wiz"} {
+	ms := parseFile(t, "modelscan", "modelscan.json")
+	if len(ms) != 2 || ms[0].RuleID != "pickle-dangerous-import" || ms[0].Severity != "critical" || ms[0].CWE != "CWE-502" ||
+		ms[0].Location != "models/support-classifier.pkl" || ms[0].Host != "acme-support-models" || !strings.Contains(ms[0].Description, "Fix: Do not load") || ms[1].Severity != "info" {
+		t.Fatalf("modelscan: %+v", ms)
+	}
+	for _, f := range []string{"prowler", "kubescape", "checkov", "asff", "snyk", "wiz", "modelscan"} {
 		if _, err := Parse(f, strings.NewReader(`{}`)); err == nil {
 			t.Errorf("%s: empty object must be refused", f)
 		}

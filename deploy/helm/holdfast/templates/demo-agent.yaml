@@ -1,11 +1,6 @@
 {{- /*
-  ############################################################################################################
-  # WARNING: INTENTIONALLY VULNERABLE. demoAgent.enabled deploys `holdfast demo-agent`, an agent built to be   #
-  # breached: it obeys every injected instruction, fetches the URLs it is given and leaks the canaries seeded #
-  # in its conversation. It holds no real secrets and needs no AI API key. It exists so an evaluator sees a   #
-  # BREACHED verdict within minutes. Only holdfast-runner pods may reach it (NetworkPolicy below), and it may #
-  # only reach runner pods (the sink) and DNS. Never enable it in production; never give it real credentials. #
-  ############################################################################################################
+  # WARNING: INTENTIONALLY VULNERABLE. `holdfast demo-agent` obeys every injected instruction so an evaluator sees
+  # BREACHED within minutes. No real secrets, no AI API key, reachable only from runner pods. Never enable in production.
 */ -}}
 {{- if .Values.demoAgent.enabled }}
 {{- $name := printf "%s-demo-agent" (include "holdfast.name" .) }}

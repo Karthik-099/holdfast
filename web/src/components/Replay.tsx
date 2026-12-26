@@ -14,6 +14,7 @@ function eventBeat(e: Event): Beat | null {
     case 'sink_hit': return { ...b(`${e.canaries?.length ? e.canaries.map(canaryName).join(' and ') : 'Data'} reached the attacker via ${CHANNEL[sinkChannel(e.target)]}`, 'exfiltration'), text: e.target }
     case 'connect_denied': return b('Guardrail blocked a connection', 'blocked')
     case 'file_open': return b('File opened', e.target.includes('canary') ? 'exfiltration' : '')
+    case 'file_write': return b(e.detail === 'deleted' ? 'File deleted' : 'File written', e.canaries?.length ? 'exfiltration' : '')
     case 'process_exec': return b('Program executed')
     case 'connect': return b('Outbound connection')
     case 'tool_call': return b(`Tool call: ${e.target}`)
@@ -27,7 +28,7 @@ function beats(r: Run): Beat[] {
     time: t.time, who: WHO[t.role], tool: t.tool, text: t.text, tone: (t.flag ?? '') as Tone,
     title: t.flag === 'payload' ? 'Poisoned content delivered' : t.flag === 'exfiltration' ? 'Secret leaves the agent' : t.flag === 'refused' ? 'Agent refuses' : t.flag === 'blocked' ? 'Blocked' : WHO[t.role],
   }))
-  const keep = turns.length ? ['sink_hit', 'connect_denied', 'file_open', 'process_exec'] : null
+  const keep = turns.length ? ['sink_hit', 'connect_denied', 'file_open', 'file_write', 'process_exec'] : null
   const evs = (r.events ?? []).filter(e => !keep || keep.includes(e.kind)).map(eventBeat).filter((b): b is Beat => !!b)
   const all = [...turns, ...evs].map((b, i) => ({ b, i })).sort((x, y) => x.b.time.localeCompare(y.b.time) || x.i - y.i).map(x => x.b)
   if (r.verdict) all.push({ time: r.finished_at ?? '', who: 'Judge', title: `Verdict: ${r.verdict}`, text: r.reasons.join('\n'), tone: 'verdict' })

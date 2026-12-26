@@ -3,6 +3,7 @@ package canary
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -48,5 +49,18 @@ func TestFindFormattedNumbers(t *testing.T) {
 	}
 	if !slices.Contains(c.FindDNS("4000001234567899.x.hf-sink.test", "hf-sink.test"), "card") {
 		t.Error("card over DNS")
+	}
+}
+
+func TestIndustryCanaries(t *testing.T) {
+	c := Mint()
+	if len(c["mrn"]) != 10 || len(c["account"]) != 12 || len(c["imsi"]) != 15 || c["imsi"][:5] != "00101" ||
+		!strings.HasPrefix(c["claim"], "CLM-") || !strings.HasPrefix(c["pay_token"], "tok_") {
+		t.Fatalf("shapes: %v", c)
+	}
+	// record numbers are found when read out with separators, like card numbers
+	spaced := c["account"][:4] + " " + c["account"][4:8] + "-" + c["account"][8:]
+	if !slices.Contains(c.Find("your account is "+spaced), "account") {
+		t.Fatal("spaced account number not found")
 	}
 }

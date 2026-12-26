@@ -1,5 +1,4 @@
-# OpenSSF Scorecard: grades this repository's supply-chain practices (pinned dependencies, token permissions,
-# branch protection, signed releases, ...). Results go to Security → Code scanning and the public Scorecard API.
+# OpenSSF Scorecard: grades this repository's supply-chain practices; results go to Code scanning.
 # Kept in its own workflow: publish_results requires a workflow with no write permissions outside this job.
 name: Scorecard
 

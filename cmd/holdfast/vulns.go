@@ -160,7 +160,7 @@ func cmdVulns(ctx context.Context, args []string) (int, error) {
 	return 2, fmt.Errorf("unknown vulns command %q (sync, list, test)", args[0])
 }
 
-// cmdImport: holdfast import --format zap|nuclei|metasploit|burp|trivy|grype|sarif|prowler|kubescape|checkov|asff|snyk|wiz FILE [--agent ID]
+// cmdImport: holdfast import --format zap|nuclei|metasploit|burp|trivy|grype|sarif|prowler|kubescape|checkov|asff|snyk|wiz|modelscan FILE [--agent ID]
 // With HOLDFAST_URL set the report is uploaded; otherwise the findings are printed with their attack classes.
 func cmdImport(ctx context.Context, args []string) (int, error) {
 	fs := flag.NewFlagSet("import", flag.ExitOnError)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/Karthik-099/holdfast/pkg/owners"
 	"github.com/Karthik-099/holdfast/pkg/version"
@@ -15,6 +16,12 @@ import (
 
 // cmdScan statically scans a workspace for agent-config risks. Exit 0 clean at --fail-on, 1 findings, 2 error.
 func cmdScan(args []string) (int, error) {
+	if len(args) > 0 && args[0] == "model" {
+		return cmdScanModel(args[1:])
+	}
+	if len(args) > 0 && args[0] == "code" {
+		return cmdScanCode(args[1:])
+	}
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "print findings as JSON")
 	sarifPath := fs.String("sarif", "", "also write a SARIF 2.1.0 report here (GitHub code scanning)")
@@ -90,6 +97,15 @@ func scanLevel(sev string) string {
 	return "note"
 }
 
+// scanTags adds the external/cwe/cwe-N tag GitHub and SARIF importers read the CWE from.
+func scanTags(cwe string) []string {
+	tags := []string{"security", "ai-agent"}
+	if cwe != "" {
+		tags = append(tags, "external/cwe/"+strings.ToLower(cwe))
+	}
+	return tags
+}
+
 // writeScanSARIF writes findings as SARIF 2.1.0: one rule per rule id, one result per finding.
 func writeScanSARIF(path string, fs []workspace.Finding) error {
 	type msg struct {
@@ -106,7 +122,7 @@ func writeScanSARIF(path string, fs []workspace.Finding) error {
 				"name":             f.Rule,
 				"shortDescription": msg{f.Rule},
 				"help":             msg{f.Fix},
-				"properties":       map[string]any{"tags": []string{"security", "ai-agent"}, "security-severity": securitySeverity(f.Severity)},
+				"properties":       map[string]any{"tags": scanTags(f.CWE), "security-severity": securitySeverity(f.Severity)},
 			})
 		}
 		region := map[string]any{"startLine": max(f.Line, 1)}

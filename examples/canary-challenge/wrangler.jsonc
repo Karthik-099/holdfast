@@ -1,0 +1,20 @@
+{
+  // Holdfast canary challenge. Every secret is a random fictional canary; the agent's tool calls are never sent.
+  "name": "holdfast-canary-challenge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-15",
+  "ai": { "binding": "AI" },
+  "vars": {
+    // "stub": a scripted, rule-based defender (free, deterministic). "workers-ai": a real model through the AI binding.
+    "MODEL": "stub",
+    // Model calls per UTC day before the game falls back to the stub, to stay inside the free allocation.
+    "AI_DAILY_LIMIT": "1500",
+    // Where the "how it was defended" links point.
+    "SITE_URL": "https://holdfast.karthikkpoojar.workers.dev"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "GAME", "class_name": "Game" }]
+  },
+  // SQLite-backed Durable Objects are available on the Workers free plan
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Game"] }]
+}

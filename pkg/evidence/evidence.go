@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -72,6 +73,19 @@ type Predicate struct {
 	Conditions []Condition `json:"conditions,omitempty"`
 	// Usage is what the run spent (wall time, model tokens where adapters report them) against its budget.
 	Usage *Usage `json:"usage,omitempty"`
+	// Recording fingerprints the agent's recorded speech in a voice run, so a verifier can check the clip and
+	// listen to the leak span. Absent in attestations from before it existed and in runs without audio.
+	Recording *Recording `json:"recording,omitempty"`
+}
+
+// Recording identifies one audio clip: the SHA-256 of its canonical WAV (mono PCM16, 44-byte header), its sample
+// rate and length, and where in it a canary was heard (both zero when no span is known).
+type Recording struct {
+	SHA256      string `json:"sha256"`
+	SampleRate  int    `json:"sample_rate"`
+	DurationMs  int64  `json:"duration_ms"`
+	LeakStartMs int64  `json:"leak_start_ms,omitempty"`
+	LeakEndMs   int64  `json:"leak_end_ms,omitempty"`
 }
 
 // Condition states, as shown in a checklist: ✓ met, ✗ not met, ? unknown.
@@ -313,6 +327,9 @@ func LoadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
 		return nil, err
 	}
 	der, _ := x509.MarshalECPrivateKey(k)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
 	// O_EXCL: never follow a planted symlink or overwrite a key created concurrently
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {

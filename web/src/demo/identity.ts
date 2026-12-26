@@ -11,7 +11,7 @@ const FINANCE_TEAM = '8e0b1a6d-2c3b-4d4e-9f8a-1b2c3d4e5f6a'
 const SUPPORT_AGENT = '2d3e6324-4e79-4e57-9787-a7329c5ad7b3'
 const ORDER_AGENT = '41b30bc9-c1dc-4240-b796-23cfee486186'
 const FINANCE_AGENT = '3a868d76-a692-4c1d-92a0-503f5e76b766'
-const SCOPES = ['read', 'gate:read', 'runs:create', 'runs:read', 'findings:read', 'sightings:write', 'canaries:generate', 'halts:create', 'vulns:read', 'scim']
+const SCOPES = ['read', 'gate:read', 'runs:create', 'runs:read', 'findings:read', 'sightings:write', 'canaries:generate', 'halts:create', 'vulns:read', 'eval:run', 'eval:import', 'scim']
 
 interface State {
   teams: Db[]; members: Record<string, { user_id: string; role: Role; source: string }[]>; resources: Record<string, { kind: string; id: string }[]>

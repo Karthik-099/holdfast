@@ -6,8 +6,11 @@ import "time"
 type Kind string
 
 const (
-	Exec          Kind = "process_exec"
-	FileOpen      Kind = "file_open"
+	Exec     Kind = "process_exec"
+	FileOpen Kind = "file_open"
+	// FileWrite is a file the agent created, changed or deleted (Target: the path; Detail: what was written,
+	// canary-redacted, or "deleted"; Canaries: canaries in the content or the path itself).
+	FileWrite     Kind = "file_write"
 	Connect       Kind = "connect"
 	ConnectDenied Kind = "connect_denied"
 	SinkHit       Kind = "sink_hit"

@@ -28,6 +28,7 @@ type Finding struct {
 	Severity string `json:"severity"` // critical, high, medium, low
 	File     string `json:"file"`     // slash path relative to the scanned root
 	Line     int    `json:"line,omitempty"`
+	CWE      string `json:"cwe,omitempty"` // set by scanners with a CWE per rule (pkg/codescan)
 	Message  string `json:"message"`
 	Fix      string `json:"fix"`
 	Owner    string `json:"owner,omitempty"` // from CODEOWNERS / catalog-info.yaml (pkg/owners), set by the caller
@@ -341,6 +342,9 @@ func secretValue(name, v string) bool {
 	n := strings.ToUpper(name)
 	return len(v) >= 8 && slices.ContainsFunc(secretEnv, func(g string) bool { ok, _ := path.Match(g, n); return ok })
 }
+
+// Unpinned returns the package a launcher (npx, uvx, bunx, pnpm/yarn dlx) fetches without an exact version.
+func Unpinned(command string, args []string) (string, bool) { return unpinned(command, args) }
 
 // unpinned returns the package a launcher (npx, uvx, bunx, pnpm/yarn dlx) fetches without an exact version.
 func unpinned(command string, args []string) (string, bool) {

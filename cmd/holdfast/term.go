@@ -6,10 +6,8 @@ import (
 	"unicode"
 )
 
-// term makes untrusted text safe to print to a terminal. Agent replies, scanned file names and server
-// messages can carry ANSI escapes (rewrite the screen, set the title, hide a line) or bidi overrides that make
-// a finding read differently from what it is; those are shown escaped instead. Tabs and newlines are kept
-// unless oneLine.
+// term escapes ANSI and bidi control characters in untrusted text (agent replies, file names, server messages)
+// so they cannot rewrite the screen or disguise a finding. Tabs and newlines are kept unless oneLine.
 func term(s string, oneLine bool) string {
 	var b strings.Builder
 	for _, r := range s {

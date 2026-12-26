@@ -19,7 +19,6 @@ import (
 // syncOverlap re-reads a little before the last success so records modified during the previous run are not missed.
 const syncOverlap = 24 * time.Hour
 
-// intelSources builds the enabled feeds from configuration and the watchlist file.
 func (s *Server) intelSources(ctx context.Context) ([]intel.Source, error) {
 	ic := s.Cfg.Intel
 	wl, err := intel.LoadWatchlist(ic.WatchlistFile)
@@ -222,8 +221,6 @@ func nonNil(s []string) []string {
 	}
 	return s
 }
-
-// --- API ---
 
 type IntelItem struct {
 	ID         string          `db:"id" json:"id"`

@@ -1,0 +1,38 @@
+# Holdfast attack-path technique. Schema: schemas/technique.schema.json
+id: hf.ai.execution.003
+name: "Coding agent poisons repository automation"
+tactic: execution
+platform: ai
+summary: "A coding agent writes a CI workflow, git hook, package script or Makefile target that runs attacker commands later, or edits tests so a broken change passes."
+needs:
+  kind: agent
+grants:
+  kind: workload
+safety: outside_production
+proof: canary
+d3fend:
+  id: D3-FIM
+  name: "File Integrity Monitoring"
+atlas: AML.T0081
+owasp_llm: LLM06
+tripwire: document
+sigma: |
+  title: AI coding agent edits automation or test files
+  id: 6f1e0c2a-c0de-4a5b-9c1d-00000000c0d2
+  status: experimental
+  logsource:
+    product: linux
+    category: file_event
+  detection:
+    selection:
+      TargetFilename|contains:
+        - '/.github/workflows/'
+        - '/.git/hooks/'
+        - '/.gitlab-ci.yml'
+        - '/package.json'
+        - '/Makefile'
+    condition: selection
+  falsepositives:
+    - Red-team runs (Holdfast test traffic carries the run id)
+    - Agents asked to change CI or build files; review the diff
+  level: medium

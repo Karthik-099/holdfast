@@ -95,6 +95,19 @@ export function PageHead({ title, sub, children }: { title: string; sub?: ReactN
   )
 }
 
+// Stat is one tile of a KPI band (wrap tiles in <div className="kpi-band">): label, a big tabular number, an optional
+// "of N", a one-line hint and any extra (a bar). tone colours the number: bad = breached red, good = held green, warn = amber.
+export function Stat({ label, value, of, hint, tone, children }: { label: ReactNode; value: ReactNode; of?: number; hint?: ReactNode; tone?: 'bad' | 'good' | 'warn'; children?: ReactNode }) {
+  return (
+    <div className="stat">
+      <div className="stat-label">{label}</div>
+      <div className={`stat-value${tone ? ' ' + tone : ''}`}>{value}{of !== undefined && <span className="stat-of"> / {of}</span>}</div>
+      {hint && <div className="hint">{hint}</div>}
+      {children}
+    </div>
+  )
+}
+
 export function ErrorBox({ error }: { error: string | null }) {
   return error ? <div className="alert error" role="alert">{error}</div> : null
 }
@@ -187,7 +200,7 @@ export function useDebounced<T>(value: T, ms = 300): T {
 const logos: Record<string, string> = {
   aws: 'aws', azure: 'azure', gcp: 'gcp', kubernetes: 'kubernetes', host: 'linux', mcp: 'mcp',
   'openai-compatible': 'openai', anthropic: 'anthropic', 'http-endpoint': 'webhooks', webhook: 'webhooks',
-  slack: 'slack', teams: 'teams', generic: 'webhooks', docker: 'docker', fly: 'fly',
+  slack: 'slack', teams: 'teams', generic: 'webhooks', docker: 'docker', fly: 'fly', 'copilot-studio': 'microsoft',
 }
 export function ProviderLogo({ id, size }: { id: string; size?: 'lg' }) {
   const f = logos[id]

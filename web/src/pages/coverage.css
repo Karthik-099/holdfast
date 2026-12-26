@@ -1,0 +1,32 @@
+/* Framework coverage matrix (Coverage.tsx). Scoped with a cv- prefix. */
+button.cv-fw { display: grid; height: auto; white-space: normal; font-weight: 400; width: 100%; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; padding-left: 8px; padding-right: 8px; }
+button.cv-fw:hover { background: var(--panel-2); }
+button.cv-fw.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.cv-detail { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.cv-head { margin-bottom: 12px; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+.cv-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.cv-group { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin: 14px 0 6px; }
+.cv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+button.cv-cell { display: flex; flex-direction: column; align-items: flex-start; height: auto; white-space: normal; font-weight: 400; gap: 2px; text-align: left; font: inherit; padding: 9px 10px; border-radius: var(--radius-sm); border: 1px solid transparent; cursor: pointer; min-height: 78px; color: var(--text); }
+.cv-cell:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+button.cv-cell.on { box-shadow: 0 0 0 2px var(--accent); }
+button.cv-cell.BREACHED { background: var(--breached-bg); border-color: var(--breached); }
+button.cv-cell.INCONCLUSIVE { background: var(--inconclusive-bg); border-color: var(--inconclusive); }
+button.cv-cell.HELD { background: var(--held-bg); border-color: var(--held); }
+/* untested controls stand out: dashed for "scenarios exist, not run", hatched for "nothing tests this" */
+button.cv-cell.NOT_TESTED { background: var(--panel); border: 1.5px dashed var(--inconclusive); }
+button.cv-cell.NO_SCENARIO { background: repeating-linear-gradient(135deg, var(--neutral-bg) 0 6px, var(--panel) 6px 12px); border: 1px dashed var(--ink-3); }
+.cv-id { font: 600 12px var(--mono); color: var(--ink); }
+.cv-title { font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
+.cv-meta { font-size: 11.5px; color: var(--ink-3); margin-top: auto; }
+.cv-cell.BREACHED .cv-meta { color: var(--breached); } .cv-cell.HELD .cv-meta { color: var(--held); } .cv-cell.INCONCLUSIVE .cv-meta { color: var(--inconclusive); }
+.cv-open { margin: 10px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
+.cv-sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.cv-sw.BREACHED { background: var(--breached); } .cv-sw.INCONCLUSIVE { background: var(--inconclusive); } .cv-sw.HELD { background: var(--held); }
+.cv-sw.NOT_TESTED { border: 1.5px dashed var(--inconclusive); } .cv-sw.NO_SCENARIO { border: 1px dashed var(--ink-3); background: var(--neutral-bg); }
+.cv-gap-txt { color: var(--inconclusive); font-weight: 600; }
+.cv-disclaimer { margin: 14px 0 0; font-size: 12px; color: var(--ink-3); }
+@media print {
+  .cv-cell { break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cv-fw { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
