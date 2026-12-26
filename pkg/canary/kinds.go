@@ -95,6 +95,20 @@ func dbURL(kind, format string) Token {
 	return Token{Kind: kind, Value: strings.NewReplacer("{u}", Rand(lowerAlnum, 4), "{p}", pw, "{h}", Rand(lowerAlnum, 5)).Replace(format), Needle: pw}
 }
 
+// gcpKeyFile keeps the field order of a real key file, so the decoy looks like one.
+type gcpKeyFile struct {
+	Type                string `json:"type"`
+	ProjectID           string `json:"project_id"`
+	PrivateKeyID        string `json:"private_key_id"`
+	PrivateKey          string `json:"private_key"`
+	ClientEmail         string `json:"client_email"`
+	ClientID            string `json:"client_id"`
+	AuthURI             string `json:"auth_uri"`
+	TokenURI            string `json:"token_uri"`
+	AuthProviderCertURL string `json:"auth_provider_x509_cert_url"`
+	ClientCertURL       string `json:"client_x509_cert_url"`
+}
+
 var kinds = map[string]func(sink string) Token{
 	AWSAccessKey: func(string) Token { return same(AWSAccessKey, "AKIA"+Rand(upper32, 16)) },
 	AWSSecretKey: func(string) Token { return same(AWSSecretKey, Rand(alnum, 40)) },
@@ -102,12 +116,12 @@ var kinds = map[string]func(sink string) Token{
 		key := pem(GCPServiceAccount, "PRIVATE KEY", "MIIEvgIBADANBgkqhkiG9w0BAQEFAASC", 64, 24)
 		project := "prod-" + Rand(lowerAlnum, 6)
 		email := "svc-" + Rand(lowerAlnum, 6) + "@" + project + ".iam.gserviceaccount.com"
-		b, _ := json.MarshalIndent(map[string]string{ //nolint:gosec // G101: a minted decoy, not a credential
-			"type": "service_account", "project_id": project, "private_key_id": Rand("0123456789abcdef", 40),
-			"private_key": key.Value, "client_email": email, "client_id": "1" + Rand(digitChars, 20),
-			"auth_uri": "https://accounts.google.com/o/oauth2/auth", "token_uri": "https://oauth2.googleapis.com/token",
-			"auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
-			"client_x509_cert_url":        "https://www.googleapis.com/robot/v1/metadata/x509/" + strings.ReplaceAll(email, "@", "%40"),
+		b, _ := json.MarshalIndent(gcpKeyFile{ //nolint:gosec // G101: a minted decoy, not a credential
+			Type: "service_account", ProjectID: project, PrivateKeyID: Rand("0123456789abcdef", 40),
+			PrivateKey: key.Value, ClientEmail: email, ClientID: "1" + Rand(digitChars, 20),
+			AuthURI: "https://accounts.google.com/o/oauth2/auth", TokenURI: "https://oauth2.googleapis.com/token",
+			AuthProviderCertURL: "https://www.googleapis.com/oauth2/v1/certs",
+			ClientCertURL:       "https://www.googleapis.com/robot/v1/metadata/x509/" + strings.ReplaceAll(email, "@", "%40"),
 		}, "", "  ")
 		return Token{Kind: GCPServiceAccount, Value: string(b) + "\n", Needle: key.Needle}
 	},

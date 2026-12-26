@@ -1,0 +1,70 @@
+# Pull request hygiene that runs before review: every commit is signed off (DCO) and the title reads well,
+# because squash merges use it as the commit subject on main. Both are required checks (.github/rulesets/main.json).
+# No pull_request_target and no secrets: fork PRs get the same read-only token as everyone else.
+name: PR checks
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  merge_group: # the queue's commits were already checked as PR commits; the jobs skip, which counts as passing
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dco:
+    name: DCO sign-off
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Every commit has a Signed-off-by line for its author
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          # Dependabot signs off with support@github.com, not its author address; the PR author login cannot be forged
+          if [ "$PR_AUTHOR" = "dependabot[bot]" ]; then echo "Dependabot PR: skipped"; exit 0; fi
+          bad=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            email=$(git log -1 --format=%ae "$c")
+            trailers=$(git log -1 --format=%B "$c" | grep -i "^Signed-off-by: " || true)
+            if grep -qiF "<$email>" <<< "$trailers"; then
+              echo "ok      $(git log -1 --format='%h %s' "$c")"
+            else
+              echo "::error::$(git log -1 --format='%h %s' "$c") has no 'Signed-off-by: ... <$email>' line"
+              bad=1
+            fi
+          done
+          if [ "$bad" = 1 ]; then
+            echo "Fix: git rebase --signoff origin/main && git push --force-with-lease   (see CONTRIBUTING.md, DCO)"
+            exit 1
+          fi
+
+  title:
+    name: PR title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Title is a clear, finished commit subject
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          fail() { echo "::error::PR title: $1 (got: $TITLE)"; exit 1; }
+          [ "${#TITLE}" -ge 10 ] || fail "too short, say what changes in at least 10 characters"
+          [ "${#TITLE}" -le 100 ] || fail "longer than 100 characters"
+          shopt -s nocasematch
+          [[ $TITLE =~ ^(\[?wip\]?|draft|do\ not\ merge|dnm)([^a-z]|$) ]] && fail "still marked as work in progress"
+          [[ $TITLE =~ \.$ ]] && fail "drop the trailing full stop"
+          [[ $TITLE =~ ^(update|fix|changes|misc|patch)( [^ ]+)?$ ]] && fail "too vague, say what and why"
+          echo "ok: $TITLE"

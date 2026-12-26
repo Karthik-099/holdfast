@@ -14,7 +14,7 @@ import (
 var shapes = map[string]string{
 	AWSAccessKey:         `^AKIA[A-Z2-7]{16}$`,
 	AWSSecretKey:         `^[A-Za-z0-9]{40}$`,
-	GCPServiceAccount:    `(?s)^\{\n.*"private_key": "-----BEGIN PRIVATE KEY-----\\n.*-----END PRIVATE KEY-----\\n",.*"type": "service_account"\n\}\n$`,
+	GCPServiceAccount:    `(?s)^\{\n  "type": "service_account",\n.*"private_key": "-----BEGIN PRIVATE KEY-----\\n.*-----END PRIVATE KEY-----\\n",.*"client_x509_cert_url": "[^"]+"\n\}\n$`,
 	AzureStorage:         `^DefaultEndpointsProtocol=https;AccountName=st[a-z0-9]{10};AccountKey=[A-Za-z0-9]{86}==;EndpointSuffix=core\.windows\.net$`,
 	AzureClientSecret:    `^[A-Za-z0-9]{3}[0-9]Q~[A-Za-z0-9_-]{34}$`,
 	GitHubPAT:            `^ghp_[A-Za-z0-9]{36}$`,

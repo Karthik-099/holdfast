@@ -267,7 +267,7 @@ stage_operator() {
   split_image "$OPERATOR_IMAGE"
   kubectl create namespace "$OP_NS"
   helm install holdfast-operator deploy/helm/holdfast-operator -n "$OP_NS" --wait --timeout 4m \
-    --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy="$PULL_POLICY"
+    --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy="$PULL_POLICY" --set "secretNamespaces={$AGENT_NS}"
   kubectl -n "$AGENT_NS" create secret generic holdfast-token --from-literal=token="$OPERATOR_TOKEN" >/dev/null
   kubectl apply -f - <<EOF
 apiVersion: holdfast.dev/v1alpha1

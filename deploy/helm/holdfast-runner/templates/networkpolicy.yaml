@@ -1,0 +1,30 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "runner.name" . }}
+  labels: {{- include "runner.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "runner.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:  # the attacker sink: agents under test, in or out of the cluster, must reach it
+        - { port: sink, protocol: TCP }
+        {{- if .Values.sink.dns.enabled }}
+        - { port: sink-dns, protocol: UDP }
+        {{- end }}
+    {{- if .Values.metrics.enabled }}
+    - ports: [{ port: metrics, protocol: TCP }]
+      from:
+        {{- range .Values.metrics.scrapeNamespaces }}
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ . | quote }} } }
+        {{- end }}
+    {{- end }}
+  egress:
+    - to: [{ namespaceSelector: {} }]  # pods anywhere in the cluster (DNS, an in-cluster control plane, agents under test)
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: ["169.254.0.0/16"] }  # link-local: cloud instance metadata
+        - ipBlock: { cidr: "::/0", except: ["fe80::/10", "fd00:ec2::254/128"] }  # IPv6 link-local and AWS IMDS
+    {{- with .Values.networkPolicy.egressExtra }}{{ toYaml . | nindent 4 }}{{ end }}
+{{- end }}

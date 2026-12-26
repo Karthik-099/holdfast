@@ -105,6 +105,16 @@ spec:
       {{- with .Values.affinity }}
       affinity: {{- toYaml . | nindent 8 }}
       {{- end }}
+      topologySpreadConstraints:
+        {{- with .Values.topologySpreadConstraints }}{{ toYaml . | nindent 8 }}{{ else }}
+        {{- range list "kubernetes.io/hostname" "topology.kubernetes.io/zone" }}
+        - maxSkew: 1
+          topologyKey: {{ . }}
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- toYaml $labels | nindent 14 }}
+        {{- end }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -117,6 +127,7 @@ spec:
   ports:
     - { name: http, port: {{ .Values.service.port }}, targetPort: http }
 {{- if .Values.ingress.enabled }}
+{{- if and (not .Values.ingress.tlsSecret) (not .Values.ingress.allowPlaintext) }}{{ fail "ingress.tlsSecret is required: the console carries session cookies and API tokens. Set ingress.allowPlaintext=true only when TLS ends in front of the ingress controller" }}{{ end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

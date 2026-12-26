@@ -8,13 +8,20 @@
 #   HOLDFAST_ENCRYPTION_KEY=$(openssl rand -base64 32)                HOLDFAST_ENROLL_TOKEN=hfe_...
 #   HOLDFAST_BIND=0.0.0.0                 HOLDFAST_PUBLIC_URL=https://holdfast.example.com
 #
-# Hardening: all capabilities dropped (Postgres adds back only what its entrypoint needs), no privilege gain,
-# Holdfast containers read-only as uid 65532, Postgres internal-only, console bound to 127.0.0.1 by default.
+# HOLDFAST_BIND=0.0.0.0 publishes the console beyond this host: then also set HOLDFAST_PUBLIC_URL to its real URL, which
+# makes the server refuse to start with any of the demo defaults above.
+#
+# Hardening: all capabilities dropped (Postgres adds back only what its entrypoint needs), no privilege gain, every
+# container read-only (Holdfast ones as uid 65532), memory, CPU and process limits, console bound to 127.0.0.1 by
+# default. Postgres is never published and sits on an internal network only the server and db-init join, so the
+# runner (which runs attacks) cannot reach the database.
 name: holdfast
 
 x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  read_only: true
+  pids_limit: 512
 
 services:
   postgres:
@@ -27,6 +34,9 @@ services:
       POSTGRES_DB: holdfast
     volumes: [pgdata:/var/lib/postgresql/data]
     tmpfs: [/tmp, /var/run/postgresql]
+    networks: [db]
+    mem_limit: 1g
+    cpus: 2
     # no ports: Postgres is never published to the host
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U holdfast"]
@@ -39,7 +49,9 @@ services:
     <<: *hardened
     image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     user: "70:70"
-    read_only: true
+    networks: [db]
+    mem_limit: 128m
+    cpus: 0.5
     depends_on: { postgres: { condition: service_healthy } }
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:-holdfast}
@@ -61,8 +73,10 @@ services:
     <<: *hardened
     build: { context: ../.., dockerfile: Dockerfile }
     user: "65532:65532"
-    read_only: true
     tmpfs: [/tmp]
+    networks: [default, db]
+    mem_limit: 1g
+    cpus: 2
     depends_on: { db-init: { condition: service_completed_successfully } }
     environment:
       HOLDFAST_DATABASE_URL: postgres://hf_app:${HF_APP_PASSWORD:-hf_app}@postgres:5432/holdfast
@@ -82,8 +96,9 @@ services:
     build: { context: ../.., dockerfile: Dockerfile }
     entrypoint: ["/usr/local/bin/holdfast-runner"]
     user: "65532:65532"
-    read_only: true
     tmpfs: [/tmp]
+    mem_limit: 512m
+    cpus: 1
     depends_on: [server]
     environment:
       HOLDFAST_SERVER: http://server:8080
@@ -105,12 +120,16 @@ services:
     entrypoint: ["/usr/local/bin/holdfast", "demo-agent"]
     command: ["--listen", "0.0.0.0:8090", "--allow-remote"]
     user: "65532:65532"
-    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 128m
+    cpus: 0.5
     networks: [demo]
     restart: unless-stopped
 
 networks:
   default:
+  db:
+    internal: true  # Postgres: no route out, and only the server and db-init are attached
   demo:
     internal: true  # no route out of the host: the demo agent can only reach the runner
 

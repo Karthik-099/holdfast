@@ -5,8 +5,9 @@ TEST_DB ?= postgres://hf_app:hf_app@127.0.0.1:55432/holdfast_test
 LOAD_URL ?= http://127.0.0.1:8080
 LOAD_DURATION ?= 30s
 LOAD_WORKERS ?= 16
+export PATH := $(shell go env GOPATH)/bin:$(PATH)
 
-.PHONY: build ui site test test-unit cover lint scan up down e2e e2e-down e2e-policy load
+.PHONY: build ui site test test-unit cover lint pr-check scan up down e2e e2e-down e2e-policy load
 build: ui
 	go build -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
 FIPS140 ?= v1.0.0
@@ -28,6 +29,15 @@ lint:            ## same checks as the CI lint job (golangci-lint v2: vet, stati
 	golangci-lint run ./...
 	cd web && npx tsc -b
 	cd site && npx tsc --noEmit
+pr-check:        ## the fast CI checks (build, vet, gofmt, unit tests, lint, actionlint, web + site typecheck); run before a PR
+	go mod tidy -diff
+	@out=$$(gofmt -l $$(git ls-files '*.go')); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	go build ./...
+	go vet ./...
+	go test -count=1 ./...
+	$(MAKE) lint
+	actionlint
+	@echo "pr-check passed. CI also runs the race + PostgreSQL suite (make test), nested modules, Helm, image and security scans."
 scan:            ## local copies of the CI security scans; needs gitleaks and trivy on PATH
 	gitleaks dir . --redact --no-banner
 	trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \

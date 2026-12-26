@@ -1,0 +1,47 @@
+# Local checks before each commit (https://pre-commit.com). Every hook calls a tool you already have for
+# `make pr-check`, so nothing is downloaded from remote hook repos.
+#   pip install pre-commit && pre-commit install        # once per clone
+#   pre-commit run --all-files                          # on demand
+# Tools on PATH: go, golangci-lint, actionlint (go install github.com/rhysd/actionlint/cmd/actionlint@latest), gitleaks.
+# (.pre-commit-hooks.yaml is different: it publishes the holdfast-scan hook for other repositories.)
+repos:
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt
+        entry: bash -c 'out=$(gofmt -l "$@"); [ -z "$out" ] || { echo "gofmt -w these files:"; echo "$out"; exit 1; }' --
+        language: system
+        types: [go]
+      - id: go-vet
+        name: go vet
+        entry: go vet ./...
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: golangci-lint
+        name: golangci-lint
+        entry: golangci-lint run --new-from-rev HEAD ./...
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: gitleaks
+        name: gitleaks (staged changes)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner
+        language: system
+        pass_filenames: false
+      - id: actionlint
+        name: actionlint
+        entry: actionlint
+        language: system
+        files: ^\.github/workflows/.*\.ya?ml$
+      - id: trailing-whitespace
+        name: no trailing whitespace
+        entry: '[ \t]+$'
+        language: pygrep
+        types: [text]
+        exclude: (\.md$|/testdata/|\.snap$)
+      - id: large-files
+        name: no files over 1 MB
+        entry: bash -c 'for f; do [ "$(wc -c < "$f")" -le 1048576 ] || { echo "$f is over 1 MB"; s=1; }; done; exit ${s:-0}' --
+        language: system
+        exclude: ^web/src/demo/fixtures\.json$ # the console demo data, intentionally large

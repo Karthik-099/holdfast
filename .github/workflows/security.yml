@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   schedule:
     - cron: "17 3 * * 1" # weekly, so new CVEs in unchanged code still surface
   workflow_dispatch:

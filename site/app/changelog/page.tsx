@@ -11,6 +11,14 @@ export const metadata: Metadata = pageMeta({
 
 const entries: { v: string; items: string[] }[] = [
   {
+    v: 'v0.4.1 · 27 December 2026',
+    items: [
+      'Fixes the v0.4.0 container image, which was never published because the build left out the Evaluate personas and suites; the Helm charts are published again. A test now fails if a source folder is missing from the image.',
+      'Hardening: a write timeout on the control-plane server; in Docker Compose, Postgres on an internal network the runner cannot reach, and read-only, capability-free containers with limits; in Helm, an Ingress that requires TLS, operator access to Secrets only in the namespaces you list (secretNamespaces), a complete runner security context, an optional runner NetworkPolicy and spread server pods.',
+      'Contributing: pull requests need a DCO sign-off and a clear title; make pr-check and a pre-commit configuration run the same fast checks as CI.',
+    ],
+  },
+  {
     v: 'v0.4.0 · 26 December 2026',
     items: [
       'Evaluate voice and chat agents. Simulated callers (twelve personas: pace, patience, emotion, backchannels, interruptions, accents, a Hindi-English code-switcher, two social engineers) play scripted scenarios with speech tags (silence, hold, spelling, DTMF, barge-in after N ms, noise, speed, hang-up) under conditions (cafe, street, car and office noise at an SNR, G.711, Gilbert-Elliott packet loss, jitter, gain, speakerphone), in text or in 20 ms audio frames, repeatable from a seed. Four built-in suites. Every conversation is scored by layered evaluators: rules (tool called with an argument subset, reply patterns, task completed, WER), timing from voice activity (latency p50 and p95, barge-in reaction, talk-over, dead air, talk ratio), pure-Go audio signals (pitch, energy, speech rate, pauses, hesitation, a heuristic arousal) and LLM judges in a jury, where disagreement is Undecided and never a pass; judges below kappa 0.6 against human labels do not gate. Run summaries carry Wilson intervals, pass@k and pass^k and flaky scenarios; comparisons use Fisher exact and Mann-Whitney tests; SPRT for early stopping; PSI and KS for drift.',

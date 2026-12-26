@@ -148,10 +148,23 @@ metrics:
   # ServiceMonitor's bearerTokenSecret. Empty name: no token.
   #   kubectl create secret generic holdfast-metrics --from-literal=token=$(openssl rand -hex 32)
   tokenSecret: { name: "", key: token }
+  # with networkPolicy.enabled, only these namespaces may reach the metrics port
+  scrapeNamespaces: [monitoring]
   serviceMonitor:  # needs the Prometheus Operator CRDs
     enabled: false
     interval: 30s
     labels: {}     # e.g. release: kube-prometheus-stack
+
+# NetworkPolicy for the runner pod (needs a CNI that enforces it). Ingress: the sink (agents under test must reach it)
+# and metrics from metrics.scrapeNamespaces only. Egress: anything except link-local, so a hijacked run cannot read
+# cloud instance metadata credentials. The runner calls the control plane, the Kubernetes API, cloud APIs and the
+# agents it tests on whatever ports they use, so egress cannot be narrower by default. Off by default because pod
+# identity agents live on link-local: EKS Pod Identity needs {ipBlock: {cidr: 169.254.170.23/32}} and GKE Workload
+# Identity with Dataplane V2 needs {ipBlock: {cidr: 169.254.169.252/32}} port 988 in egressExtra. On Cilium, ipBlock does
+# not match the API server: add a CiliumNetworkPolicy with toEntities: [kube-apiserver] before enabling this.
+networkPolicy:
+  enabled: false
+  egressExtra: []   # extra NetworkPolicyEgressRule entries
 
 podLabels: {}
 podAnnotations: {}

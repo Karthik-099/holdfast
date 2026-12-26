@@ -647,6 +647,17 @@ func spa(dir string) http.Handler {
 	})
 }
 
+// httpServer bounds every phase of a connection. Bodies (runner results up to runner.max_result_bytes) get minutes,
+// not forever, so slow-loris clients are cut off; the write deadline (which runs from the end of the headers) outlasts
+// the body read, the runner lease long-poll and an assistant answer, and stops a client that never reads its response
+// from pinning a handler, and whatever it holds, forever.
+func (s *Server) httpServer(addr string) *http.Server {
+	const readTimeout = 5 * time.Minute
+	return &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: s.Cfg.HTTP.ReadHeaderTimeout.D(),
+		ReadTimeout: readTimeout, WriteTimeout: readTimeout + s.Cfg.Runner.LeaseWait.D() + s.Cfg.Assistant.Timeout.D() + 5*time.Minute,
+		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+}
+
 // Run serves HTTP and the background workers until ctx ends, then drains in-flight requests.
 func (s *Server) Run(ctx context.Context, addr string) error {
 	s.ctx = ctx
@@ -655,9 +666,7 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 	} else if n > 0 {
 		s.Log.Info("re-encrypted stored secrets with the current key", "rows", n)
 	}
-	// bodies (runner results up to runner.max_result_bytes) get minutes, not forever; slow-loris clients are cut off
-	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: s.Cfg.HTTP.ReadHeaderTimeout.D(),
-		ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+	srv := s.httpServer(addr)
 	go s.workers(ctx)
 	if s.Cfg.Metrics.Addr != "" {
 		go s.serveMetrics(ctx)

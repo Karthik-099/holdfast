@@ -145,7 +145,10 @@ ingress:
   className: ""
   host: ""
   annotations: {}
+  # kubernetes.io/tls Secret for host (cert-manager: set its annotation and name the Secret here). Required unless
+  # allowPlaintext: true, for TLS terminated before the ingress controller (a cloud load balancer in front of it).
   tlsSecret: ""
+  allowPlaintext: false
 
 # The server never calls the Kubernetes API, so its pods get a dedicated ServiceAccount with no token mounted.
 serviceAccount:
@@ -219,6 +222,9 @@ resources:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+# Empty: spread replicas across nodes and zones when the scheduler can (ScheduleAnyway), so one node or zone failure
+# does not take every replica. Set your own TopologySpreadConstraint list to replace it.
+topologySpreadConstraints: []
 
 # WARNING: INTENTIONALLY VULNERABLE demo agent (no API key, no real secrets) so an evaluator sees BREACHED in minutes.
 # Reachable only from runner pods, whatever networkPolicy.enabled says. Evaluation only: never enable in production.

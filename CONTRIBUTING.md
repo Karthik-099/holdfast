@@ -56,8 +56,86 @@ Register it in `pkg/integration/providers/providers.go`, then add a test with a 
 
 ## Pull requests
 
+### Flow
+
+1. Fork the repository (or, for maintainers, create a branch) and branch from the latest `main`:
+   `git switch -c my-change origin/main`.
+2. Make one change per PR. Sign off every commit (see DCO below).
+3. Run the local checks (below), push your branch and open a pull request against `main`.
+4. The required checks run, then a code owner reviews. Push fixes as new commits; any new push dismisses
+   earlier approvals, and every review conversation must be resolved before merging.
+5. A maintainer merges with **squash** or **rebase**. Merge commits are disabled, so `main` stays linear.
+
+Nobody, maintainers included, can push directly to `main`, force-push it or delete it. Release tags (`v*`)
+can't be moved or deleted. The rules live in [.github/rulesets/](.github/rulesets/) and
+[.github/SETTINGS.md](.github/SETTINGS.md) explains them.
+
+### Before you open a PR
+
+```bash
+make pr-check          # build, go vet, gofmt, unit tests, golangci-lint, actionlint, web + site typecheck
+make test              # the full suite with PostgreSQL (see Set up)
+```
+
+Optional, but it catches most problems before you commit:
+
+```bash
+pip install pre-commit && pre-commit install    # gofmt, go vet, golangci-lint, gitleaks, actionlint,
+                                                # trailing whitespace, files over 1 MB
+```
+
+`make pr-check` needs `golangci-lint` and `actionlint` on your PATH or in `$(go env GOPATH)/bin`
+(`go install github.com/rhysd/actionlint/cmd/actionlint@latest`); the pre-commit hooks also need `gitleaks`.
+
+### Required checks
+
+A PR can only merge when all of these pass, on a branch that is up to date with `main`:
+
+| Check | Workflow | What it covers |
+| ----- | -------- | -------------- |
+| `CI passed` | [ci.yml](.github/workflows/ci.yml) | Lint, race + PostgreSQL tests, FIPS build, nested modules, SDKs, web and site build, Helm, licences, image build + Trivy |
+| `DCO sign-off`, `PR title` | [pr.yml](.github/workflows/pr.yml) | Every commit is signed off; the title is a clear commit subject |
+| `CodeQL (go)`, `CodeQL (javascript-typescript)`, `CodeQL (actions)` | [security.yml](.github/workflows/security.yml) | Static analysis; new high or critical alerts block the merge |
+| `Secret scan (gitleaks, full history)`, `Go vulnerabilities (govulncheck)`, `Trivy (dependencies, secrets, Dockerfile, Helm)`, `Trivy (container image)`, `Dependency review` | [security.yml](.github/workflows/security.yml) | Secrets, known vulnerabilities, misconfiguration, risky new dependencies |
+
+E2E and load tests run on PRs that touch the code they cover; a maintainer checks them before merging.
+
+For first-time contributors, a maintainer has to approve the workflows before they run. Workflows on pull
+requests from forks never see repository secrets.
+
+### PR title
+
+The title becomes the commit subject on `main`, so write it as one: 10 to 100 characters, says what changes,
+no trailing full stop, not marked WIP or Draft (open a draft PR instead). For example:
+`Add a discovery provider for Azure AI Foundry`.
+
+### DCO
+
+Every commit must carry a [Developer Certificate of Origin](https://developercertificate.org/) sign-off: a line
+saying you wrote the change, or have the right to submit it, under the project's licence.
+
+```bash
+git commit -s -m "Add a discovery provider for Azure AI Foundry"
+# adds: Signed-off-by: Your Name <you@example.com>   (must match the commit's author email)
+```
+
+Forgot? Sign off every commit on your branch and update the PR:
+
+```bash
+git rebase --signoff origin/main
+git push --force-with-lease
+```
+
+Force-pushing your own PR branch is fine; only `main` and release tags are protected.
+
+### What we look for
+
 - Keep each PR to one change, and say why in the description.
-- `make lint` and `make test` must pass. New behaviour needs a test.
+- New behaviour needs a test.
 - Migrations are forward-only and must be safe while the previous version is still serving.
 - Do not hard-code values: add a config key with a default and document it.
-- Pin any new GitHub Action to a commit SHA.
+- Pin any new GitHub Action to a commit SHA, give workflows the least `permissions:` they need, and never use
+  `pull_request_target` to check out PR code.
+
+See [GOVERNANCE.md](GOVERNANCE.md) for how decisions and releases are made, and [SUPPORT.md](SUPPORT.md) for
+where to ask questions.

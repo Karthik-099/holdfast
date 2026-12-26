@@ -137,7 +137,8 @@ func TestSlackReplayAcrossReplicas(t *testing.T) {
 			if i%2 == 1 {
 				s = b
 			}
-			first, err := s.firstSeen(ctx, "conn:v0=abc", 200*time.Millisecond)
+			// a long lifetime, so a slow runner cannot let the entry expire mid-race and count a real second use
+			first, err := s.firstSeen(ctx, "conn:v0=abc", time.Minute)
 			if err != nil {
 				t.Error(err)
 			}
@@ -153,12 +154,18 @@ func TestSlackReplayAcrossReplicas(t *testing.T) {
 	if first, _ := b.firstSeen(ctx, "conn:v0=other", time.Minute); !first {
 		t.Fatal("a different signature must be accepted")
 	}
+	if first, _ := a.firstSeen(ctx, "conn:v0=short", 100*time.Millisecond); !first {
+		t.Fatal("a new signature must be accepted")
+	}
 	time.Sleep(250 * time.Millisecond)
 	if err := a.pruneLimits(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if first, _ := b.firstSeen(ctx, "conn:v0=abc", time.Minute); !first {
+	if first, _ := b.firstSeen(ctx, "conn:v0=short", time.Minute); !first {
 		t.Fatal("an expired entry must not block forever")
+	}
+	if first, _ := b.firstSeen(ctx, "conn:v0=abc", time.Minute); first {
+		t.Fatal("a live entry must still block a replay")
 	}
 	if first, _ := a.firstSeen(ctx, "conn:v0=other", time.Minute); first {
 		t.Fatal("pruning must keep live entries")

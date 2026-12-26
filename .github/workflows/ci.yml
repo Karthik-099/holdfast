@@ -1,4 +1,5 @@
-# Every push to main and every pull request. "CI passed" is the one required status check.
+# Every push to main, pull request and merge-queue run. "CI passed" is the required status check for this workflow
+# (full list: .github/rulesets/main.json).
 # Actions are pinned by commit SHA; Dependabot keeps the pins current.
 name: CI
 
@@ -6,6 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group: # merge-queue ready: the same checks run on the queued commit
   workflow_dispatch:
 
 permissions:
@@ -220,7 +222,7 @@ jobs:
           helm lint --strict deploy/helm/holdfast --set existingSecret=ci
           helm lint --strict deploy/helm/holdfast --set postgresql.enabled=true
           helm lint --strict deploy/helm/holdfast-runner --set server=https://ci.example.com --set enrollToken=ci
-          helm template ci deploy/helm/holdfast --set existingSecret=ci --set ingress.enabled=true --set ingress.host=ci.example.com > /dev/null
+          helm template ci deploy/helm/holdfast --set existingSecret=ci --set ingress.enabled=true --set ingress.host=ci.example.com --set ingress.tlsSecret=ci-tls > /dev/null
           helm template ci deploy/helm/holdfast-runner --set server=https://ci.example.com --set enrollToken=ci > /dev/null
 
   dependencies:

@@ -1,7 +1,43 @@
-# Default gitleaks rules, plus one allowlisted path.
+# Default gitleaks rules, plus allowlists for this repo's deliberate fakes.
+# Holdfast is a security tool: it mints decoy credentials and tests detectors, so its fixtures look like secrets.
+# Every entry below names one kind of fake. Keep them narrow: a real key in normal code must still fail the scan.
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Live-demo fixtures: tripwire decoy keys (hftw_*) and sample data captured with canaries redacted. No real secrets."
-paths = ['''web/src/demo/fixtures\.json''']
+[[allowlists]]
+description = "Live-demo fixtures: tripwire decoy keys (hftw_*) and sample data captured with canaries redacted."
+paths = ['''^web/src/demo/fixtures\.json$''']
+
+[[allowlists]]
+description = "Guardrail benchmark corpus and results: synthetic attack prompts and minted canaries sent to *.test sinks."
+paths = ['''^bench/corpus/[^/]+\.jsonl$''', '''^bench/frameworks/results/[^/]+\.json$''']
+
+[[allowlists]]
+description = "Go tests: decoy and detector fixtures (canary shapes, split and disguised keys, fake tokens)."
+paths = ['''_test\.go$''']
+
+[[allowlists]]
+description = "Decoy minter and its detection regexes: the PEM headers and key prefixes are patterns, not keys."
+paths = ['''^pkg/canary/kinds\.go$''']
+
+[[allowlists]]
+description = "Sample attestation on the website: the values are SHA-256 hash commitments, not keys."
+paths = ['''^site/lib/verify-sample\.ts$''']
+
+[[allowlists]]
+description = "Documented placeholders and canary prefixes that are fake by construction."
+regexTarget = "secret"
+regexes = [
+  '''^AKIA[A-Z0-9]*EXAMPLE[A-Z0-9]*$''',
+  '''^sk-hf-canary-[0-9a-f]+$''',
+  '''^tok_bench0canary[0-9a-z]+$''',
+  '''^APInorthwind01$''',
+]
+
+[[allowlists]]
+description = "Words the generic rule mistakes for keys: rule ids and technique ids."
+regexTarget = "match"
+regexes = [
+  '''sa-token-mounted''',
+  '''hf\.ai\.[a-z_]+\.[0-9]{3}''',
+]

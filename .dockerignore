@@ -10,9 +10,22 @@
 !scenarios/
 !techniques/
 !content/
+!sim/
 !web/
-web/node_modules
+# re-excluded inside the allowed folders
+**/node_modules
 web/dist
+**/.holdfast
+**/.git
+**/.env*
 **/*.pem
 **/*.key
-**/.env*
+**/*.p12
+**/*.pfx
+**/*.kubeconfig
+**/kubeconfig
+**/id_rsa*
+**/id_ed25519*
+# tests never reach a binary; leaving them out keeps fixtures out of the context and test edits from busting the cache
+**/*_test.go
+**/testdata

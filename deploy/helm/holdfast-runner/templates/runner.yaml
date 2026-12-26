@@ -59,9 +59,11 @@ spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         fsGroup: 65532
         seccompProfile: { type: RuntimeDefault }
       containers:
@@ -125,9 +127,14 @@ spec:
             - { name: metrics, containerPort: {{ .Values.metrics.port }} }
             {{- end }}
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            privileged: false
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - { name: state, mountPath: /var/lib/holdfast }
@@ -151,7 +158,7 @@ spec:
         - name: state
           persistentVolumeClaim: { claimName: {{ $name }}-state }
         - name: tmp
-          emptyDir: {}
+          emptyDir: { sizeLimit: 256Mi }
         {{- if .Values.enrollTokenSecret }}
         - name: enroll-token
           secret: { secretName: {{ .Values.enrollTokenSecret }}, optional: true, defaultMode: 0440 } # group: fsGroup, so the runner can read it

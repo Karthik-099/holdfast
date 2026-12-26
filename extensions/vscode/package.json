@@ -2,7 +2,7 @@
   "name": "holdfast",
   "displayName": "Holdfast: AI agent config security",
   "description": "Flags risky AI agent configuration (Claude Code, Cursor, MCP servers, rules files, AI CI workflows) as you edit, wraps MCP servers with holdfast guard, and launches approved attack runs.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "holdfast",
   "license": "Apache-2.0",
   "repository": {
