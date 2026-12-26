@@ -96,3 +96,19 @@ func TestComposeDefaultsRefusedOffLocalhost(t *testing.T) {
 		t.Fatal("demo admin password accepted on a public URL")
 	}
 }
+
+// The runner chart always sets HOLDFAST_ENROLL_TOKEN_FILE to an optional, often absent secret: that is a setting of
+// its own, so it must not be read as the file form of HOLDFAST_ENROLL_TOKEN (the runner crash-looped on install).
+func TestEnrollTokenFileIsItsOwnSetting(t *testing.T) {
+	t.Setenv("HOLDFAST_SERVER", "https://hf.example")
+	t.Setenv("HOLDFAST_STATE_DIR", t.TempDir())
+	t.Setenv("HOLDFAST_ENROLL_TOKEN", "hfe_from_env")
+	t.Setenv("HOLDFAST_ENROLL_TOKEN_FILE", filepath.Join(t.TempDir(), "missing", "token"))
+	c, err := Load(DefaultRunner())
+	if err != nil {
+		t.Fatalf("a missing optional enroll-token file must not fail start-up: %v", err)
+	}
+	if c.EnrollToken != "hfe_from_env" || c.EnrollTokenFile == "" {
+		t.Fatalf("token %q file %q", c.EnrollToken, c.EnrollTokenFile)
+	}
+}
