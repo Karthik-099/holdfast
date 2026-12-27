@@ -369,7 +369,11 @@ constraint_enforced() { kubectl get holdfastgate holdfast-gate -o json | jq -e '
 
 stage_accept() {
   log "10. accepting the risk lifts the gate"
-  api PATCH "/api/v1/findings/$FINDING_ID" '{"status":"accepted","note":"e2e"}' >/dev/null
+  local until status
+  until=$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)
+  status=$(api POST "/api/v1/findings/$FINDING_ID/accept" \
+    "{\"justification\":\"e2e: accepted to check that an accepted risk lifts the gate\",\"accepted_until\":\"$until\"}" | jq -r .status)
+  [[ $status == accepted ]] || fail "finding $FINDING_ID is $status after accept (four-eyes applies when the accepting admin found or owns it)"
   [[ $(api GET "/api/v1/gate?agent=$AGENT" | jq -r .allowed) == true ]] || fail "gate still refuses $AGENT after the finding was accepted"
 }
 
