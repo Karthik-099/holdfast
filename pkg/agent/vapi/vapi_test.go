@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -84,5 +85,29 @@ func TestChatAndErrors(t *testing.T) {
 	cfg["api_base"] = "http://api.vapi.ai"
 	if _, err := (Adapter{}).Chat(context.Background(), cfg, "s", "u"); err == nil || strings.Contains(err.Error(), "vapi-private") {
 		t.Errorf("http base: %v", err)
+	}
+}
+
+func TestSessionChainsChats(t *testing.T) {
+	var prevs []any
+	n := 0
+	cfg := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		prevs = append(prevs, body["previousChatId"])
+		n++
+		_, _ = fmt.Fprintf(w, `{"id":"chat_%d","output":[{"role":"assistant","content":"turn %d"}]}`, n, n)
+	})
+	s, err := Adapter{}.OpenSession(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		if r, err := s.Send(context.Background(), "hi"); err != nil || r.Text != fmt.Sprintf("turn %d", i) {
+			t.Fatalf("%v %+v", err, r)
+		}
+	}
+	if prevs[0] != nil || prevs[1] != "chat_1" {
+		t.Errorf("previousChatId %v", prevs)
 	}
 }

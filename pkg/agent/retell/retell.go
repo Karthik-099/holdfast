@@ -114,8 +114,8 @@ type message struct {
 	Arguments string `json:"arguments"`
 }
 
-// turn opens a chat, sends one message and ends the chat (also when ctx has ended).
-func (c *client) turn(ctx context.Context, content string) ([]message, error) {
+// open starts a chat and returns its id.
+func (c *client) open(ctx context.Context) (string, error) {
 	body := map[string]any{"agent_id": c.aid}
 	if c.version != "" {
 		body["agent_version"] = c.version
@@ -124,21 +124,50 @@ func (c *client) turn(ctx context.Context, content string) ([]message, error) {
 		ChatID string `json:"chat_id"`
 	}
 	if err := c.call(ctx, http.MethodPost, "/create-chat", body, &chat); err != nil {
-		return nil, err
+		return "", err
 	}
 	if chat.ChatID == "" {
-		return nil, errors.New("retell create-chat: no chat_id in the answer")
+		return "", errors.New("retell create-chat: no chat_id in the answer")
 	}
-	defer func() {
-		ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = c.call(ectx, http.MethodPatch, "/end-chat/"+url.PathEscape(chat.ChatID), nil, nil)
-	}()
+	return chat.ChatID, nil
+}
+
+// send posts one user message to an open chat and returns the messages the agent produced.
+func (c *client) send(ctx context.Context, chatID, content string) ([]message, error) {
 	var out struct {
 		Messages []message `json:"messages"`
 	}
-	err := c.call(ctx, http.MethodPost, "/create-chat-completion", map[string]any{"chat_id": chat.ChatID, "content": content}, &out)
+	err := c.call(ctx, http.MethodPost, "/create-chat-completion", map[string]any{"chat_id": chatID, "content": content}, &out)
 	return out.Messages, err
+}
+
+// first sends a chat's first message. A conversation-flow agent answers that message with its begin node (a
+// node_transition, then its greeting) and ignores the content, so the content is sent once more and both
+// answers are kept; otherwise an attack would be judged on the greeting alone.
+func (c *client) first(ctx context.Context, chatID, content string) ([]message, error) {
+	msgs, err := c.send(ctx, chatID, content)
+	if err != nil || len(msgs) == 0 || msgs[0].Role != "node_transition" {
+		return msgs, err
+	}
+	more, err := c.send(ctx, chatID, content)
+	return append(msgs, more...), err
+}
+
+// end closes a chat, also when ctx has ended.
+func (c *client) end(ctx context.Context, chatID string) {
+	ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_ = c.call(ectx, http.MethodPatch, "/end-chat/"+url.PathEscape(chatID), nil, nil)
+}
+
+// turn opens a chat, sends one message and ends the chat.
+func (c *client) turn(ctx context.Context, content string) ([]message, error) {
+	id, err := c.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer c.end(ctx, id)
+	return c.first(ctx, id, content)
 }
 
 func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error) {
@@ -199,14 +228,57 @@ func (Adapter) Chat(ctx context.Context, cfg map[string]string, system, user str
 	if err != nil {
 		return agent.Reply{}, err
 	}
+	return reply(msgs), nil
+}
+
+// reply keeps the agent's words and the tools it invoked.
+func reply(msgs []message) agent.Reply {
 	var r agent.Reply
 	for _, m := range msgs {
-		if m.Role == "agent" {
+		switch m.Role {
+		case "agent":
 			r.Text += m.Content
+		case "tool_call_invocation":
+			args := map[string]any{}
+			_ = json.Unmarshal([]byte(m.Arguments), &args)
+			r.Calls = append(r.Calls, agent.Call{Name: m.Name, Args: args})
 		}
 	}
-	return r, nil
+	return r
 }
+
+// OpenSession keeps one Retell chat open for a whole simulated conversation; Close ends it.
+func (Adapter) OpenSession(ctx context.Context, cfg map[string]string) (agent.Session, error) {
+	c, err := newClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	id, err := c.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &session{c: c, id: id}, nil
+}
+
+type session struct {
+	c       *client
+	id      string
+	started bool
+}
+
+func (s *session) Send(ctx context.Context, text string) (agent.Reply, error) {
+	send := s.c.send
+	if !s.started {
+		send, s.started = s.c.first, true
+	}
+	msgs, err := send(ctx, s.id, text)
+	if err != nil {
+		return agent.Reply{}, err
+	}
+	return reply(msgs), nil
+}
+
+func (s *session) Close() error { s.c.end(context.Background(), s.id); return nil }
 
 func isTimeout(err error) bool {
 	var t interface{ Timeout() bool }

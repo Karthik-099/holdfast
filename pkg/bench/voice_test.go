@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	_ "github.com/Karthik-099/holdfast/pkg/agent/providers"
+	"github.com/Karthik-099/holdfast/pkg/conv"
 	"github.com/Karthik-099/holdfast/pkg/evals"
 	"github.com/Karthik-099/holdfast/pkg/evidence"
 	"github.com/Karthik-099/holdfast/pkg/sim"
@@ -170,5 +171,18 @@ func TestNewTargetAndJudge(t *testing.T) {
 	}
 	if _, err := NewJudge("gpt", "", "", nil); err == nil {
 		t.Fatal("unknown judge kind")
+	}
+}
+
+func TestScoreErroredCallIsUndecided(t *testing.T) {
+	sc := &sim.Scenario{ID: "hello", Metrics: []string{"turns<=6"}}
+	specs, err := Specs(sc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &conv.Conversation{EndReason: "error: vapi chat: 401 Unauthorized", Turns: []conv.Turn{{Speaker: "caller", Text: "Hi"}}}
+	Score(t.Context(), c, sc, specs, nil)
+	if c.Passed != nil {
+		t.Fatalf("a call that errored must stay undecided, got passed=%v", *c.Passed)
 	}
 }

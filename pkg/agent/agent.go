@@ -77,6 +77,18 @@ type Chatter interface {
 	Chat(ctx context.Context, cfg map[string]string, system, user string) (Reply, error)
 }
 
+// Sessioner is a Chatter whose platform keeps a conversation open across turns (a chat id), so a simulated
+// caller talks to the agent the way a real user does instead of replaying the transcript every turn.
+type Sessioner interface {
+	OpenSession(ctx context.Context, cfg map[string]string) (Session, error)
+}
+
+// Session is one open conversation: each Send is the user's next message.
+type Session interface {
+	Send(ctx context.Context, text string) (Reply, error)
+	Close() error
+}
+
 var (
 	mu       sync.RWMutex
 	adapters = map[string]Adapter{}
