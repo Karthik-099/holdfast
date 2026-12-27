@@ -234,6 +234,8 @@ spec:
     metadata: { labels: { app: gate-proxy } }
     spec:
       securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+      # musl (alpine) fails on the search-domain expansion of a full service name; ndots 1 resolves it as written
+      dnsConfig: { options: [{ name: ndots, value: "1" }] }
       containers:
         - name: proxy
           image: "$PYTHON_IMAGE"
