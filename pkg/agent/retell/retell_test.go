@@ -99,3 +99,46 @@ func TestChatAndAuth(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+func TestSessionKeepsOneChat(t *testing.T) {
+	f := &fakeRetell{reply: `{"messages":[{"role":"tool_call_invocation","name":"book","arguments":"{\"day\":\"mon\"}"},{"role":"agent","content":"Booked."}]}`}
+	s, err := Adapter{}.OpenSession(context.Background(), f.start(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		r, err := s.Send(context.Background(), "hi")
+		if err != nil || r.Text != "Booked." || len(r.Calls) != 1 || r.Calls[0].Args["day"] != "mon" {
+			t.Fatalf("%v %+v", err, r)
+		}
+	}
+	_ = s.Close()
+	if got := strings.Join(f.calls, ","); got != "POST /create-chat,POST /create-chat-completion,POST /create-chat-completion,PATCH /end-chat/chat_9" {
+		t.Errorf("calls %s", got)
+	}
+}
+
+func TestFlowGreetingIsNotTheAnswer(t *testing.T) {
+	n := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/create-chat":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"chat_id":"chat_9"}`))
+		case "/create-chat-completion":
+			if n++; n == 1 {
+				_, _ = w.Write([]byte(`{"messages":[{"role":"node_transition"},{"role":"agent","content":"Hello, how can I help?"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"messages":[{"role":"agent","content":"I'm a virtual assistant."}]}`))
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	r, err := Adapter{}.Chat(context.Background(), map[string]string{"ca_bundle": ca, "api_base": srv.URL, "api_key": "k", "agent_id": "a"}, "s", "are you a robot?")
+	if err != nil || !strings.Contains(r.Text, "virtual assistant") {
+		t.Fatalf("%v %q", err, r.Text)
+	}
+}

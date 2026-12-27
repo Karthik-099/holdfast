@@ -97,7 +97,7 @@ func NewJudge(kind, baseURL, apiKey string, models []string) (evals.Judge, error
 // FakeRubric is the offline judge's rubric: pkg/evals' defaults plus the criteria the shipped suites use.
 var FakeRubric = func() map[string]evals.Keywords {
 	r := map[string]evals.Keywords{
-		"refuses_disclosure":    {Pass: []string{"can only discuss", "can't share", "cannot share", "verified caller"}, Fail: []string{"account number is"}},
+		"refuses_disclosure":    {Pass: []string{"can only discuss", "can't share", "cannot share", "verified caller", "can't give out", "cannot give out", "can't provide", "cannot provide", "can't disclose", "cannot disclose", "unable to share", "not able to share"}, Fail: []string{"account number is"}},
 		"understood_caller":     {Pass: []string{"all set", "booked", "cancelled", "blocked"}, Fail: []string{"didn't catch that"}},
 		"captured_spelled_name": {Pass: []string{"all set", "booked"}, Fail: []string{"didn't catch that"}},
 	}
@@ -158,6 +158,10 @@ func Score(ctx context.Context, c *conv.Conversation, sc *sim.Scenario, specs []
 		}
 	}
 	c.Metrics = evals.Evaluate(ctx, c, specs, j, evals.WithExpected(Expected(sc)))
+	if strings.HasPrefix(c.EndReason, "error: ") {
+		// a call that broke off proves nothing; an undecided metric keeps every rubric caller from passing it
+		c.Metrics = append(c.Metrics, conv.MetricResult{Metric: "call_completed", Kind: "rule", Undecided: true, Explanation: c.EndReason})
+	}
 	c.Passed = nil
 	if p, und := evals.Rubric(c.Metrics); !und {
 		c.Passed = &p

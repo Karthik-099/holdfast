@@ -96,6 +96,8 @@ func decide(m MetricSpec, r *conv.MetricResult) {
 		r.Undecided = m.gating() && r.Pass == nil && m.ID != "barge_in_reaction_ms"
 	case m.Threshold != nil && r.Pass == nil:
 		r.Pass = ptr(m.Threshold.OK(r.Value))
+	case m.Kind == KindJudge && r.Pass == nil:
+		r.Pass = ptr(r.Label == "pass") // no threshold: the judge's own pass/fail vote decides
 	}
 }
 

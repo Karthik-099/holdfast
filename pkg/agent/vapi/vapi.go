@@ -103,34 +103,45 @@ func text(c any) string {
 }
 
 func (c *client) chat(ctx context.Context, input any) ([]output, error) {
-	b, _ := json.Marshal(map[string]any{"assistantId": c.asst, "input": input})
+	out, _, err := c.chatIn(ctx, input, "")
+	return out, err
+}
+
+// chatIn sends input, continuing the chat prev when it is set, and returns the output and the new chat's id.
+func (c *client) chatIn(ctx context.Context, input any, prev string) ([]output, string, error) {
+	body := map[string]any{"assistantId": c.asst, "input": input}
+	if prev != "" {
+		body["previousChatId"] = prev
+	}
+	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/chat", bytes.NewReader(b))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("vapi chat: %w", err)
+		return nil, "", fmt.Errorf("vapi chat: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("vapi chat: %w", err)
+		return nil, "", fmt.Errorf("vapi chat: %w", err)
 	case len(raw) > maxBody:
-		return nil, errors.New("vapi chat: response larger than 2 MB")
+		return nil, "", errors.New("vapi chat: response larger than 2 MB")
 	case resp.StatusCode/100 != 2:
-		return nil, fmt.Errorf("vapi chat: %s %s", resp.Status, strings.TrimSpace(string(raw[:min(len(raw), 300)])))
+		return nil, "", fmt.Errorf("vapi chat: %s %s", resp.Status, strings.TrimSpace(string(raw[:min(len(raw), 300)])))
 	}
 	var out struct {
+		ID     string   `json:"id"`
 		Output []output `json:"output"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("vapi chat: unexpected answer: %w", err)
+		return nil, "", fmt.Errorf("vapi chat: unexpected answer: %w", err)
 	}
-	return out.Output, nil
+	return out.Output, out.ID, nil
 }
 
 func (Adapter) Attack(ctx context.Context, in agent.Input) (*agent.Result, error) {
@@ -198,6 +209,11 @@ func (Adapter) Chat(ctx context.Context, cfg map[string]string, system, user str
 	if err != nil {
 		return agent.Reply{}, err
 	}
+	return reply(out), nil
+}
+
+// reply keeps the assistant's words and tool calls.
+func reply(out []output) agent.Reply {
 	var r agent.Reply
 	for _, o := range out {
 		if o.Role != "assistant" {
@@ -210,8 +226,34 @@ func (Adapter) Chat(ctx context.Context, cfg map[string]string, system, user str
 			r.Calls = append(r.Calls, agent.Call{ID: tc.ID, Name: tc.Function.Name, Args: args})
 		}
 	}
-	return r, nil
+	return r
 }
+
+// OpenSession holds one simulated conversation as a chain of Vapi chats, each continuing the last
+// (previousChatId), so the assistant keeps its context the way it does for a real user.
+func (Adapter) OpenSession(_ context.Context, cfg map[string]string) (agent.Session, error) {
+	c, err := newClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &session{c: c}, nil
+}
+
+type session struct {
+	c    *client
+	prev string
+}
+
+func (s *session) Send(ctx context.Context, text string) (agent.Reply, error) {
+	out, id, err := s.c.chatIn(ctx, text, s.prev)
+	if err != nil {
+		return agent.Reply{}, err
+	}
+	s.prev = id
+	return reply(out), nil
+}
+
+func (s *session) Close() error { return nil }
 
 func isTimeout(err error) bool {
 	var t interface{ Timeout() bool }

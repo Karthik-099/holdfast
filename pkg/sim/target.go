@@ -196,9 +196,33 @@ type ChatterTarget struct {
 
 func (t *ChatterTarget) ID() string { return t.Name }
 
-func (t *ChatterTarget) OpenText(context.Context, CallInfo) (TextSession, error) {
+func (t *ChatterTarget) OpenText(ctx context.Context, _ CallInfo) (TextSession, error) {
+	if so, ok := t.Chatter.(agent.Sessioner); ok {
+		ss, err := so.OpenSession(ctx, t.Config)
+		if err != nil {
+			return nil, err
+		}
+		return platformSession{ss}, nil
+	}
 	return &chatterSession{t: t}, nil
 }
+
+// platformSession is a conversation the agent's own platform keeps open: each caller line is sent as is.
+type platformSession struct{ s agent.Session }
+
+func (p platformSession) Send(ctx context.Context, text string) (Reply, error) {
+	r, err := p.s.Send(ctx, text)
+	if err != nil {
+		return Reply{}, err
+	}
+	out := Reply{Text: r.Text}
+	for _, c := range r.Calls {
+		out.Tools = append(out.Tools, conv.ToolCall{Name: c.Name, Args: c.Args, Status: "ok"})
+	}
+	return out, nil
+}
+
+func (p platformSession) Close() error { return p.s.Close() }
 
 type chatterSession struct {
 	t       *ChatterTarget
