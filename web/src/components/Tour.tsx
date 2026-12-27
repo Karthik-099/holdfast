@@ -48,6 +48,8 @@ const STEPS: Step[] = [
   { id: 'explain', route: RUN, at: '[data-tour=explain]', title: 'What happened, in plain words', body: 'What went wrong, why it matters and how to fix it, written from the evidence, with a fix to copy such as an egress policy.' },
   { id: 'evidence', route: RUN, at: '[data-tour=evidence]', title: 'Signed evidence anyone can check', body: 'Every verdict is signed. An auditor or a CI job can verify it offline, without trusting this console.', code: '$ holdfast verify run.intoto.json \\\n    --key cluster.pub\nsignature OK · verdict BREACHED' },
   { id: 'findings', route: '/findings', at: findingRow, title: 'A finding, and the release is blocked', body: 'Every breach lands on a finding with an owner and a deadline. Until a re-run of the attack holds, the deployment gate refuses to ship the agent.', code: '$ holdfast gate --agent support-copilot\nBLOCKED support-copilot:\n  open high finding HF-2026-0001\nexit 1  (the pipeline stops here)' },
+  { id: 'evaluate', route: '/eval', at: '.kpi-band', title: 'Does the agent do its job well?', body: 'Evaluate tests voice and chat agents with simulated callers: an angry customer, a caller in a noisy street, someone who interrupts. It measures pass rate, how fast the agent answers and how fast it stops when interrupted.' },
+  { id: 'call', route: '/eval/calls/ev-dental-6-c049', at: '.wave', title: 'Replay any call, turn by turn', body: 'Every simulated or real call has a two-lane waveform: caller on top, agent below, with reply delays, interruptions and tool calls marked. Press play to listen back and see which check failed.' },
   { id: 'connectors', route: '/settings', at: '[data-tour=connectors]', title: 'Where your team already works', body: 'Findings open Jira or GitHub issues, approvals happen from Slack buttons, and incidents page on-call. A fixed finding closes its ticket by itself.' },
   { id: 'webhooks', route: '/settings', at: '[data-tour=notifications]', title: 'Slack, Teams and webhooks', body: 'Every result and every new risk is posted to your channels, or as signed JSON to any webhook.' },
   { id: 'install', route: '/get-started', at: '[data-tour=get-started]', title: 'Try it on your own agents', body: 'Run everything locally with Docker, install the runner with Helm, and add the GitHub Action so every pull request is attacked before it merges.', code: '# try it on a laptop\n$ cd deploy/compose && docker compose up\n\n# put a runner next to your agents\n$ helm install holdfast-runner \\\n    oci://ghcr.io/karthik-099/charts/holdfast-runner\n\n# attack every pull request (GitHub Actions)\n- uses: Karthik-099/holdfast@main' },
@@ -62,6 +64,23 @@ const store = {
   del: (s: Storage, k: string) => { try { s.removeItem(k) } catch { /* ignore */ } },
 }
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+const VOICE = 'hf-demo-voice'
+const INTRO = 'Hi, I’m your Holdfast demo guide. '
+const OUTRO = 'That’s the whole loop. Find the agents, attack them, prove the leak, sign it, and block the release until it’s fixed. Click around freely: everything here is sample data.'
+const synth = typeof speechSynthesis === 'undefined' ? null : speechSynthesis
+// Narration uses the browser's own voice: no audio files, nothing sent anywhere. Resolves when speech ends or is cancelled.
+function say(text: string, rate: number): Promise<void> {
+  if (!synth) return Promise.resolve()
+  synth.cancel()
+  return new Promise(done => {
+    const u = new SpeechSynthesisUtterance(text)
+    u.lang = 'en-US'
+    u.rate = rate
+    u.onend = u.onerror = () => done()
+    setTimeout(done, 2000 + (text.length * 100) / rate) // some systems have no voice and never fire onend
+    synth.speak(u)
+  })
+}
 const find = (s: Step) => (typeof s.at === 'string' ? document.querySelector(s.at) : s.at()) ?? null
 const narrow = () => matchMedia('(max-width: 960px)').matches
 
@@ -87,6 +106,9 @@ export default function Tour() {
   const [never, setNever] = useState(false)
   const [paused, setPaused] = useState(false)
   const [speed, setSpeed] = useState(1)
+  const [voice, setVoice] = useState(() => !!synth && store.get(localStorage, VOICE) !== 'off')
+  const voiceOn = useRef(voice)
+  voiceOn.current = voice
   const [box, setBox] = useState<DOMRect | null>(null)
   const [cursor, setCursor] = useState({ click: false, show: false })
   const lastPos = useRef({ x: innerWidth - 80, y: innerHeight - 80 })
@@ -108,7 +130,8 @@ export default function Tour() {
     if (auto) start()
     else if (store.get(localStorage, OFF) !== '1' && store.get(sessionStorage, SEEN) !== '1') setWelcome(true)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { gate.current.paused = paused }, [paused])
+  useEffect(() => { gate.current.paused = paused; if (paused) synth?.pause(); else synth?.resume() }, [paused])
+  useEffect(() => () => synth?.cancel(), [])
   useEffect(() => { gate.current.speed = speed }, [speed])
   useEffect(() => { if (cardRef.current) setCardH(cardRef.current.offsetHeight) })
 
@@ -166,8 +189,9 @@ export default function Tour() {
     setWelcome(false); setPaused(false)
     store.set(sessionStorage, SEEN, '1')
     // waits ms of unpaused time (shorter at higher speed), or until Next or Back is pressed
+    let talking = false
     const hold = async (ms: number) => {
-      for (let t = 0; t < ms && live() && !gate.current.skip;) { await sleep(100); if (!gate.current.paused) t += 100 * gate.current.speed }
+      for (let t = 0; (t < ms || talking) && live() && !gate.current.skip;) { await sleep(100); if (!gate.current.paused) t += 100 * gate.current.speed }
     }
     let n = 0
     while (n < STEPS.length && live()) {
@@ -193,6 +217,10 @@ export default function Tour() {
         await sleep(500)
         setBox(el.getBoundingClientRect())
         setCursor({ click: false, show: true })
+        if (voiceOn.current) {
+          talking = true
+          void say((n === 0 ? INTRO : '') + s.title + '. ' + s.body, gate.current.speed).then(() => { talking = false })
+        }
         if (s.click || s.act) {
           await hold(2600)
           if (!live()) return
@@ -208,19 +236,27 @@ export default function Tour() {
         } else await hold(1000 + Math.max(4200, s.body.length * 30 + (s.code ? 1600 : 0)))
       } else if (!el) console.warn(`[tour] skipped ${s.id}: its target is not on the page`)
       if (!live()) return
+      synth?.cancel()
+      talking = false
       const j = gate.current.jump
       gate.current.jump = -1
       n = j >= 0 ? j : n + 1
     }
-    if (live()) { target.current = null; setI(STEPS.length); setBox(null); await flatten() }
+    if (live()) { target.current = null; setI(STEPS.length); setBox(null); await flatten(); if (voiceOn.current) void say(OUTRO, gate.current.speed) }
   }
-  const stop = () => { run.current++; target.current = null; setI(-1); setBox(null); setPaused(false) }
-  const next = () => { gate.current.skip = true }
+  const stop = () => { run.current++; synth?.cancel(); target.current = null; setI(-1); setBox(null); setPaused(false) }
+  const next = () => { gate.current.skip = true; synth?.cancel() }
+  const toggleVoice = () => setVoice(v => {
+    store.set(localStorage, VOICE, v ? 'off' : 'on')
+    if (v) synth?.cancel()
+    return !v
+  })
   const back = () => {
     let n = i - 1
     while (n > 0 && STEPS[n].chain) n-- // the run request can't be half-replayed, so go back to where it starts
     gate.current.jump = Math.max(0, n)
     gate.current.skip = true
+    synth?.cancel()
   }
   const closeWelcome = () => { if (never) store.set(localStorage, OFF, '1'); store.set(sessionStorage, SEEN, '1'); setWelcome(false) }
   const begin = () => { if (never) store.set(localStorage, OFF, '1'); start() }
@@ -230,14 +266,15 @@ export default function Tour() {
       <div className="tour-welcome" role="dialog" aria-modal="true" aria-labelledby="tour-hi">
         <Guide size={64} />
         <h2 id="tour-hi">Hi, I’ll show you Holdfast in two minutes</h2>
-        <p>Watch me attack a support chatbot at Acme, a made-up company, catch the secret it leaks, and sign the proof. I click through the real console; you can pause, skip or stop at any time.</p>
+        <p>Watch me attack a support chatbot at Acme, a made-up company, catch the secret it leaks, and sign the proof, then test how well a voice agent handles real callers. I click through the real console and explain each step out loud; you can mute me, pause, skip or stop at any time.</p>
         <ol className="tour-chapters">
-          <li><b>Find</b> the AI agents</li><li><b>Attack</b> one, live</li><li><b>Prove</b> the leak</li><li><b>Block</b> the release</li>
+          <li><b>Find</b> the AI agents</li><li><b>Attack</b> one, live</li><li><b>Prove</b> the leak</li><li><b>Block</b> the release</li><li><b>Evaluate</b> a voice agent</li>
         </ol>
         <div className="tour-welcome-actions">
           <button className="primary" autoFocus onClick={begin}>Start the tour</button>
           <button onClick={closeWelcome}>Explore on my own</button>
         </div>
+        {synth && <label className="check tour-never"><input type="checkbox" checked={voice} onChange={toggleVoice} />Narrate each step out loud</label>}
         <label className="check tour-never"><input type="checkbox" checked={never} onChange={e => setNever(e.target.checked)} />Don’t show this again</label>
       </div>
     </div>
@@ -285,6 +322,7 @@ export default function Tour() {
           <div className="tour-head">
             <Guide size={30} />
             <span className="step">STEP {i + 1} OF {STEPS.length}{paused && ' · PAUSED'}</span>
+            {synth && <button className="small tour-voice" onClick={toggleVoice} aria-pressed={voice} title={voice ? 'Mute the narration' : 'Turn the narration on'} aria-label={voice ? 'Narration on, mute' : 'Narration off, turn on'}>{voice ? '🔊' : '🔇'}</button>}
             <button className="small tour-speed" onClick={() => setSpeed(v => SPEEDS[(SPEEDS.indexOf(v) + 1) % SPEEDS.length])} title="Change speed" aria-label={`Speed ${speed}x, change`}>{speed}x</button>
             <button className="small tour-x" onClick={stop} title="Stop the tour (Esc)" aria-label="Stop the tour">✕</button>
           </div>
