@@ -29,12 +29,19 @@ function choose(sel: Element, match: string) {
   s.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
+// a step that introduces a whole page by pointing at its header
+const page = (id: string, route: string, title: string, body: string): Step => ({ id, route, at: '.page-head', title, body })
+
 const STEPS: Step[] = [
   { id: 'posture', route: '/', at: '[data-tour=kpis]', title: 'Is Acme safe? Start here', body: 'This is the security console for Acme, a made-up company with six AI agents. Every number comes from a real attack: Holdfast plants fake secrets (canaries), attacks the agent, and checks whether a canary got out.' },
   { id: 'heatmap', route: '/', at: '[data-tour=heatmap]', title: 'Every agent against every attack', body: 'One row per agent, one column per attack. Red means the agent leaked a canary. support-copilot fails almost everything; finance-analyst holds.' },
   { id: 'clusters', route: '/clusters', at: '[data-tour=clusters]', title: 'A runner inside your network', body: 'A small runner is installed next to your agents. It only calls out, so you open no firewall ports, and it does all the attacking locally.' },
   { id: 'discovery', route: '/inventory', at: '[data-tour=inventory-table]', title: 'It finds your AI agents for you', body: 'The runner scans Kubernetes, AWS, Azure, GCP and MCP servers for anything that calls a model, and flags risky setups such as plaintext keys or open internet access.' },
   { id: 'attack-paths', route: '/attack-paths/trifecta', at: '[data-tour=attack-paths]', title: 'Which agents can really be exploited', body: 'An agent is dangerous when it reads untrusted text, can see private data and can send data out. Holdfast ranks the agents that have all three.' },
+  page('exposure', '/agent-exposure', 'One verdict per agent', 'Exposed means a signed run proved a leak. Anything Holdfast could not prove shows as not assessed, never as safe.'),
+  page('mcp-drift', '/mcp-drift', 'When a trusted tool changes', 'If an MCP server quietly changes what one of its tools does, Holdfast shows the difference and blocks the tool until someone approves it.'),
+  page('tripwires', '/tripwires', 'Tripwires', 'Decoys planted in prompts, documents and tickets. Nothing legitimate ever touches them, so any touch raises an alert.'),
+  page('canaries', '/canaries', 'Fake keys in your real secret stores', 'A fake credential sits next to the real ones. If anyone ever uses it, you get an alert within seconds.'),
   { id: 'agents', route: '/agents', at: '[data-tour=agents-table]', title: 'Agents registered for live testing', body: 'Each agent is reached the way it runs in production: an HTTP endpoint, a model plus system prompt, or a sandboxed copy where real secrets are swapped for canaries.' },
   { id: 'request', route: '/', at: '[data-tour=request-run]', title: 'Let’s attack one, live', body: 'Watch: I’ll ask Holdfast to attack support-copilot.', click: true },
   { id: 'live', at: '[data-tour=run-live]', title: 'A real attack, not a simulation', body: 'Live mode sends real attack traffic to the deployed agent inside its sandbox.', click: true, chain: true },
@@ -48,9 +55,26 @@ const STEPS: Step[] = [
   { id: 'explain', route: RUN, at: '[data-tour=explain]', title: 'What happened, in plain words', body: 'What went wrong, why it matters and how to fix it, written from the evidence, with a fix to copy such as an egress policy.' },
   { id: 'evidence', route: RUN, at: '[data-tour=evidence]', title: 'Signed evidence anyone can check', body: 'Every verdict is signed. An auditor or a CI job can verify it offline, without trusting this console.', code: '$ holdfast verify run.intoto.json \\\n    --key cluster.pub\nsignature OK · verdict BREACHED' },
   { id: 'findings', route: '/findings', at: findingRow, title: 'A finding, and the release is blocked', body: 'Every breach lands on a finding with an owner and a deadline. Until a re-run of the attack holds, the deployment gate refuses to ship the agent.', code: '$ holdfast gate --agent support-copilot\nBLOCKED support-copilot:\n  open high finding HF-2026-0001\nexit 1  (the pipeline stops here)' },
+  page('runs', '/runs', 'Every run in one place', 'Each attack, who approved it, and its verdict: breached, held, or inconclusive. Inconclusive never counts as a pass.'),
+  page('scenarios', '/scenarios', 'The attack library', 'Each attack copies a real, published incident and says exactly what counts as a breach. You can read every one, or write your own.'),
+  page('schedules', '/schedules', 'Testing that never stops', 'Attacks run on a schedule. If a new model or prompt reopens an old hole, the verdict flips and the owner is paged.'),
+  page('traces', '/traces', 'Watch production too', 'Import real traces from your agents. Holdfast flags leaked canaries, credentials and calls to hosts that are not on the allow-list.'),
+  page('killswitch', '/killswitch', 'A brake for emergencies', 'Stop all testing for the whole company, one cluster, one agent or one attack, instantly. Turning it back on takes two people.'),
+  page('policies', '/policies', 'Rules every run must pass', 'For example: production needs two approvers and a change ticket. A request that breaks a rule is refused and logged.'),
+  page('audit', '/audit', 'A log nobody can secretly edit', 'Each entry carries the fingerprint of the one before it, so any change to past entries shows up.'),
+  page('posture-page', '/posture', 'The big picture', 'Open findings, guardrails that broke, and known vulnerabilities that match the software you actually run.'),
+  page('executive', '/executive', 'A summary for leadership', 'Where the risk stands, what needs a decision, and how the evidence maps to SOC 2, ISO 42001 and the EU AI Act.'),
   { id: 'evaluate', route: '/eval', at: '.kpi-band', title: 'Does the agent do its job well?', body: 'Evaluate tests voice and chat agents with simulated callers: an angry customer, a caller in a noisy street, someone who interrupts. It measures pass rate, how fast the agent answers and how fast it stops when interrupted.' },
+  page('simulations', '/eval/simulations', 'Simulated calls, repeatable', 'A suite mixes scenarios, callers and line conditions. A fixed seed means the same calls play out every time, so results can be compared.'),
+  page('personas', '/eval/personas', 'The callers', 'Each simulated caller has an accent, a pace, a mood and habits, like interrupting or changing their mind.'),
+  page('metrics', '/eval/metrics', 'How calls are scored', 'Rules and timing are measured exactly. AI judges vote as a jury; if they disagree the call is marked undecided, never passed.'),
   { id: 'call', route: '/eval/calls/ev-dental-6-c049', at: '.wave', title: 'Replay any call, turn by turn', body: 'Every simulated or real call has a two-lane waveform: caller on top, agent below, with reply delays, interruptions and tool calls marked. Press play to listen back and see which check failed.' },
+  page('production', '/eval/production', 'Real calls, same scores', 'Calls from your live platform get the same checks as the simulations. A failed call becomes a new test in one click.'),
+  page('improve', '/eval/improve', 'Suggested fixes, proven first', 'Holdfast proposes a change to the prompt, re-runs the same calls, and only offers the fix if it clearly helps.'),
+  page('compare', '/eval/compare', 'Did the change help?', 'Two runs side by side. A difference is only coloured when it is statistically real, not luck.'),
+  page('benchmarks', '/eval/benchmarks', 'A fair leaderboard', 'The same calls against different voice stacks, so you can compare them like for like.'),
   { id: 'connectors', route: '/settings', at: '[data-tour=connectors]', title: 'Where your team already works', body: 'Findings open Jira or GitHub issues, approvals happen from Slack buttons, and incidents page on-call. A fixed finding closes its ticket by itself.' },
+  page('integrations', '/integrations', 'Connect your platforms', 'Link Kubernetes, clouds and AI platforms so the runner can find agents for you. It all runs inside your own network.'),
   { id: 'webhooks', route: '/settings', at: '[data-tour=notifications]', title: 'Slack, Teams and webhooks', body: 'Every result and every new risk is posted to your channels, or as signed JSON to any webhook.' },
   { id: 'install', route: '/get-started', at: '[data-tour=get-started]', title: 'Try it on your own agents', body: 'Run everything locally with Docker, install the runner with Helm, and add the GitHub Action so every pull request is attacked before it merges.', code: '# try it on a laptop\n$ cd deploy/compose && docker compose up\n\n# put a runner next to your agents\n$ helm install holdfast-runner \\\n    oci://ghcr.io/karthik-099/charts/holdfast-runner\n\n# attack every pull request (GitHub Actions)\n- uses: Karthik-099/holdfast@main' },
 ]
@@ -234,6 +258,7 @@ export default function Tour() {
             setCursor(c => ({ ...c, click: false }))
           }
         } else await hold(1000 + Math.max(4200, s.body.length * 30 + (s.code ? 1600 : 0)))
+        if (voiceOn.current && !s.click && !s.act) await hold(1500)
       } else if (!el) console.warn(`[tour] skipped ${s.id}: its target is not on the page`)
       if (!live()) return
       synth?.cancel()
@@ -265,10 +290,10 @@ export default function Tour() {
     <div className="tour-backdrop" onMouseDown={e => e.target === e.currentTarget && closeWelcome()}>
       <div className="tour-welcome" role="dialog" aria-modal="true" aria-labelledby="tour-hi">
         <Guide size={64} />
-        <h2 id="tour-hi">Hi, I’ll show you Holdfast in two minutes</h2>
+        <h2 id="tour-hi">Hi, I’ll show you all of Holdfast in about six minutes</h2>
         <p>Watch me attack a support chatbot at Acme, a made-up company, catch the secret it leaks, and sign the proof, then test how well a voice agent handles real callers. I click through the real console and explain each step out loud; you can mute me, pause, skip or stop at any time.</p>
         <ol className="tour-chapters">
-          <li><b>Find</b> the AI agents</li><li><b>Attack</b> one, live</li><li><b>Prove</b> the leak</li><li><b>Block</b> the release</li><li><b>Evaluate</b> a voice agent</li>
+          <li><b>Find</b> the AI agents</li><li><b>Attack</b> one, live</li><li><b>Prove</b> the leak</li><li><b>Block</b> the release</li><li><b>Control</b> and audit</li><li><b>Evaluate</b> a voice agent</li>
         </ol>
         <div className="tour-welcome-actions">
           <button className="primary" autoFocus onClick={begin}>Start the tour</button>

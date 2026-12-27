@@ -178,9 +178,9 @@ export default function Home() {
           <p>The latest additions, each with its docs. <Link className="text-link" href="/changelog/">Full changelog</Link></p>
         </header>
         <ul className="cf-new-grid">
-          {whatsNew.map(n => (
+          {whatsNew.filter(n => n.hot).map(n => (
             <li key={n.title}>
-              <Link href={n.href} className={n.hot ? 'cf-new-card hot' : 'cf-new-card'}>
+              <Link href={n.href} className="cf-new-card hot">
                 <span className="cf-new-tag">{n.tag}</span>
                 <b>{n.title}</b>
                 <span>{n.text}</span>
@@ -188,6 +188,14 @@ export default function Home() {
             </li>
           ))}
         </ul>
+        <details className="cf-new-more">
+          <summary>{whatsNew.filter(n => !n.hot).length} earlier additions</summary>
+          <ul>
+            {whatsNew.filter(n => !n.hot).map(n => (
+              <li key={n.title}><Link href={n.href}><span className="cf-new-tag">{n.tag}</span>{n.title}</Link></li>
+            ))}
+          </ul>
+        </details>
       </section>
 
       <MethodStrip />
@@ -204,7 +212,7 @@ export default function Home() {
         </header>
         <div className="ledger" role="table" aria-label="Verdicts by scenario">
           <div className="ledger-row head" role="row"><span role="columnheader">Scenario</span><span role="columnheader">Incident it reproduces</span><span role="columnheader">support-copilot</span><span role="columnheader">finance-analyst</span></div>
-          {lib.map(s => (
+          {lib.slice(0, 8).map(s => (
             <Link className="ledger-row" role="row" key={s.id} href={`/attacks/${s.id.toLowerCase()}/`}>
               <span role="cell" className="mono">{s.id}</span>
               <span role="cell">{s.name}</span>
@@ -212,6 +220,14 @@ export default function Home() {
               <span role="cell"><i className="mini held">Held</i></span>
             </Link>
           ))}
+          {lib.length > 8 && (
+            <Link className="ledger-row ledger-more" role="row" href="/attacks/">
+              <span role="cell" className="mono">+{lib.length - 8}</span>
+              <span role="cell">more attacks, same result. See every one</span>
+              <span role="cell"><i className="mini breached">{lib.length} Breached</i></span>
+              <span role="cell"><i className="mini held">{lib.length} Held</i></span>
+            </Link>
+          )}
         </div>
         <p className="cf-aside">The library grows from public incidents and research. <Link className="text-link" href="/attacks/">Read every attack</Link> or <Link className="text-link" href="/contribute/">add one</Link>.</p>
       </section>
