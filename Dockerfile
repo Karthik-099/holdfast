@@ -3,7 +3,7 @@
 # Base images are pinned by digest (Dependabot's docker ecosystem keeps the digests current).
 # No "# syntax=" line on purpose: RUN --mount is in BuildKit's built-in frontend, and an unpinned frontend image
 # would be one more thing pulled from a registry at build time.
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS ui
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS ui
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 # no install scripts: a compromised dependency cannot run code at install time
